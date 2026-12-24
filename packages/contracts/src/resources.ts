@@ -1,0 +1,184 @@
+import { Type, type Static } from "typebox";
+import {
+  DeploymentStrategySchema,
+  GitSourceSchema,
+  IdSchema,
+  ImageRefSchema,
+  RestartPolicySchema,
+  SlugSchema,
+  issue,
+  pointer,
+  type Issue,
+} from "./common";
+import { HealthCheckSpecSchema, PortSchema, ResourceLimitsSpecSchema, VolumeRetentionSchema } from "./deployment-spec";
+import { BasicAuthSchema } from "./edge";
+import { PaasBuildSchema } from "./paas";
+
+// ResourceSpec (NTA-79): the desired configuration of a resource. An extensible discriminated union:
+// adding a resource type means adding a member. Variables and domains live in their own tables and
+// are not part of the spec.
+
+export { RESOURCE_TYPES, RESOURCE_TYPES_EXECUTABLE_M1, ResourceTypeSchema, type ResourceType } from "./common";
+
+export const ResourceSourceSchema = Type.Union([
+  Type.Object({ kind: Type.Literal("image"), image: ImageRefSchema }, { additionalProperties: false }),
+  // Without `build`, paas.yaml of the repository decides, else a dockerfile build of "./Dockerfile".
+  Type.Object(
+    { kind: Type.Literal("git"), repository: GitSourceSchema, build: Type.Optional(PaasBuildSchema) },
+    { additionalProperties: false }
+  ),
+]);
+export type ResourceSource = Static<typeof ResourceSourceSchema>;
+
+export const ResourceVolumeSchema = Type.Object(
+  {
+    name: SlugSchema,
+    mountPath: Type.String({ pattern: "^/" }),
+    /** Default: retain for permanent environments and database/cache types, delete for previews. */
+    retention: Type.Optional(VolumeRetentionSchema),
+  },
+  { additionalProperties: false }
+);
+export type ResourceVolume = Static<typeof ResourceVolumeSchema>;
+
+/** Reference to another resource of the same environment. Schema only in M1. */
+export const ResourceBindingSchema = Type.Object(
+  { resourceId: IdSchema, alias: Type.Optional(SlugSchema) },
+  { additionalProperties: false }
+);
+export type ResourceBinding = Static<typeof ResourceBindingSchema>;
+
+export const HttpExposureSchema = Type.Object(
+  {
+    port: Type.Integer({ minimum: 1, maximum: 65535 }),
+    basicAuth: Type.Optional(BasicAuthSchema),
+    customLabels: Type.Optional(Type.Record(Type.String(), Type.String())),
+  },
+  { additionalProperties: false }
+);
+export type HttpExposure = Static<typeof HttpExposureSchema>;
+
+const Common = {
+  source: ResourceSourceSchema,
+  command: Type.Optional(Type.Array(Type.String())),
+  ports: Type.Optional(Type.Array(PortSchema)),
+  volumes: Type.Optional(Type.Array(ResourceVolumeSchema)),
+  healthCheck: Type.Optional(HealthCheckSpecSchema),
+  limits: Type.Optional(ResourceLimitsSpecSchema),
+  restart: Type.Optional(RestartPolicySchema),
+  strategy: Type.Optional(DeploymentStrategySchema),
+  bindings: Type.Optional(Type.Array(ResourceBindingSchema)),
+  /** User labels (not Caddy ones). */
+  labels: Type.Optional(Type.Record(Type.String(), Type.String())),
+};
+/** Only an exposed resource gets domains and edge labels (I10). */
+const Exposure = {
+  exposure: Type.Optional(Type.Object({ http: HttpExposureSchema }, { additionalProperties: false })),
+};
+
+export const ApplicationResourceSchema = Type.Object(
+  { type: Type.Literal("application"), ...Common, ...Exposure },
+  { additionalProperties: false }
+);
+export const ContainerResourceSchema = Type.Object(
+  { type: Type.Literal("container"), ...Common, ...Exposure },
+  { additionalProperties: false }
+);
+/** Never exposed. */
+export const WorkerResourceSchema = Type.Object(
+  { type: Type.Literal("worker"), ...Common },
+  { additionalProperties: false }
+);
+export const CronResourceSchema = Type.Object(
+  {
+    type: Type.Literal("cron"),
+    ...Common,
+    schedule: Type.String({ minLength: 1 }),
+    timezone: Type.Optional(Type.String({ minLength: 1 })),
+    concurrency: Type.Optional(Type.Enum(["forbid", "allow", "replace"])),
+  },
+  { additionalProperties: false }
+);
+export const DatabaseResourceSchema = Type.Object(
+  {
+    type: Type.Literal("database"),
+    engine: Type.Enum(["postgres", "mysql", "mariadb", "mongodb"]),
+    version: Type.String({ minLength: 1 }),
+    volumes: Common.volumes,
+    limits: Common.limits,
+  },
+  { additionalProperties: false }
+);
+export const CacheResourceSchema = Type.Object(
+  {
+    type: Type.Literal("cache"),
+    engine: Type.Enum(["redis", "valkey"]),
+    version: Type.String({ minLength: 1 }),
+    limits: Common.limits,
+  },
+  { additionalProperties: false }
+);
+
+export const ResourceSpecSchema = Type.Union([
+  ApplicationResourceSchema,
+  DatabaseResourceSchema,
+  CacheResourceSchema,
+  WorkerResourceSchema,
+  CronResourceSchema,
+  ContainerResourceSchema,
+]);
+export type ResourceSpec = Static<typeof ResourceSpecSchema>;
+export type ApplicationResource = Static<typeof ApplicationResourceSchema>;
+export type ContainerResource = Static<typeof ContainerResourceSchema>;
+export type WorkerResource = Static<typeof WorkerResourceSchema>;
+export type CronResource = Static<typeof CronResourceSchema>;
+export type DatabaseResource = Static<typeof DatabaseResourceSchema>;
+export type CacheResource = Static<typeof CacheResourceSchema>;
+export type ExposableResource = ApplicationResource | ContainerResource;
+
+export function isExposable(spec: ResourceSpec): spec is ExposableResource {
+  return spec.type === "application" || spec.type === "container";
+}
+/** True when the resource is routed by the edge (I10). */
+export function isExposed(spec: ResourceSpec): boolean {
+  return isExposable(spec) && spec.exposure?.http !== undefined;
+}
+
+function unique(names: string[], base: string, issues: Issue[]): void {
+  const seen = new Set<string>();
+  names.forEach((name, index) => {
+    if (seen.has(name))
+      issues.push(issue(pointer(base, index, "name"), "VALIDATION_ERROR", `Duplicate name "${name}"`));
+    seen.add(name);
+  });
+}
+
+/** Cross-field rules: unique port and volume names, exposed port declared as http when ports are listed. */
+export function validateResourceSpec(spec: ResourceSpec): Issue[] {
+  const issues: Issue[] = [];
+  if ("ports" in spec && spec.ports)
+    unique(
+      spec.ports.map(port => port.name),
+      "ports",
+      issues
+    );
+  if ("volumes" in spec && spec.volumes) {
+    unique(
+      spec.volumes.map(volume => volume.name),
+      "volumes",
+      issues
+    );
+    const paths = new Set<string>();
+    spec.volumes.forEach((volume, index) => {
+      if (paths.has(volume.mountPath))
+        issues.push(issue(pointer("volumes", index, "mountPath"), "VALIDATION_ERROR", "Duplicate mount path"));
+      paths.add(volume.mountPath);
+    });
+  }
+  if (isExposable(spec) && spec.exposure && spec.ports?.length) {
+    const port = spec.exposure.http.port;
+    if (!spec.ports.some(entry => entry.containerPort === port && entry.protocol === "http"))
+      issues.push(issue("/exposure/http/port", "VALIDATION_ERROR", "Exposed port must be a declared http port"));
+  }
+  return issues;
+}

@@ -1,0 +1,343 @@
+import { Type, type Static, type StaticDecode } from "typebox";
+import {
+  DateTimeSchema,
+  EnvKeySchema,
+  GitSourceSchema,
+  HostnameSchema,
+  IdSchema,
+  IssueSchema,
+  ResourceTypeSchema,
+  SlugSchema,
+} from "./common";
+import { EffectiveConfigSchema } from "./config";
+import { DeploymentSpecSchema } from "./deployment-spec";
+import {
+  ArtifactSchema,
+  DeploymentErrorSchema,
+  DeploymentSourceRefSchema,
+  DeploymentStatusSchema,
+  DeploymentTriggerSchema,
+  EnvironmentDefaultsSchema,
+  EnvironmentKindSchema,
+  InstanceDefaultsSchema,
+  LifecycleStatusSchema,
+  PreviewInfoSchema,
+  ProjectDefaultsSchema,
+  ProjectSpecSchema,
+  ResourceStatusSchema,
+} from "./domain";
+import { CertificateStatusSchema, DomainOriginSchema, TlsStrategySchema } from "./edge";
+import { PaasConfigV1Schema } from "./paas";
+import { ResourceSpecSchema } from "./resources";
+
+// Request and response bodies of API v1 (lot F). Timestamps use DateTimeSchema: ISO strings on the
+// wire, Date in code. Lists are wrapped in `{ items }` so pagination can be added without a break.
+
+const strict = { additionalProperties: false } as const;
+const Name = Type.String({ minLength: 1, maxLength: 100 });
+const list = <T extends Parameters<typeof Type.Array>[0]>(item: T) => Type.Object({ items: Type.Array(item) }, strict);
+
+/**
+ * Keys holding a timestamp in API responses. The API client turns only these into Date objects:
+ * Eden's default parseDate would also convert free text such as a variable value "2026-01-01".
+ */
+export const API_TIMESTAMP_KEYS = [
+  "createdAt",
+  "updatedAt",
+  "expiresAt",
+  "queuedAt",
+  "startedAt",
+  "activatedAt",
+  "finishedAt",
+  "at",
+  "notBefore",
+  "notAfter",
+] as const;
+
+// Path parameters.
+export const ProjectParamsSchema = Type.Object({ projectId: IdSchema }, strict);
+export const EnvironmentParamsSchema = Type.Object({ environmentId: IdSchema }, strict);
+export const ResourceParamsSchema = Type.Object({ resourceId: IdSchema }, strict);
+export const DomainParamsSchema = Type.Object({ domainId: IdSchema }, strict);
+export const DeploymentParamsSchema = Type.Object({ deploymentId: IdSchema }, strict);
+
+/** `If-Match: <specVersion>` required by PATCH /resources/:resourceId. */
+export const IfMatchHeadersSchema = Type.Object({ "if-match": Type.String({ pattern: '^"?[0-9]+"?$' }) });
+
+// Instance.
+export const InstanceSettingsViewSchema = Type.Object(
+  {
+    instanceId: IdSchema,
+    baseDomain: HostnameSchema,
+    previewDomain: Type.Optional(HostnameSchema),
+    defaults: InstanceDefaultsSchema,
+    updatedAt: DateTimeSchema,
+  },
+  strict
+);
+export const UpdateInstanceSettingsSchema = Type.Object(
+  {
+    baseDomain: Type.Optional(HostnameSchema),
+    previewDomain: Type.Optional(HostnameSchema),
+    defaults: Type.Optional(InstanceDefaultsSchema),
+  },
+  { ...strict, minProperties: 1 }
+);
+
+// Projects.
+export const ProjectSchema = Type.Object(
+  {
+    id: IdSchema,
+    slug: SlugSchema,
+    name: Name,
+    description: Type.Optional(Type.String()),
+    status: LifecycleStatusSchema,
+    defaults: ProjectDefaultsSchema,
+    source: Type.Optional(GitSourceSchema),
+    createdAt: DateTimeSchema,
+    updatedAt: DateTimeSchema,
+  },
+  strict
+);
+export const ProjectListSchema = list(ProjectSchema);
+/** Creating a project also creates its `production` environment (I2). */
+export const CreateProjectSchema = ProjectSpecSchema;
+export const UpdateProjectSchema = Type.Object(
+  {
+    name: Type.Optional(Name),
+    description: Type.Optional(Type.String({ maxLength: 1000 })),
+    defaults: Type.Optional(ProjectDefaultsSchema),
+    source: Type.Optional(GitSourceSchema),
+  },
+  { ...strict, minProperties: 1 }
+);
+
+// Environments.
+export const EnvironmentSchema = Type.Object(
+  {
+    id: IdSchema,
+    projectId: IdSchema,
+    slug: SlugSchema,
+    name: Name,
+    kind: EnvironmentKindSchema,
+    status: LifecycleStatusSchema,
+    defaults: EnvironmentDefaultsSchema,
+    preview: Type.Optional(PreviewInfoSchema),
+    expiresAt: Type.Optional(DateTimeSchema),
+    createdAt: DateTimeSchema,
+    updatedAt: DateTimeSchema,
+  },
+  strict
+);
+export const EnvironmentListSchema = list(EnvironmentSchema);
+/** Previews are created by the Git integration (M3), so the API only creates permanent environments. */
+export const CreateEnvironmentSchema = Type.Object(
+  { slug: SlugSchema, name: Name, defaults: Type.Optional(EnvironmentDefaultsSchema) },
+  strict
+);
+export const UpdateEnvironmentSchema = Type.Object(
+  { name: Type.Optional(Name), defaults: Type.Optional(EnvironmentDefaultsSchema) },
+  { ...strict, minProperties: 1 }
+);
+
+// Resources.
+export const ResourceSchema = Type.Object(
+  {
+    id: IdSchema,
+    environmentId: IdSchema,
+    slug: SlugSchema,
+    name: Name,
+    type: ResourceTypeSchema,
+    status: ResourceStatusSchema,
+    spec: ResourceSpecSchema,
+    specVersion: Type.Integer({ minimum: 1 }),
+    lastRevision: Type.Integer({ minimum: 0 }),
+    createdAt: DateTimeSchema,
+    updatedAt: DateTimeSchema,
+  },
+  strict
+);
+export const ResourceListSchema = list(ResourceSchema);
+export const CreateResourceSchema = Type.Object({ slug: SlugSchema, name: Name, spec: ResourceSpecSchema }, strict);
+export const UpdateResourceSchema = Type.Object(
+  { name: Type.Optional(Name), spec: Type.Optional(ResourceSpecSchema) },
+  { ...strict, minProperties: 1 }
+);
+
+// Variables.
+export const VariableInputSchema = Type.Object(
+  {
+    key: EnvKeySchema,
+    value: Type.String({ maxLength: 65_536 }),
+    isSecret: Type.Optional(Type.Boolean({ default: false })),
+  },
+  strict
+);
+/** Replaces every variable of the level. */
+export const PutVariablesSchema = Type.Object(
+  { variables: Type.Array(VariableInputSchema, { maxItems: 500 }) },
+  strict
+);
+/** `value` is absent for secret variables: they are never returned. */
+export const VariableSchema = Type.Object(
+  { key: EnvKeySchema, value: Type.Optional(Type.String()), isSecret: Type.Boolean(), updatedAt: DateTimeSchema },
+  strict
+);
+export const VariableListSchema = list(VariableSchema);
+
+// Domains.
+export const DomainSchema = Type.Object(
+  {
+    id: IdSchema,
+    resourceId: IdSchema,
+    host: HostnameSchema,
+    origin: DomainOriginSchema,
+    /** Absent: inherited. */
+    tls: Type.Optional(TlsStrategySchema),
+    primary: Type.Boolean(),
+    redirectTo: Type.Optional(HostnameSchema),
+    redirectPermanent: Type.Boolean(),
+    certificate: Type.Object(
+      {
+        status: CertificateStatusSchema,
+        issuer: Type.Optional(Type.String()),
+        notBefore: Type.Optional(DateTimeSchema),
+        notAfter: Type.Optional(DateTimeSchema),
+        error: Type.Optional(Type.String()),
+      },
+      strict
+    ),
+    createdAt: DateTimeSchema,
+    updatedAt: DateTimeSchema,
+  },
+  strict
+);
+export const DomainListSchema = list(DomainSchema);
+/** Custom domains only: the platform hostname is attached automatically when a resource is exposed. */
+export const CreateDomainSchema = Type.Object(
+  {
+    host: HostnameSchema,
+    tls: Type.Optional(TlsStrategySchema),
+    primary: Type.Optional(Type.Boolean()),
+    redirectTo: Type.Optional(HostnameSchema),
+    redirectPermanent: Type.Optional(Type.Boolean()),
+  },
+  strict
+);
+export const UpdateDomainSchema = Type.Object(
+  {
+    tls: Type.Optional(Type.Union([TlsStrategySchema, Type.Null()])),
+    primary: Type.Optional(Type.Boolean()),
+    redirectTo: Type.Optional(Type.Union([HostnameSchema, Type.Null()])),
+    redirectPermanent: Type.Optional(Type.Boolean()),
+  },
+  { ...strict, minProperties: 1 }
+);
+
+// Effective configuration.
+export const EffectiveConfigViewSchema = Type.Object(
+  {
+    config: EffectiveConfigSchema,
+    /** specHash a deployment would produce now. */
+    currentSpecHash: Type.String(),
+    activeSpecHash: Type.Optional(Type.String()),
+    /** True when currentSpecHash differs from the active deployment's (NTA-44). */
+    pendingChanges: Type.Boolean(),
+  },
+  strict
+);
+
+// Deployments.
+const DeploymentProperties = {
+  id: IdSchema,
+  resourceId: IdSchema,
+  revision: Type.Integer({ minimum: 1 }),
+  status: DeploymentStatusSchema,
+  trigger: DeploymentTriggerSchema,
+  triggeredBy: Type.String(),
+  sourceRef: DeploymentSourceRefSchema,
+  artifact: Type.Optional(ArtifactSchema),
+  specHash: Type.Optional(Type.String()),
+  rollbackOf: Type.Optional(IdSchema),
+  error: Type.Optional(DeploymentErrorSchema),
+  queuedAt: DateTimeSchema,
+  startedAt: Type.Optional(DateTimeSchema),
+  activatedAt: Type.Optional(DateTimeSchema),
+  finishedAt: Type.Optional(DateTimeSchema),
+};
+export const DeploymentSchema = Type.Object(DeploymentProperties, strict);
+export const DeploymentListSchema = list(DeploymentSchema);
+export const DeploymentDetailSchema = Type.Object(
+  {
+    ...DeploymentProperties,
+    effectiveConfig: Type.Optional(EffectiveConfigSchema),
+    spec: Type.Optional(DeploymentSpecSchema),
+  },
+  strict
+);
+export const CreateDeploymentSchema = Type.Object(
+  {
+    trigger: Type.Optional(Type.Enum(["manual", "cli", "api"])),
+    /** Git ref to build instead of the resource's. */
+    ref: Type.Optional(Type.String({ minLength: 1, maxLength: 255 })),
+  },
+  strict
+);
+export const DeploymentEventSchema = Type.Object(
+  {
+    id: Type.Integer(),
+    deploymentId: IdSchema,
+    at: DateTimeSchema,
+    type: Type.String(),
+    fromStatus: Type.Optional(DeploymentStatusSchema),
+    toStatus: Type.Optional(DeploymentStatusSchema),
+    data: Type.Optional(
+      Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean(), Type.Null()]))
+    ),
+  },
+  strict
+);
+export const DeploymentEventListSchema = list(DeploymentEventSchema);
+export const DeploymentLogsQuerySchema = Type.Object(
+  { stream: Type.Optional(Type.Enum(["build", "runtime"])), follow: Type.Optional(Type.Boolean()) },
+  strict
+);
+export const AcceptedSchema = Type.Object({ status: Type.Literal("accepted") }, strict);
+
+// Configuration validation (POST /config/validate, `acorn validate`).
+export const ValidateConfigSchema = Type.Object(
+  {
+    /** paas.yaml content. */
+    content: Type.String({ maxLength: 262_144 }),
+    resourceSlugs: Type.Optional(Type.Array(SlugSchema)),
+  },
+  strict
+);
+export const ValidateConfigResultSchema = Type.Object(
+  { valid: Type.Boolean(), config: Type.Optional(PaasConfigV1Schema), issues: Type.Array(IssueSchema) },
+  strict
+);
+
+export type InstanceSettingsView = StaticDecode<typeof InstanceSettingsViewSchema>;
+export type UpdateInstanceSettings = Static<typeof UpdateInstanceSettingsSchema>;
+export type Project = StaticDecode<typeof ProjectSchema>;
+export type CreateProject = Static<typeof CreateProjectSchema>;
+export type UpdateProject = Static<typeof UpdateProjectSchema>;
+export type Environment = StaticDecode<typeof EnvironmentSchema>;
+export type CreateEnvironment = Static<typeof CreateEnvironmentSchema>;
+export type UpdateEnvironment = Static<typeof UpdateEnvironmentSchema>;
+export type Resource = StaticDecode<typeof ResourceSchema>;
+export type CreateResource = Static<typeof CreateResourceSchema>;
+export type UpdateResource = Static<typeof UpdateResourceSchema>;
+export type VariableInput = Static<typeof VariableInputSchema>;
+export type Variable = StaticDecode<typeof VariableSchema>;
+export type Domain = StaticDecode<typeof DomainSchema>;
+export type CreateDomain = Static<typeof CreateDomainSchema>;
+export type UpdateDomain = Static<typeof UpdateDomainSchema>;
+export type EffectiveConfigView = Static<typeof EffectiveConfigViewSchema>;
+export type Deployment = StaticDecode<typeof DeploymentSchema>;
+export type DeploymentDetail = StaticDecode<typeof DeploymentDetailSchema>;
+export type CreateDeployment = Static<typeof CreateDeploymentSchema>;
+export type DeploymentEvent = StaticDecode<typeof DeploymentEventSchema>;
+export type ValidateConfig = Static<typeof ValidateConfigSchema>;
+export type ValidateConfigResult = Static<typeof ValidateConfigResultSchema>;

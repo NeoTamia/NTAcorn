@@ -1,0 +1,264 @@
+import { Type, type Static } from "typebox";
+import {
+  IdSchema,
+  TimestampStringSchema,
+  type DeploymentStrategy,
+  type GitSource,
+  type Issue,
+  type ResourceType,
+  type Result,
+  type SecretRef,
+} from "./common";
+import { DeploymentSpecSchema, type DeploymentSpec, type ServiceSpec } from "./deployment-spec";
+import type { Artifact } from "./domain";
+import type { EdgeRouteSpec, ResolvedTlsContext } from "./edge";
+import type { PaasBuild } from "./paas";
+
+// Ports (spec 3.5): pure TypeScript interfaces implemented by plugins. Data crossing a port is
+// declared as TypeBox schemas, so the M2 agent transport can validate it without new contracts.
+
+export const RuntimeResourceRefSchema = Type.Object(
+  { instanceId: IdSchema, projectId: IdSchema, environmentId: IdSchema, resourceId: IdSchema },
+  { additionalProperties: false }
+);
+export type RuntimeResourceRef = Static<typeof RuntimeResourceRefSchema>;
+
+/** Progress reported by a port; the pipeline stores it as deployment_events. */
+export const RuntimeEventSchema = Type.Object(
+  {
+    type: Type.Enum(["step", "log", "warning"]),
+    message: Type.String(),
+    at: Type.Optional(TimestampStringSchema),
+    data: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()]))),
+  },
+  { additionalProperties: false }
+);
+export type RuntimeEvent = Static<typeof RuntimeEventSchema>;
+
+export const ApplyResultSchema = Type.Object(
+  {
+    /** Docker networks created by this apply. */
+    networksCreated: Type.Array(Type.String()),
+    /** Networks the edge container was connected to by this apply. */
+    edgeAttached: Type.Array(Type.String()),
+    containers: Type.Array(
+      Type.Object({ service: Type.String(), containerId: Type.String() }, { additionalProperties: false })
+    ),
+  },
+  { additionalProperties: false }
+);
+export type ApplyResult = Static<typeof ApplyResultSchema>;
+
+export const VerifyResultSchema = Type.Object(
+  {
+    healthy: Type.Boolean(),
+    services: Type.Array(
+      Type.Object(
+        { service: Type.String(), healthy: Type.Boolean(), message: Type.Optional(Type.String()) },
+        { additionalProperties: false }
+      )
+    ),
+  },
+  { additionalProperties: false }
+);
+export type VerifyResult = Static<typeof VerifyResultSchema>;
+
+export const RuntimeStatusSchema = Type.Object(
+  {
+    state: Type.Enum(["running", "starting", "unhealthy", "stopped", "missing"]),
+    deploymentId: Type.Optional(IdSchema),
+    revision: Type.Optional(Type.Integer({ minimum: 1 })),
+    services: Type.Array(
+      Type.Object(
+        {
+          service: Type.String(),
+          state: Type.String(),
+          health: Type.Optional(Type.Enum(["healthy", "unhealthy", "starting", "none"])),
+        },
+        { additionalProperties: false }
+      )
+    ),
+  },
+  { additionalProperties: false }
+);
+export type RuntimeStatus = Static<typeof RuntimeStatusSchema>;
+
+export const LogOptionsSchema = Type.Object(
+  {
+    follow: Type.Optional(Type.Boolean()),
+    tail: Type.Optional(Type.Integer({ minimum: 0, maximum: 10_000 })),
+    since: Type.Optional(TimestampStringSchema),
+    service: Type.Optional(Type.String()),
+  },
+  { additionalProperties: false }
+);
+export type LogOptions = Static<typeof LogOptionsSchema>;
+
+export const LogLineSchema = Type.Object(
+  {
+    at: TimestampStringSchema,
+    stream: Type.Enum(["stdout", "stderr", "build"]),
+    service: Type.Optional(Type.String()),
+    line: Type.String(),
+  },
+  { additionalProperties: false }
+);
+export type LogLine = Static<typeof LogLineSchema>;
+
+/** What should run on a node, for reconcile: active deployments and the networks they need. */
+export const DesiredRuntimeStateSchema = Type.Object(
+  {
+    instanceId: IdSchema,
+    deployments: Type.Array(DeploymentSpecSchema),
+    /** Network names that must exist, with the edge attached when `edge` is true. */
+    networks: Type.Array(Type.Object({ name: Type.String(), edge: Type.Boolean() }, { additionalProperties: false })),
+  },
+  { additionalProperties: false }
+);
+export type DesiredRuntimeState = Static<typeof DesiredRuntimeStateSchema>;
+
+export const ReconcileReportSchema = Type.Object(
+  {
+    networksCreated: Type.Array(Type.String()),
+    networksRemoved: Type.Array(Type.String()),
+    edgeAttached: Type.Array(Type.String()),
+    edgeDetached: Type.Array(Type.String()),
+    orphanProjectsRemoved: Type.Array(Type.String()),
+    errors: Type.Array(Type.Object({ code: Type.String(), message: Type.String() }, { additionalProperties: false })),
+  },
+  { additionalProperties: false }
+);
+export type ReconcileReport = Static<typeof ReconcileReportSchema>;
+
+export const AgentHealthSchema = Type.Object(
+  {
+    ok: Type.Boolean(),
+    runtime: Type.Enum(["docker", "swarm", "kubernetes"]),
+    version: Type.Optional(Type.String()),
+    edge: Type.Optional(
+      Type.Object({ container: Type.String(), running: Type.Boolean() }, { additionalProperties: false })
+    ),
+  },
+  { additionalProperties: false }
+);
+export type AgentHealth = Static<typeof AgentHealthSchema>;
+
+export const PrincipalSchema = Type.Object(
+  {
+    subject: Type.String({ minLength: 1 }),
+    kind: Type.Enum(["admin", "user", "service"]),
+    orgId: Type.Optional(Type.String()),
+    scopes: Type.Array(Type.String()),
+  },
+  { additionalProperties: false }
+);
+export type Principal = Static<typeof PrincipalSchema>;
+
+export type RemoveVolumesPolicy = "per-retention" | "delete-all";
+
+export interface RuntimeContext {
+  signal: AbortSignal;
+  /** Progress, stored as deployment_events. */
+  emit(event: RuntimeEvent): void;
+  /** Absent in M1. */
+  resolveSecret?: SecretResolver | undefined;
+}
+
+export interface RuntimeCapabilities {
+  strategies: DeploymentStrategy[];
+  resourceTypes: ResourceType[];
+  secrets: boolean;
+}
+
+export interface RuntimeAdapter {
+  readonly kind: "docker" | "swarm" | "kubernetes";
+  capabilities(): RuntimeCapabilities;
+  /** Idempotent: applying the same spec again changes nothing. Creates networks/volumes, attaches the edge, starts services. */
+  apply(spec: DeploymentSpec, ctx: RuntimeContext): Promise<ApplyResult>;
+  /** Waits for health according to spec.services[].healthCheck. */
+  verify(spec: DeploymentSpec, ctx: RuntimeContext): Promise<VerifyResult>;
+  status(ref: RuntimeResourceRef): Promise<RuntimeStatus>;
+  restart(ref: RuntimeResourceRef): Promise<void>;
+  stop(ref: RuntimeResourceRef): Promise<void>;
+  /** Removes services and edge attachments, then networks left unused; volumes per `options.volumes`. */
+  remove(ref: RuntimeResourceRef, options: { volumes: RemoveVolumesPolicy }): Promise<void>;
+  logs(ref: RuntimeResourceRef, options: LogOptions): AsyncIterable<LogLine>;
+  /** Repairs the actual state from the desired one: missing networks, detached edge, orphans. */
+  reconcile(desired: DesiredRuntimeState, ctx: RuntimeContext): Promise<ReconcileReport>;
+}
+
+export interface EdgeLabelInput {
+  service: ServiceSpec;
+  route: EdgeRouteSpec;
+  networkName: string;
+  multiNetwork: boolean;
+  tlsContext: ResolvedTlsContext;
+}
+
+/** Edge abstraction (NTA-52): Caddy in M1, Traefik later. Pure: never touches Docker. */
+export interface EdgeLabeler {
+  labelsFor(input: EdgeLabelInput): Result<Record<string, string>, Issue[]>;
+}
+
+export interface EdgeProvider extends EdgeLabeler {
+  readonly kind: "caddy" | "traefik";
+  /** "acorn-caddy", attached by the runtime to exposed networks. */
+  readonly containerName: string;
+  validateRoute(route: EdgeRouteSpec): Issue[];
+}
+
+/** Generation separated from execution (NTA-55). Compose today, Swarm and Kubernetes later. */
+export interface ConfigEmitter<Output> {
+  readonly format: "compose" | "swarm" | "kubernetes";
+  emit(spec: DeploymentSpec, options: { edge: EdgeLabeler }): Output;
+}
+
+export interface LogSink {
+  write(line: string): void;
+}
+
+export interface FetchedSource {
+  /** Absolute path of the checkout (GitSource.path applied). */
+  path: string;
+  commitSha: string;
+}
+
+/** Git clone (M1: git CLI), GitHub providers in M3. */
+export interface SourceFetcher {
+  fetch(source: GitSource, ctx: { signal: AbortSignal; workdir: string; log: LogSink }): Promise<FetchedSource>;
+}
+
+export interface BuildRequest {
+  instanceId: string;
+  projectId: string;
+  environmentId: string;
+  resourceId: string;
+  deploymentId: string;
+  build: PaasBuild;
+  /** Absent for `image` builds. */
+  source?: FetchedSource | undefined;
+}
+
+export interface Builder {
+  readonly kind: "image" | "dockerfile" | "compose" | "nixpacks" | "nix";
+  build(request: BuildRequest, ctx: { signal: AbortSignal; log: LogSink }): Promise<Artifact>;
+}
+
+/** Control plane to node commands (NTA-18). LocalAgent in M1 (in-process), mTLS RemoteAgent in M2. */
+export interface AgentClient {
+  deploy(spec: DeploymentSpec, ctx: RuntimeContext): Promise<ApplyResult & VerifyResult>;
+  restart(ref: RuntimeResourceRef): Promise<void>;
+  stop(ref: RuntimeResourceRef): Promise<void>;
+  remove(ref: RuntimeResourceRef, options: { volumes: RemoveVolumesPolicy }): Promise<void>;
+  logs(ref: RuntimeResourceRef, options: LogOptions): AsyncIterable<LogLine>;
+  health(): Promise<AgentHealth>;
+}
+
+export interface Authenticator {
+  authenticate(request: Request): Promise<Principal | null>;
+}
+
+/** M5. */
+export interface SecretResolver {
+  resolve(ref: SecretRef): Promise<string>;
+}

@@ -1,0 +1,90 @@
+import { Type, type Static } from "typebox";
+
+// Stable error codes (spec 3.9), shared by API problem documents and deployments.error.code.
+
+export const ERROR_CODES = [
+  "VALIDATION_ERROR",
+  "NOT_FOUND",
+  "PROJECT_NOT_FOUND",
+  "ENVIRONMENT_NOT_FOUND",
+  "RESOURCE_NOT_FOUND",
+  "DEPLOYMENT_NOT_FOUND",
+  "DOMAIN_NOT_FOUND",
+  "SLUG_TAKEN",
+  "DOMAIN_TAKEN",
+  "PRIMARY_DOMAIN_CONFLICT",
+  "REDIRECT_INVALID",
+  "INVALID_PAAS_CONFIG",
+  "CONFIG_CONFLICT",
+  "UNSUPPORTED_RESOURCE_TYPE",
+  "UNSUPPORTED_BUILD_TYPE",
+  "UNSUPPORTED",
+  "SPEC_VERSION_CONFLICT",
+  "DEPLOYMENT_NOT_CANCELLABLE",
+  "SOURCE_FETCH_FAILED",
+  "BUILD_FAILED",
+  "IMAGE_PULL_FAILED",
+  "RUNTIME_UNAVAILABLE",
+  "RUNTIME_APPLY_FAILED",
+  "NETWORK_OPERATION_FAILED",
+  "EDGE_UNAVAILABLE",
+  "EDGE_LABEL_CONFLICT",
+  "HEALTHCHECK_FAILED",
+  "INTERRUPTED",
+  "CANCELLED",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_IMPLEMENTED",
+  "INTERNAL_ERROR",
+] as const;
+export const ErrorCodeSchema = Type.Enum(ERROR_CODES);
+export type ErrorCode = Static<typeof ErrorCodeSchema>;
+
+/** Title and HTTP status of each code, for RFC 9457 problems. Pipeline-only codes map to 500. */
+export const ERROR_DETAILS: Readonly<Record<ErrorCode, { title: string; status: number }>> = {
+  VALIDATION_ERROR: { title: "Invalid request", status: 422 },
+  NOT_FOUND: { title: "Not found", status: 404 },
+  PROJECT_NOT_FOUND: { title: "Project not found", status: 404 },
+  ENVIRONMENT_NOT_FOUND: { title: "Environment not found", status: 404 },
+  RESOURCE_NOT_FOUND: { title: "Resource not found", status: 404 },
+  DEPLOYMENT_NOT_FOUND: { title: "Deployment not found", status: 404 },
+  DOMAIN_NOT_FOUND: { title: "Domain not found", status: 404 },
+  SLUG_TAKEN: { title: "Slug already used", status: 409 },
+  DOMAIN_TAKEN: { title: "Domain already attached", status: 409 },
+  PRIMARY_DOMAIN_CONFLICT: { title: "Another domain is primary", status: 409 },
+  REDIRECT_INVALID: { title: "Invalid redirect", status: 422 },
+  INVALID_PAAS_CONFIG: { title: "Invalid paas.yaml", status: 422 },
+  CONFIG_CONFLICT: { title: "Conflicting configuration", status: 409 },
+  UNSUPPORTED_RESOURCE_TYPE: { title: "Resource type not supported yet", status: 422 },
+  UNSUPPORTED_BUILD_TYPE: { title: "Build type not supported yet", status: 422 },
+  UNSUPPORTED: { title: "Not supported yet", status: 422 },
+  SPEC_VERSION_CONFLICT: { title: "Resource changed since it was read", status: 412 },
+  DEPLOYMENT_NOT_CANCELLABLE: { title: "Deployment can no longer be cancelled", status: 409 },
+  SOURCE_FETCH_FAILED: { title: "Source fetch failed", status: 500 },
+  BUILD_FAILED: { title: "Build failed", status: 500 },
+  IMAGE_PULL_FAILED: { title: "Image pull failed", status: 500 },
+  RUNTIME_UNAVAILABLE: { title: "Runtime unavailable", status: 503 },
+  RUNTIME_APPLY_FAILED: { title: "Runtime apply failed", status: 500 },
+  NETWORK_OPERATION_FAILED: { title: "Network operation failed", status: 500 },
+  EDGE_UNAVAILABLE: { title: "Edge unavailable", status: 503 },
+  EDGE_LABEL_CONFLICT: { title: "Label conflicts with generated edge routing", status: 422 },
+  HEALTHCHECK_FAILED: { title: "Health check failed", status: 500 },
+  INTERRUPTED: { title: "Deployment interrupted", status: 500 },
+  CANCELLED: { title: "Deployment cancelled", status: 409 },
+  UNAUTHORIZED: { title: "Authentication required", status: 401 },
+  FORBIDDEN: { title: "Forbidden", status: 403 },
+  NOT_IMPLEMENTED: { title: "Not implemented yet", status: 501 },
+  INTERNAL_ERROR: { title: "Internal server error", status: 500 },
+};
+
+/** Error carrying a stable code, thrown by ports and caught by the pipeline. */
+export class AcornError extends Error {
+  override readonly name = "AcornError";
+  constructor(
+    readonly code: ErrorCode,
+    message: string,
+    readonly details?: Record<string, string | number | boolean>
+  ) {
+    super(message);
+  }
+}

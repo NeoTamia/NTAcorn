@@ -1,0 +1,54 @@
+# @neotamia/ntacorn-contracts
+
+Shared NTAcorn contracts: TypeBox schemas, port interfaces and pure helpers. The only runtime
+dependency is `typebox`; nothing here imports Bun, Docker, Elysia or Drizzle.
+
+## Domain hierarchy (NTA-79)
+
+```text
+Instance (singleton: instanceId, baseDomain, defaults)
+└── Project                 slug unique on the instance
+    └── Environment         permanent or preview; `production` is created with the project
+        ├── Variable        environment level
+        └── Resource        application | database | cache | worker | cron | container
+            ├── Variable    resource level, overrides the environment
+            ├── DomainAttachment   only when exposure.http is set
+            └── Deployment  revision n, frozen effective configuration
+                └── DeploymentEvent
+```
+
+- A **Resource** holds the desired configuration (`ResourceSpec`). A **Deployment** holds the
+  effective configuration frozen at deploy time (`EffectiveConfig`, `DeploymentSpec`, `specHash`,
+  `Artifact`) and never changes afterwards.
+- An image is an `Artifact` of a deployment (or a resource `source`), never a grouping level. A
+  template creates resources and is not part of `ResourceSpec`.
+- Defaults resolve from the most specific level: resource, environment, project, instance. Network
+  scope skips the environment; TLS starts at the domain. Every effective field records its
+  `FieldSource` (`file`, `ui`, `inherited`, `default`).
+
+## Files
+
+| File                 | Content                                                                                                                          |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `common.ts`          | Primitives (`IdSchema`, `SlugSchema`, `HostnameSchema`...), `Issue`, `Result`, `parseWith`, `ApiProblemSchema`, `DateTimeSchema` |
+| `formats.ts`         | String formats, registered once                                                                                                  |
+| `naming.ts`          | Docker names, labels, platform hostname                                                                                          |
+| `domain.ts`          | Instance, project, environment defaults and specs, statuses, `DEPLOYMENT_TRANSITIONS`, `canTransition`                           |
+| `resources.ts`       | `ResourceSpec` union                                                                                                             |
+| `deployment-spec.ts` | `DeploymentSpec` and its parts, `validateDeploymentSpec`                                                                         |
+| `edge.ts`            | TLS strategies, domains, edge routes, `validateEdgeRoute`                                                                        |
+| `network.ts`         | Network scope defaults                                                                                                           |
+| `paas.ts`            | `paas.yaml` v1 schema and rules                                                                                                  |
+| `config.ts`          | `EffectiveConfig`, `FieldSource`, `ConfigConflict`, precedences                                                                  |
+| `ports.ts`           | `RuntimeAdapter`, `ConfigEmitter`, `EdgeProvider`, `Builder`, `SourceFetcher`, `AgentClient`, `Authenticator`                    |
+| `events.ts`          | Bus event names and payloads                                                                                                     |
+| `errors.ts`          | Stable error codes, titles and HTTP statuses, `AcornError`                                                                       |
+| `api.ts`             | API v1 bodies                                                                                                                    |
+
+## Rules
+
+- Validate external input with `parseWith(schema, validateXxx, input)`: defaults, then the schema,
+  then the cross-field rules. No implicit type conversion.
+- Objects stored as JSONB carry no `Date`; API bodies use `DateTimeSchema`.
+- The contracts are frozen during the parallel lots: only additive changes (optional field, new
+  union member), in a dedicated `contracts:` pull request.
