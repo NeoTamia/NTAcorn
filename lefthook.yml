@@ -1,0 +1,24 @@
+pre-commit:
+  parallel: false
+  commands:
+    format:
+      run: bun fmt --staged
+    lint:
+      glob: "*.{cjs,cts,js,jsx,mjs,mts,ts,tsx}"
+      run: bun lint --no-script --fix {staged_files}
+      stage_fixed: true
+    lint-vue:
+      # bun lint cannot parse Vue SFCs yet, so oxlint covers their script blocks.
+      glob: "*.vue"
+      run: bunx oxlint -c packages/config/oxlint/vue.json --fix {staged_files}
+      stage_fixed: true
+
+commit-msg:
+  commands:
+    commitlint:
+      run: bunx commitlint --edit {1}
+
+pre-push:
+  commands:
+    affected:
+      run: bun x turbo run typecheck test:unit --affected

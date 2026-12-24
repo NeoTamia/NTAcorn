@@ -1,0 +1,22 @@
+{
+  "name": "@neotamia/monorepo-template-api-client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target browser --format esm --dts",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@elysia/eden": "catalog:"
+  },
+  "devDependencies": {
+    "@neotamia/monorepo-template-api": "workspace:*",
+    "@neotamia/monorepo-template-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@neotamia/monorepo-template-database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./test-support": "./src/test-support.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun --external postgres",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "bun src/migrate.ts",
+    "test:coverage": "bun test --coverage tests/integration",
+    "test:integration": "bun test tests/integration",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@neotamia/monorepo-template-contracts": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "postgres": "catalog:"
+  },
+  "devDependencies": {
+    "@neotamia/monorepo-template-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "drizzle-kit": "catalog:",
+    "typescript": "catalog:"
+  }
+}

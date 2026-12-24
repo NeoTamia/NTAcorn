@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/devcontainers/spec/main/schemas/devContainer.schema.json",
+  "name": "monorepo-template",
+  "dockerComposeFile": ["../compose.yaml"],
+  "service": "workspace",
+  "runServices": ["postgres", "workspace"],
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose",
+  "remoteUser": "bun",
+  "updateRemoteUserUID": true,
+  "forwardPorts": [3000, 8080, 5432],
+  "portsAttributes": {
+    "3000": { "label": "web" },
+    "8080": { "label": "api" },
+    "5432": { "label": "postgres", "onAutoForward": "silent" }
+  },
+  "postCreateCommand": "test -f .env || cp .env.example .env; bun install --frozen-lockfile --ignore-scripts && if git rev-parse --git-dir >/dev/null 2>&1; then bun x lefthook install; else echo 'No Git metadata in the container (git worktree checkout): the host checkout keeps its hooks.'; fi",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "oven.bun-vscode",
+        "Vue.volar",
+        "bradlc.vscode-tailwindcss",
+        "EditorConfig.EditorConfig",
+        "ms-azuretools.vscode-containers"
+      ]
+    }
+  }
+}

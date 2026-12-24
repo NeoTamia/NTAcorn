@@ -1,0 +1,68 @@
+name: Release Please
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Release Please
+    # The template itself is never released: only the projects generated from it are.
+    if: ${{ !github.event.repository.is_template }}
+    uses: NeoTamia/actions/.github/workflows/release-please.yml@8b0afe8e7a20fe7bd6e2430c36bb2250ba2d965b # main
+    permissions:
+      contents: write
+      pull-requests: write
+    secrets: inherit
+
+  # Release Please bumps the workspace versions in package.json files but cannot update bun.lock,
+  # which records them too. Refresh it on the release pull request so `bun install` stays a no-op.
+  release-lockfile:
+    name: Refresh bun.lock on the release pull request
+    needs: release-please
+    if: ${{ needs.release-please.outputs.prs_created == 'true' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Generate token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app-token
+        with:
+          client-id: Iv23liRE0ivKP2pdXFhr
+          private-key: ${{ secrets.RELEASE_PLEASE_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
+          token: ${{ steps.app-token.outputs.token }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --lockfile-only --ignore-scripts
+      - name: Commit the refreshed lockfile
+        run: |
+          git diff --quiet -- bun.lock && exit 0
+          git config user.name "alwyn974"
+          git config user.email "47529956+alwyn974@users.noreply.github.com"
+          git commit -m "chore(release): refresh bun.lock" -- bun.lock
+          git push
+
+  # One release pull request can release several components at once (api, web, contracts,
+  # database). Their tags all point to the same commit of dev, so a single GitFlow promotion to
+  # main covers them (release/api-v1.2.0+web-v0.4.0); one run per component would race on main.
+  gitflow-release:
+    name: GitFlow release
+    needs: release-please
+    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
+    uses: NeoTamia/actions/.github/workflows/gitflow-release.yml@8b0afe8e7a20fe7bd6e2430c36bb2250ba2d965b # main
+    permissions:
+      contents: write
+    secrets: inherit
+    with:
+      tag-names: ${{ needs.release-please.outputs.tag_names }}

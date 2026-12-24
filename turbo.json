@@ -1,0 +1,36 @@
+{
+  "$schema": "https://v2-11-17.turborepo.dev/schema.json",
+  "globalPassThroughEnv": ["NOOK_WORKSPACE_SESSION"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", ".nuxt/**", ".output/**", "migrations/**"]
+    },
+    "dev": {
+      "cache": false,
+      "dependsOn": ["^build"],
+      "persistent": true
+    },
+    "dev:types": {
+      "cache": false,
+      "dependsOn": ["build"],
+      "persistent": true
+    },
+    "test:coverage": {
+      "cache": false,
+      "dependsOn": ["^build"],
+      "outputs": ["coverage/**"]
+    },
+    "test:integration": {
+      "cache": false,
+      "dependsOn": ["^build"],
+      "env": ["TEST_DATABASE_URL"]
+    },
+    "test:unit": {
+      "dependsOn": ["^build"]
+    },
+    "typecheck": {
+      "dependsOn": ["^build", "^typecheck"]
+    }
+  }
+}

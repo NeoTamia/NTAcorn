@@ -1,0 +1,36 @@
+{
+  "name": "@neotamia/monorepo-template-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun --dts && mkdir -p migrations && cp -R ../../packages/database/migrations/. migrations/",
+    "dev": "nook-run -- bun --watch src/index.ts",
+    "dev:types": "bun build src/index.ts --outdir dist --target bun --dts --watch --no-clear-screen",
+    "start": "bun dist/index.js",
+    "test:coverage": "bun test --coverage tests/unit tests/integration",
+    "test:integration": "bun test tests/integration",
+    "test:unit": "bun test tests/unit",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@elysia/cors": "catalog:",
+    "@elysia/openapi": "catalog:",
+    "@neotamia/monorepo-template-contracts": "workspace:*",
+    "@neotamia/monorepo-template-database": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "elysia": "catalog:",
+    "typebox": "catalog:"
+  },
+  "devDependencies": {
+    "@neotamia/monorepo-template-config": "workspace:*",
+    "@neotamia/nook-run": "catalog:",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

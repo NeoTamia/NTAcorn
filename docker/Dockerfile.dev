@@ -1,0 +1,29 @@
+# Development image for compose.yaml and the devcontainer. The source is bind-mounted at
+# /workspace; node_modules live in named volumes, which Docker seeds from this image's install on
+# first use so they start populated and owned by the unprivileged bun user.
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8
+# Git is required by lefthook; curl by the Compose health checks.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates curl git openssh-client procps \
+    && rm -rf /var/lib/apt/lists/* \
+    && usermod --shell /bin/bash bun \
+    && install --directory --owner=bun --group=bun /workspace
+WORKDIR /workspace
+USER bun
+COPY --chown=bun:bun package.json bun.lock bunfig.toml ./
+COPY --chown=bun:bun apps/api/package.json ./apps/api/
+COPY --chown=bun:bun apps/web/package.json ./apps/web/
+COPY --chown=bun:bun packages/api-client/package.json ./packages/api-client/
+COPY --chown=bun:bun packages/config/package.json ./packages/config/
+COPY --chown=bun:bun packages/contracts/package.json ./packages/contracts/
+COPY --chown=bun:bun packages/database/package.json ./packages/database/
+COPY --chown=bun:bun packages/test-utils/package.json ./packages/test-utils/
+# Every workspace gets a node_modules directory, even without dependencies, so that its volume
+# mount point is owned by bun rather than root. The devcontainer remaps bun to the host UID
+# (updateRemoteUserUID) without touching these directories, so they are made writable by any UID.
+RUN --mount=type=cache,target=/home/bun/.bun/install/cache,uid=1000,gid=1000 \
+    bun install --frozen-lockfile --ignore-scripts \
+    && for workspace in apps/* packages/*; do mkdir -p "$workspace/node_modules"; done \
+    && chmod -R a+rwX node_modules apps/*/node_modules packages/*/node_modules
+EXPOSE 3000 8080
+CMD ["sleep", "infinity"]

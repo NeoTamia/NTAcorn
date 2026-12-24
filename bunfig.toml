@@ -1,0 +1,34 @@
+# Shared Bun configuration: install linker, `bun fmt` and `bun lint`.
+# Indentation, line width (120) and line endings come from .editorconfig. The style options
+# follow the Prettier settings of the EnVRonment projects.
+
+[install]
+# Each workspace only resolves the dependencies it declares: no phantom imports, and an app's
+# dependencies never leak into another one.
+linker = "isolated"
+
+[fmt]
+trailingComma = "es5"
+arrowParens = "avoid"
+vueIndentScriptAndStyle = true
+ignorePatterns = [
+  ".release-please-manifest.json",
+  "CHANGELOG.md",
+  "**/renovate.json5",
+  # drizzle-kit owns the generated migrations and their snapshots.
+  "packages/database/migrations/**",
+]
+
+[lint]
+ignorePatterns = ["**/.nuxt/**", "**/.output/**", "**/dist/**", "**/coverage/**"]
+
+[lint.categories]
+correctness = "error"
+perf = "warn"
+suspicious = "warn"
+
+[lint.rules]
+"eqeqeq" = "error"
+"no-console" = ["warn", { allow = ["error", "info", "warn"] }]
+"typescript/no-explicit-any" = "error"
+"unicorn/prefer-node-protocol" = "error"

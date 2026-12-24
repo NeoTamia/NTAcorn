@@ -1,0 +1,24 @@
+# Nook workspace for the Turbo runner: `bun run dev` starts Turbo through
+# `nook-run --runner`, and each app's `dev` script joins the session through
+# `nook-run`. Each app keeps its own nook.toml for a standalone `bun run dev`.
+format_version = 2
+name = "monorepo-template"
+
+[[apps]]
+id = "api"
+dir = "apps/api"
+
+[apps.env]
+# Nook rejects cyclic references, so the API cannot reference `${web.url}`
+# while the web app references the API. Allow every app in this namespace,
+# including worktree-isolated copies.
+CORS_ORIGINS = "https://*.monorepo-template.localhost"
+
+[[apps]]
+id = "web"
+dir = "apps/web"
+
+[apps.env]
+# Server-side rendering calls the API directly; the browser uses its route.
+NUXT_API_BASE_URL = "${api.upstream}"
+NUXT_PUBLIC_API_BASE_URL = "${api.url}"

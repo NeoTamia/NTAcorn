@@ -1,0 +1,90 @@
+{
+  "name": "@neotamia/monorepo-template",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/*"
+    ],
+    "catalog": {
+      "@commitlint/cli": "21.3.0",
+      "@commitlint/config-conventional": "21.3.0",
+      "@elysia/cors": "2.0.0-rc.1",
+      "@elysia/eden": "2.0.0-rc.2",
+      "@elysia/openapi": "2.0.0-rc.2",
+      "@lucide/vue": "1.96.0",
+      "@neotamia/nook-run": "1.1.0",
+      "@nuxt/test-utils": "4.5.0",
+      "@playwright/test": "1.66.1",
+      "@tailwindcss/vite": "4.3.5",
+      "@types/bun": "1.5.0",
+      "@typescript/native": "npm:typescript@7.1.2",
+      "@vue/content-mapper": "4.0.0-alpha.17",
+      "@vue/test-utils": "2.6.0",
+      "class-variance-authority": "0.7.1",
+      "clsx": "2.1.1",
+      "drizzle-kit": "1.0.0-rc.6",
+      "drizzle-orm": "1.0.0-rc.6",
+      "elysia": "2.0.0-rc.11",
+      "happy-dom": "21.0.4",
+      "lefthook": "2.3.3",
+      "nuxt": "4.7.1",
+      "oxlint": "1.99.0",
+      "postgres": "4.3.0",
+      "reka-ui": "2.12.0",
+      "tailwind-merge": "3.7.3",
+      "tailwindcss": "4.3.5",
+      "turbo": "2.11.17",
+      "typebox": "1.4.12",
+      "typescript": "7.1.2",
+      "vitest": "5.1.2",
+      "vue": "3.5.48",
+      "vue-router": "5.7.6"
+    },
+    "catalogs": {
+      "vue-compiler": {
+        "typescript": "npm:@typescript/typescript6@6.0.2"
+      }
+    }
+  },
+  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "check": "bun run format:check && bun run lint && bun run deps:check && bun run typecheck && bun run test:unit && bun run build",
+    "db:generate": "bun --filter @neotamia/monorepo-template-database db:generate",
+    "db:migrate": "bun --env-file=.env packages/database/src/migrate.ts",
+    "deps:check": "bun tooling/check-duplicates.ts",
+    "dev": "nook-run --runner -- bun --env-file=.env turbo run dev dev:types --filter='./apps/*' --env-mode=loose",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
+    "lint": "bun lint --no-script && bun run lint:vue",
+    "lint:fix": "bun lint --no-script --fix && oxlint -c packages/config/oxlint/vue.json --fix",
+    "lint:vue": "oxlint -c packages/config/oxlint/vue.json",
+    "prepare": "lefthook install",
+    "test": "bun run test:unit && bun run test:integration",
+    "test:coverage": "turbo run test:coverage --env-mode=loose",
+    "test:e2e": "bun --env-file=.env tooling/assert-test-database.ts && bun --env-file=.env playwright test",
+    "test:integration": "bun --env-file=.env tooling/assert-test-database.ts && bun --env-file=.env turbo run test:integration --concurrency=1 --env-mode=loose",
+    "test:unit": "turbo run test:unit",
+    "typecheck": "turbo run typecheck"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "catalog:",
+    "@commitlint/config-conventional": "catalog:",
+    "@neotamia/nook-run": "catalog:",
+    "@playwright/test": "catalog:",
+    "@types/bun": "catalog:",
+    "lefthook": "catalog:",
+    "oxlint": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:"
+  },
+  "overrides": {
+    "tar": "8.1.12"
+  },
+  "engines": {
+    "bun": "1.5.0"
+  },
+  "packageManager": "bun@1.5.0"
+}

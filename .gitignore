@@ -1,0 +1,24 @@
+node_modules/
+.nuxt/
+.output/
+.turbo/
+dist/
+coverage/
+playwright-report/
+test-results/
+.env
+.env.*
+!.env.example
+!deploy/production.env.example
+*.log
+nook.local.toml
+.DS_Store
+.idea/
+.impeccable/sketches/
+.impeccable/hook.cache.json
+
+# Migrations copied alongside the bundled API
+/apps/api/migrations/
+
+deploy/secrets/
+deploy/production.env
