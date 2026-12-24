@@ -1,4 +1,4 @@
-name: monorepo-template
+name: ntacorn
 
 # Development stack: the source is bind-mounted and the API and Nuxt reload on change. Container
 # dependencies stay in named volumes so they never mix with host-installed node_modules.

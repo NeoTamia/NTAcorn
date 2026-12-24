@@ -11,7 +11,7 @@ COPY packages/database/package.json ./packages/database/
 COPY packages/test-utils/package.json ./packages/test-utils/
 RUN bun install --frozen-lockfile --ignore-scripts
 COPY . .
-RUN bun --filter @neotamia/monorepo-template-contracts build
+RUN bun --filter @neotamia/ntacorn-contracts build
 
 FROM oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS runtime
 WORKDIR /app
@@ -22,7 +22,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 FROM workspace AS api-build
-RUN bun --filter @neotamia/monorepo-template-api build
+RUN bun --filter @neotamia/ntacorn-api build
 
 FROM runtime AS api
 COPY --from=api-build --chown=bun:bun /app/apps/api/dist ./dist

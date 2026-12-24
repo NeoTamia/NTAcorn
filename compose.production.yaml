@@ -1,4 +1,4 @@
-name: monorepo-template-production
+name: ntacorn-production
 
 x-runtime: &runtime
   init: true
@@ -38,7 +38,7 @@ services:
 
   api:
     <<: *runtime
-    image: ${IMAGE_REGISTRY:-ghcr.io/neotamia}/monorepo-template-api@${API_IMAGE_DIGEST:?set API_IMAGE_DIGEST}
+    image: ${IMAGE_REGISTRY:-ghcr.io/neotamia}/ntacorn-api@${API_IMAGE_DIGEST:?set API_IMAGE_DIGEST}
     environment:
       API_HOST: 0.0.0.0
       API_PORT: 8080
@@ -66,7 +66,7 @@ services:
 
   web:
     <<: *runtime
-    image: ${IMAGE_REGISTRY:-ghcr.io/neotamia}/monorepo-template-web@${WEB_IMAGE_DIGEST:?set WEB_IMAGE_DIGEST}
+    image: ${IMAGE_REGISTRY:-ghcr.io/neotamia}/ntacorn-web@${WEB_IMAGE_DIGEST:?set WEB_IMAGE_DIGEST}
     environment:
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: 3000

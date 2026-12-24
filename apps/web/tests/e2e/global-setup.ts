@@ -1,4 +1,4 @@
-import { createTestDatabase } from "@neotamia/monorepo-template-database/test-support";
+import { createTestDatabase } from "@neotamia/ntacorn-database/test-support";
 
 export default async function globalSetup() {
   const database = await createTestDatabase();

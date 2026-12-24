@@ -1,5 +1,5 @@
 {
-  "name": "@neotamia/monorepo-template-api",
+  "name": "@neotamia/ntacorn-api",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -21,14 +21,14 @@
   "dependencies": {
     "@elysia/cors": "catalog:",
     "@elysia/openapi": "catalog:",
-    "@neotamia/monorepo-template-contracts": "workspace:*",
-    "@neotamia/monorepo-template-database": "workspace:*",
+    "@neotamia/ntacorn-contracts": "workspace:*",
+    "@neotamia/ntacorn-database": "workspace:*",
     "drizzle-orm": "catalog:",
     "elysia": "catalog:",
     "typebox": "catalog:"
   },
   "devDependencies": {
-    "@neotamia/monorepo-template-config": "workspace:*",
+    "@neotamia/ntacorn-config": "workspace:*",
     "@neotamia/nook-run": "catalog:",
     "@types/bun": "catalog:",
     "typescript": "catalog:"

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createTodoRepository } from "@neotamia/monorepo-template-database";
-import { createTestDatabase } from "@neotamia/monorepo-template-database/test-support";
+import { createTodoRepository } from "@neotamia/ntacorn-database";
+import { createTestDatabase } from "@neotamia/ntacorn-database/test-support";
 import { createApp } from "@/app";
 
 let database: Awaited<ReturnType<typeof createTestDatabase>>;

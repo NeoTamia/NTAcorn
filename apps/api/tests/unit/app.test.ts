@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import type { TodoRepository } from "@neotamia/monorepo-template-database";
+import type { TodoRepository } from "@neotamia/ntacorn-database";
 import { createApp } from "@/app";
 
 const createdAt = new Date("2026-08-23T10:00:00.000Z");

@@ -1,4 +1,4 @@
-import { createApiClient } from "@neotamia/monorepo-template-api-client";
+import { createApiClient } from "@neotamia/ntacorn-api-client";
 
 export function useApi() {
   const config = useRuntimeConfig();

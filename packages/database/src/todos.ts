@@ -1,4 +1,4 @@
-import type { CreateTodo, Todo, UpdateTodo } from "@neotamia/monorepo-template-contracts";
+import type { CreateTodo, Todo, UpdateTodo } from "@neotamia/ntacorn-contracts";
 import { desc, eq } from "drizzle-orm";
 import type { Database } from "./client";
 import { todos } from "./schema";

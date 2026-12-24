@@ -18,18 +18,18 @@
 <!-- PROJECT LOGO -->
 <br />
 <div align="center">
-  <a href="https://github.com/NeoTamia/monorepo-template">
+  <a href="https://github.com/NeoTamia/NTAcorn">
     <img src="https://avatars.githubusercontent.com/u/210235009?s=200&v=4" alt="Logo" width="80" height="80">
   </a>
 
-<h3 align="center">monorepo-template</h3>
+<h3 align="center">ntacorn</h3>
 
   <p align="center">
     A production-minded TypeScript monorepo for NeoTamia web applications. <br />
     <br />
-    <a href="https://github.com/NeoTamia/monorepo-template/issues">Report Bug</a>
+    <a href="https://github.com/NeoTamia/NTAcorn/issues">Report Bug</a>
     ·
-    <a href="https://github.com/NeoTamia/monorepo-template/issues">Request Feature</a>
+    <a href="https://github.com/NeoTamia/NTAcorn/issues">Request Feature</a>
   </p>
 </div>
 
@@ -151,8 +151,8 @@ Clone the project and install its locked dependencies.
 #### Clone & install
 
 ```sh
-git clone git@github.com:NeoTamia/monorepo-template.git
-cd monorepo-template
+git clone git@github.com:NeoTamia/NTAcorn.git
+cd ntacorn
 cp .env.example .env
 bun install --frozen-lockfile
 ```
@@ -186,13 +186,13 @@ readiness.
 
 The `dev` scripts go through [`@neotamia/nook-run`](https://github.com/NeoTamia/NTNook). With
 Nook and its Caddy prepared, `bun run dev` serves the frontend at
-<https://web.monorepo-template.localhost> and the API at <https://api.monorepo-template.localhost>;
+<https://web.ntacorn.localhost> and the API at <https://api.ntacorn.localhost>;
 Nook allocates the ports and prints the URLs. Without Nook, the same command warns and falls back
 to the localhost ports above.
 
 At the root, `nook-run --runner` keeps Turbo as the task runner and each app's `dev` script joins
 its session. The root `nook.toml` declares the apps, points the frontend at the API and lets the
-API accept `*.monorepo-template.localhost` origins. Both apps still read the root `.env` for
+API accept `*.ntacorn.localhost` origins. Both apps still read the root `.env` for
 everything else. `bun run dev` inside `apps/api` or `apps/web` starts that app alone with the same
 URL; a standalone frontend uses the `NUXT_*_API_BASE_URL` values from `.env`.
 
@@ -307,16 +307,16 @@ information.
 <!-- MARKDOWN LINKS & IMAGES -->
 <!-- https://www.markdownguide.org/basic-syntax/#reference-style-links -->
 
-[contributors-shield]: https://img.shields.io/github/contributors/NeoTamia/monorepo-template.svg?style=for-the-badge
-[contributors-url]: https://github.com/NeoTamia/monorepo-template/graphs/contributors
-[forks-shield]: https://img.shields.io/github/forks/NeoTamia/monorepo-template.svg?style=for-the-badge
-[forks-url]: https://github.com/NeoTamia/monorepo-template/network/members
-[stars-shield]: https://img.shields.io/github/stars/NeoTamia/monorepo-template.svg?style=for-the-badge
-[stars-url]: https://github.com/NeoTamia/monorepo-template/stargazers
-[issues-shield]: https://img.shields.io/github/issues/NeoTamia/monorepo-template.svg?style=for-the-badge
-[issues-url]: https://github.com/NeoTamia/monorepo-template/issues
-[license-shield]: https://img.shields.io/github/license/NeoTamia/monorepo-template.svg?style=for-the-badge
-[license-url]: https://github.com/NeoTamia/monorepo-template/blob/main/LICENSE
+[contributors-shield]: https://img.shields.io/github/contributors/NeoTamia/NTAcorn.svg?style=for-the-badge
+[contributors-url]: https://github.com/NeoTamia/NTAcorn/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/NeoTamia/NTAcorn.svg?style=for-the-badge
+[forks-url]: https://github.com/NeoTamia/NTAcorn/network/members
+[stars-shield]: https://img.shields.io/github/stars/NeoTamia/NTAcorn.svg?style=for-the-badge
+[stars-url]: https://github.com/NeoTamia/NTAcorn/stargazers
+[issues-shield]: https://img.shields.io/github/issues/NeoTamia/NTAcorn.svg?style=for-the-badge
+[issues-url]: https://github.com/NeoTamia/NTAcorn/issues
+[license-shield]: https://img.shields.io/github/license/NeoTamia/NTAcorn.svg?style=for-the-badge
+[license-url]: https://github.com/NeoTamia/NTAcorn/blob/main/LICENSE
 [product-screenshot]: https://avatars.githubusercontent.com/u/116024069?s=200&v=4
 [contributing-url]: CONTRIBUTING.md
 [security-url]: SECURITY.md

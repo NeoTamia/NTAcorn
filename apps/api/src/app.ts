@@ -7,8 +7,8 @@ import {
   TodoListSchema,
   TodoSchema,
   UpdateTodoSchema,
-} from "@neotamia/monorepo-template-contracts";
-import type { TodoRepository } from "@neotamia/monorepo-template-database";
+} from "@neotamia/ntacorn-contracts";
+import type { TodoRepository } from "@neotamia/ntacorn-database";
 import { Type } from "typebox";
 import { Elysia, NotFound, ParseError, ValidationError, problem, setupTypebox } from "elysia";
 import { version } from "../package.json";

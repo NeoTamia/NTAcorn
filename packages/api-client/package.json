@@ -1,5 +1,5 @@
 {
-  "name": "@neotamia/monorepo-template-api-client",
+  "name": "@neotamia/ntacorn-api-client",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -14,8 +14,8 @@
     "@elysia/eden": "catalog:"
   },
   "devDependencies": {
-    "@neotamia/monorepo-template-api": "workspace:*",
-    "@neotamia/monorepo-template-config": "workspace:*",
+    "@neotamia/ntacorn-api": "workspace:*",
+    "@neotamia/ntacorn-config": "workspace:*",
     "@types/bun": "catalog:",
     "typescript": "catalog:"
   }

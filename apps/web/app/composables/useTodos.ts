@@ -1,5 +1,5 @@
-import type { CreateTodo, UpdateTodo } from "@neotamia/monorepo-template-contracts";
-import { unwrap } from "@neotamia/monorepo-template-api-client";
+import type { CreateTodo, UpdateTodo } from "@neotamia/ntacorn-contracts";
+import { unwrap } from "@neotamia/ntacorn-api-client";
 
 export function useTodosApi() {
   const todos = useApi().api.v1.todos;

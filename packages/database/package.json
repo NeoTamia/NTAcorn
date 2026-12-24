@@ -1,5 +1,5 @@
 {
-  "name": "@neotamia/monorepo-template-database",
+  "name": "@neotamia/ntacorn-database",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -16,12 +16,12 @@
     "typecheck": "bun check"
   },
   "dependencies": {
-    "@neotamia/monorepo-template-contracts": "workspace:*",
+    "@neotamia/ntacorn-contracts": "workspace:*",
     "drizzle-orm": "catalog:",
     "postgres": "catalog:"
   },
   "devDependencies": {
-    "@neotamia/monorepo-template-config": "workspace:*",
+    "@neotamia/ntacorn-config": "workspace:*",
     "@types/bun": "catalog:",
     "drizzle-kit": "catalog:",
     "typescript": "catalog:"

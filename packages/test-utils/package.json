@@ -1,5 +1,5 @@
 {
-  "name": "@neotamia/monorepo-template-test-utils",
+  "name": "@neotamia/ntacorn-test-utils",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "typecheck": "bun check"
   },
   "devDependencies": {
-    "@neotamia/monorepo-template-config": "workspace:*",
+    "@neotamia/ntacorn-config": "workspace:*",
     "@types/bun": "catalog:",
     "typescript": "catalog:"
   }

@@ -1,5 +1,5 @@
 export type { App } from "./app";
-import { createDatabase, createTodoRepository, runMigrations } from "@neotamia/monorepo-template-database";
+import { createDatabase, createTodoRepository, runMigrations } from "@neotamia/ntacorn-database";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { loadApiEnv } from "./env";

@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/devcontainers/spec/main/schemas/devContainer.schema.json",
-  "name": "monorepo-template",
+  "name": "ntacorn",
   "dockerComposeFile": ["../compose.yaml"],
   "service": "workspace",
   "runServices": ["postgres", "workspace"],

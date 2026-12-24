@@ -6,10 +6,10 @@ prefer_branch: dev
 
 identity:
   extra:
-    "@neotamia/monorepo-template": "@{owner_lower}/{kebab}"
-    NeoTamia/monorepo-template: "{owner}/{kebab}"
+    "@neotamia/ntacorn": "@{owner_lower}/{kebab}"
+    NeoTamia/NTAcorn: "{owner}/{kebab}"
     ghcr.io/neotamia: "ghcr.io/{owner_lower}"
-    "@alwyn974": "@{owner}"
+    "@NeoTamia": "@{owner}"
   owner_files:
     - README.md
     - CONTRIBUTING.md

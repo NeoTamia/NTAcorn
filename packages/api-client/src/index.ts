@@ -1,5 +1,5 @@
 import { treaty } from "@elysia/eden";
-import type { App } from "@neotamia/monorepo-template-api";
+import type { App } from "@neotamia/ntacorn-api";
 
 export type { App };
 export type ApiClient = ReturnType<typeof treaty<App>>;

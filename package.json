@@ -1,5 +1,5 @@
 {
-  "name": "@neotamia/monorepo-template",
+  "name": "@neotamia/ntacorn",
   "version": "0.0.0",
   "private": true,
   "workspaces": {
@@ -52,7 +52,7 @@
   "scripts": {
     "build": "turbo run build",
     "check": "bun run format:check && bun run lint && bun run deps:check && bun run typecheck && bun run test:unit && bun run build",
-    "db:generate": "bun --filter @neotamia/monorepo-template-database db:generate",
+    "db:generate": "bun --filter @neotamia/ntacorn-database db:generate",
     "db:migrate": "bun --env-file=.env packages/database/src/migrate.ts",
     "deps:check": "bun tooling/check-duplicates.ts",
     "dev": "nook-run --runner -- bun --env-file=.env turbo run dev dev:types --filter='./apps/*' --env-mode=loose",
