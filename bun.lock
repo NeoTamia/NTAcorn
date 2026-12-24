@@ -22,15 +22,39 @@
       "dependencies": {
         "@elysia/cors": "catalog:",
         "@elysia/openapi": "catalog:",
+        "@neotamia/ntacorn-build-dockerfile": "workspace:*",
+        "@neotamia/ntacorn-build-image": "workspace:*",
         "@neotamia/ntacorn-contracts": "workspace:*",
+        "@neotamia/ntacorn-core": "workspace:*",
         "@neotamia/ntacorn-database": "workspace:*",
+        "@neotamia/ntacorn-edge-caddy": "workspace:*",
+        "@neotamia/ntacorn-git-cli": "workspace:*",
+        "@neotamia/ntacorn-project-config": "workspace:*",
+        "@neotamia/ntacorn-runtime-docker": "workspace:*",
         "drizzle-orm": "catalog:",
         "elysia": "catalog:",
         "typebox": "catalog:",
       },
       "devDependencies": {
-        "@neotamia/ntacorn-config": "workspace:*",
         "@neotamia/nook-run": "catalog:",
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "apps/cli": {
+      "name": "@neotamia/ntacorn-cli",
+      "version": "0.0.0",
+      "bin": {
+        "acorn": "./src/index.ts",
+      },
+      "dependencies": {
+        "@neotamia/ntacorn-api-client": "workspace:*",
+        "@neotamia/ntacorn-contracts": "workspace:*",
+        "@neotamia/ntacorn-project-config": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
         "@types/bun": "catalog:",
         "typescript": "catalog:",
       },
@@ -51,9 +75,9 @@
         "vue-router": "catalog:",
       },
       "devDependencies": {
+        "@neotamia/nook-run": "catalog:",
         "@neotamia/ntacorn-config": "workspace:*",
         "@neotamia/ntacorn-database": "workspace:*",
-        "@neotamia/nook-run": "catalog:",
         "@nuxt/test-utils": "catalog:",
         "@playwright/test": "catalog:",
         "@tailwindcss/vite": "catalog:",
@@ -80,6 +104,30 @@
         "typescript": "catalog:",
       },
     },
+    "packages/build/dockerfile": {
+      "name": "@neotamia/ntacorn-build-dockerfile",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/build/image": {
+      "name": "@neotamia/ntacorn-build-image",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/config": {
       "name": "@neotamia/ntacorn-config",
       "version": "0.0.0",
@@ -89,6 +137,19 @@
       "version": "0.0.0",
       "dependencies": {
         "typebox": "catalog:",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/core": {
+      "name": "@neotamia/ntacorn-core",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+        "@neotamia/ntacorn-project-config": "workspace:*",
       },
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
@@ -111,9 +172,60 @@
         "typescript": "catalog:",
       },
     },
+    "packages/edge/caddy": {
+      "name": "@neotamia/ntacorn-edge-caddy",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/git/cli": {
+      "name": "@neotamia/ntacorn-git-cli",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/project-config": {
+      "name": "@neotamia/ntacorn-project-config",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/runtime/docker": {
+      "name": "@neotamia/ntacorn-runtime-docker",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/test-utils": {
       "name": "@neotamia/ntacorn-test-utils",
       "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
         "@types/bun": "catalog:",
@@ -365,21 +477,37 @@
 
     "@mdit-vue/types": ["@mdit-vue/types@4.0.0", "", { "dependencies": { "markdown-it": "^15.0.3" } }, "sha512-c8YYON97dW2WIE5zPwH5noB8a9JYsvktEZLy8G3nLcsDJTlnzVJ0Ux9VRNqkv8yEHN+iTLP53wuB+Vd79ntICw=="],
 
+    "@neotamia/nook-run": ["@neotamia/nook-run@1.1.0", "", { "bin": { "nook-run": "bin/nook-run.js" } }, "sha512-6yD12MwysQyDVvqGajLny7gwFBoVo6VF9oSduZxevOO9N7KHaMvlFfiDWSrKY+0lU7+ctc4aHcAGQjnoM7lyag=="],
+
     "@neotamia/ntacorn-api": ["@neotamia/ntacorn-api@workspace:apps/api"],
 
     "@neotamia/ntacorn-api-client": ["@neotamia/ntacorn-api-client@workspace:packages/api-client"],
+
+    "@neotamia/ntacorn-build-dockerfile": ["@neotamia/ntacorn-build-dockerfile@workspace:packages/build/dockerfile"],
+
+    "@neotamia/ntacorn-build-image": ["@neotamia/ntacorn-build-image@workspace:packages/build/image"],
+
+    "@neotamia/ntacorn-cli": ["@neotamia/ntacorn-cli@workspace:apps/cli"],
 
     "@neotamia/ntacorn-config": ["@neotamia/ntacorn-config@workspace:packages/config"],
 
     "@neotamia/ntacorn-contracts": ["@neotamia/ntacorn-contracts@workspace:packages/contracts"],
 
+    "@neotamia/ntacorn-core": ["@neotamia/ntacorn-core@workspace:packages/core"],
+
     "@neotamia/ntacorn-database": ["@neotamia/ntacorn-database@workspace:packages/database"],
+
+    "@neotamia/ntacorn-edge-caddy": ["@neotamia/ntacorn-edge-caddy@workspace:packages/edge/caddy"],
+
+    "@neotamia/ntacorn-git-cli": ["@neotamia/ntacorn-git-cli@workspace:packages/git/cli"],
+
+    "@neotamia/ntacorn-project-config": ["@neotamia/ntacorn-project-config@workspace:packages/project-config"],
+
+    "@neotamia/ntacorn-runtime-docker": ["@neotamia/ntacorn-runtime-docker@workspace:packages/runtime/docker"],
 
     "@neotamia/ntacorn-test-utils": ["@neotamia/ntacorn-test-utils@workspace:packages/test-utils"],
 
     "@neotamia/ntacorn-web": ["@neotamia/ntacorn-web@workspace:apps/web"],
-
-    "@neotamia/nook-run": ["@neotamia/nook-run@1.1.0", "", { "bin": { "nook-run": "bin/nook-run.js" } }, "sha512-6yD12MwysQyDVvqGajLny7gwFBoVo6VF9oSduZxevOO9N7KHaMvlFfiDWSrKY+0lU7+ctc4aHcAGQjnoM7lyag=="],
 
     "@nodelib/fs.scandir": ["@nodelib/fs.scandir@2.1.5", "", { "dependencies": { "@nodelib/fs.stat": "2.0.5", "run-parallel": "^1.1.9" } }, "sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g=="],
 

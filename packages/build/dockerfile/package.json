@@ -1,0 +1,25 @@
+{
+  "name": "@neotamia/ntacorn-build-dockerfile",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Builder that runs a BuildKit build from a fetched source.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
+    "test:integration": "bun test --pass-with-no-tests tests/integration",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@neotamia/ntacorn-contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@neotamia/ntacorn-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -12,22 +12,33 @@ x-workspace: &workspace
     - .:/workspace
     - node-modules:/workspace/node_modules
     - api-node-modules:/workspace/apps/api/node_modules
+    - cli-node-modules:/workspace/apps/cli/node_modules
     - web-node-modules:/workspace/apps/web/node_modules
     - api-client-node-modules:/workspace/packages/api-client/node_modules
+    - build-dockerfile-node-modules:/workspace/packages/build/dockerfile/node_modules
+    - build-image-node-modules:/workspace/packages/build/image/node_modules
     - config-node-modules:/workspace/packages/config/node_modules
     - contracts-node-modules:/workspace/packages/contracts/node_modules
+    - core-node-modules:/workspace/packages/core/node_modules
     - database-node-modules:/workspace/packages/database/node_modules
+    - edge-caddy-node-modules:/workspace/packages/edge/caddy/node_modules
+    - git-cli-node-modules:/workspace/packages/git/cli/node_modules
+    - project-config-node-modules:/workspace/packages/project-config/node_modules
+    - runtime-docker-node-modules:/workspace/packages/runtime/docker/node_modules
     - test-utils-node-modules:/workspace/packages/test-utils/node_modules
 
 services:
   postgres:
     image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
     environment:
+      # PostgreSQL listens on the published port inside the container too, so the localhost URLs of
+      # .env.example also work from the devcontainer, which shares this network namespace.
+      PGPORT: ${POSTGRES_HOST_PORT:-55460}
       POSTGRES_DB: app
       POSTGRES_PASSWORD: app
       POSTGRES_USER: app
     ports:
-      - "${POSTGRES_HOST_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-55460}:${POSTGRES_HOST_PORT:-55460}"
     volumes:
       - postgres-data:/var/lib/postgresql
       - ./deploy/postgres/init-test-database.sql:/docker-entrypoint-initdb.d/10-create-test-database.sql:ro
@@ -37,6 +48,21 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    restart: unless-stopped
+
+  # Deployment queue and cache (lot F). Development only: no password, published on loopback.
+  redis:
+    image: redis:8.12.2-trixie@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-56380}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
   # Syncs the dependency volumes with the bind-mounted lockfile before the applications start.
@@ -52,15 +78,18 @@ services:
     environment:
       API_HOST: 0.0.0.0
       API_PORT: 8080
-      CORS_ORIGINS: http://localhost:${WEB_HOST_PORT:-3000},http://127.0.0.1:${WEB_HOST_PORT:-3000}
-      DATABASE_URL: postgres://app:app@postgres:5432/app
+      CORS_ORIGINS: http://localhost:${WEB_HOST_PORT:-18430},http://127.0.0.1:${WEB_HOST_PORT:-18430}
+      DATABASE_URL: postgres://app:app@postgres:${POSTGRES_HOST_PORT:-55460}/app
       NODE_ENV: development
+      REDIS_URL: redis://redis:6379
     ports:
-      - "${API_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${API_HOST_PORT:-18480}:8080"
     depends_on:
       deps:
         condition: service_completed_successfully
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://localhost:8080/ready"]
@@ -77,9 +106,9 @@ services:
     environment:
       NODE_ENV: development
       NUXT_API_BASE_URL: http://api:8080
-      NUXT_PUBLIC_API_BASE_URL: http://localhost:${API_HOST_PORT:-8080}
+      NUXT_PUBLIC_API_BASE_URL: http://localhost:${API_HOST_PORT:-18480}
     ports:
-      - "${WEB_HOST_PORT:-3000}:3000"
+      - "127.0.0.1:${WEB_HOST_PORT:-18430}:3000"
     depends_on:
       api:
         condition: service_healthy
@@ -103,11 +132,20 @@ services:
 
 volumes:
   postgres-data:
+  redis-data:
   node-modules:
   api-node-modules:
+  cli-node-modules:
   web-node-modules:
   api-client-node-modules:
+  build-dockerfile-node-modules:
+  build-image-node-modules:
   config-node-modules:
   contracts-node-modules:
+  core-node-modules:
   database-node-modules:
+  edge-caddy-node-modules:
+  git-cli-node-modules:
+  project-config-node-modules:
+  runtime-docker-node-modules:
   test-utils-node-modules:

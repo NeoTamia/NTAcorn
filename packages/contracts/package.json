@@ -4,13 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts",
-    "./todos": "./src/todos.ts"
+    ".": "./src/index.ts"
   },
   "scripts": {
     "build": "bun build src/index.ts --outdir dist --target browser --format esm",
-    "test:coverage": "bun test --coverage tests/unit",
-    "test:unit": "bun test tests/unit",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
     "typecheck": "bun check"
   },
   "dependencies": {

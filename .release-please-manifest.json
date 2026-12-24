@@ -1,7 +1,15 @@
 {
   "apps/api": "0.0.0",
+  "apps/cli": "0.0.0",
   "apps/web": "0.0.0",
   "packages/api-client": "0.0.0",
+  "packages/build/dockerfile": "0.0.0",
+  "packages/build/image": "0.0.0",
   "packages/contracts": "0.0.0",
-  "packages/database": "0.0.0"
+  "packages/core": "0.0.0",
+  "packages/database": "0.0.0",
+  "packages/edge/caddy": "0.0.0",
+  "packages/git/cli": "0.0.0",
+  "packages/project-config": "0.0.0",
+  "packages/runtime/docker": "0.0.0"
 }

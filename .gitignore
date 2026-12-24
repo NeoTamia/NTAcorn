@@ -22,3 +22,6 @@ nook.local.toml
 
 deploy/secrets/
 deploy/production.env
+
+# Local NTAcorn worker state (clones, build logs)
+.acorn-state/

@@ -1,15 +1,5 @@
 import { cors } from "@elysia/cors";
 import { openapi } from "@elysia/openapi";
-import {
-  ApiProblemSchema,
-  CreateTodoSchema,
-  TodoIdParamsSchema,
-  TodoListSchema,
-  TodoSchema,
-  UpdateTodoSchema,
-} from "@neotamia/ntacorn-contracts";
-import type { TodoRepository } from "@neotamia/ntacorn-database";
-import { Type } from "typebox";
 import { Elysia, NotFound, ParseError, ValidationError, problem, setupTypebox } from "elysia";
 import { version } from "../package.json";
 import { log } from "./logger";
@@ -21,13 +11,10 @@ setupTypebox();
 export interface AppDependencies {
   corsOrigins: (string | RegExp)[];
   isDatabaseReady: () => Promise<boolean>;
-  todos: TodoRepository;
 }
 
-const todoNotFound = { code: "TODO_NOT_FOUND", title: "Todo not found" } as const;
-
 // Scalar reference at /openapi and the OpenAPI 3.1 document at /openapi/json, built from the route schemas.
-const docs = openapi({ documentation: { info: { title: "Monorepo template API", version } } });
+const docs = openapi({ documentation: { info: { title: "NTAcorn API", version } } });
 
 export function createApp(dependencies: AppDependencies) {
   const requests = new WeakMap<Request, { requestId: string; startedAt: number }>();
@@ -95,43 +82,7 @@ export function createApp(dependencies: AppDependencies) {
       return ready
         ? { status: "ready" as const }
         : problemOf(request, 503, { code: "NOT_READY", title: "Database unavailable" });
-    })
-    .group("/api/v1/todos", app =>
-      app
-        .get("/", { response: TodoListSchema }, () => dependencies.todos.list())
-        .get(
-          "/:id",
-          { params: TodoIdParamsSchema, response: { 200: TodoSchema, 404: ApiProblemSchema } },
-          async ({ params, request }) =>
-            (await dependencies.todos.findById(params.id)) ?? problemOf(request, 404, todoNotFound)
-        )
-        .post("/", { body: CreateTodoSchema, response: { 201: TodoSchema } }, async ({ body, status }) =>
-          status(201, await dependencies.todos.create({ title: body.title.trim() }))
-        )
-        .patch(
-          "/:id",
-          {
-            body: UpdateTodoSchema,
-            params: TodoIdParamsSchema,
-            response: { 200: TodoSchema, 404: ApiProblemSchema },
-          },
-          async ({ body, params, request }) => {
-            const todo = await dependencies.todos.update(params.id, {
-              ...body,
-              ...(body.title === undefined ? {} : { title: body.title.trim() }),
-            });
-            return todo ?? problemOf(request, 404, todoNotFound);
-          }
-        )
-        .delete(
-          "/:id",
-          { params: TodoIdParamsSchema, response: { 204: Type.Void(), 404: ApiProblemSchema } },
-          async ({ params, request, status }) =>
-            (await dependencies.todos.remove(params.id))
-              ? status(204, undefined)
-              : problemOf(request, 404, todoNotFound)
-        )
-    );
+    });
 }
 
 // The web app and other clients import this type through the declarations `bun run build` writes.

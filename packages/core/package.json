@@ -1,0 +1,26 @@
+{
+  "name": "@neotamia/ntacorn-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Deployment pipeline, plugin registry, typed event bus and state machine. Depends only on ports.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
+    "test:integration": "bun test --pass-with-no-tests tests/integration",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@neotamia/ntacorn-contracts": "workspace:*",
+    "@neotamia/ntacorn-project-config": "workspace:*"
+  },
+  "devDependencies": {
+    "@neotamia/ntacorn-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

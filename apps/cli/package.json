@@ -1,0 +1,27 @@
+{
+  "name": "@neotamia/ntacorn-cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "acorn": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "compile": "bun build src/index.ts --compile --outfile dist/acorn",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
+    "test:integration": "bun test --pass-with-no-tests tests/integration",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@neotamia/ntacorn-api-client": "workspace:*",
+    "@neotamia/ntacorn-contracts": "workspace:*",
+    "@neotamia/ntacorn-project-config": "workspace:*"
+  },
+  "devDependencies": {
+    "@neotamia/ntacorn-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,5 +1,5 @@
 export type { App } from "./app";
-import { createDatabase, createTodoRepository, runMigrations } from "@neotamia/ntacorn-database";
+import { createDatabase, runMigrations } from "@neotamia/ntacorn-database";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { loadApiEnv } from "./env";
@@ -9,7 +9,6 @@ const env = await loadApiEnv();
 const { client, db } = createDatabase(env.databaseUrl);
 const app = createApp({
   corsOrigins: env.corsOrigins,
-  todos: createTodoRepository(db),
   isDatabaseReady: async () => {
     try {
       await db.execute(sql`select 1`);

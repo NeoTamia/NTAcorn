@@ -12,18 +12,26 @@ WORKDIR /workspace
 USER bun
 COPY --chown=bun:bun package.json bun.lock bunfig.toml ./
 COPY --chown=bun:bun apps/api/package.json ./apps/api/
+COPY --chown=bun:bun apps/cli/package.json ./apps/cli/
 COPY --chown=bun:bun apps/web/package.json ./apps/web/
 COPY --chown=bun:bun packages/api-client/package.json ./packages/api-client/
+COPY --chown=bun:bun packages/build/dockerfile/package.json ./packages/build/dockerfile/
+COPY --chown=bun:bun packages/build/image/package.json ./packages/build/image/
 COPY --chown=bun:bun packages/config/package.json ./packages/config/
 COPY --chown=bun:bun packages/contracts/package.json ./packages/contracts/
+COPY --chown=bun:bun packages/core/package.json ./packages/core/
 COPY --chown=bun:bun packages/database/package.json ./packages/database/
+COPY --chown=bun:bun packages/edge/caddy/package.json ./packages/edge/caddy/
+COPY --chown=bun:bun packages/git/cli/package.json ./packages/git/cli/
+COPY --chown=bun:bun packages/project-config/package.json ./packages/project-config/
+COPY --chown=bun:bun packages/runtime/docker/package.json ./packages/runtime/docker/
 COPY --chown=bun:bun packages/test-utils/package.json ./packages/test-utils/
 # Every workspace gets a node_modules directory, even without dependencies, so that its volume
 # mount point is owned by bun rather than root. The devcontainer remaps bun to the host UID
 # (updateRemoteUserUID) without touching these directories, so they are made writable by any UID.
 RUN --mount=type=cache,target=/home/bun/.bun/install/cache,uid=1000,gid=1000 \
     bun install --frozen-lockfile --ignore-scripts \
-    && for workspace in apps/* packages/*; do mkdir -p "$workspace/node_modules"; done \
-    && chmod -R a+rwX node_modules apps/*/node_modules packages/*/node_modules
+    && for workspace in apps/* packages/* packages/*/*; do if [ -f "$workspace/package.json" ]; then mkdir -p "$workspace/node_modules"; fi; done \
+    && chmod -R a+rwX node_modules apps/*/node_modules packages/*/node_modules packages/*/*/node_modules
 EXPOSE 3000 8080
 CMD ["sleep", "infinity"]

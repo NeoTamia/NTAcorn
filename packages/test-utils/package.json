@@ -7,11 +7,15 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
     "typecheck": "bun check"
   },
   "devDependencies": {
     "@neotamia/ntacorn-config": "workspace:*",
     "@types/bun": "catalog:",
     "typescript": "catalog:"
+  },
+  "dependencies": {
+    "@neotamia/ntacorn-contracts": "workspace:*"
   }
 }

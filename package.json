@@ -5,7 +5,8 @@
   "workspaces": {
     "packages": [
       "apps/*",
-      "packages/*"
+      "packages/*",
+      "packages/*/*"
     ],
     "catalog": {
       "@commitlint/cli": "21.3.0",

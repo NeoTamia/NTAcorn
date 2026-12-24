@@ -55,6 +55,10 @@
       "component": "api",
       "release-type": "node"
     },
+    "apps/cli": {
+      "component": "cli",
+      "release-type": "node"
+    },
     "apps/web": {
       "component": "web",
       "release-type": "node"
@@ -63,12 +67,40 @@
       "component": "api-client",
       "release-type": "node"
     },
+    "packages/build/dockerfile": {
+      "component": "build-dockerfile",
+      "release-type": "node"
+    },
+    "packages/build/image": {
+      "component": "build-image",
+      "release-type": "node"
+    },
     "packages/contracts": {
       "component": "contracts",
       "release-type": "node"
     },
+    "packages/core": {
+      "component": "core",
+      "release-type": "node"
+    },
     "packages/database": {
       "component": "database",
+      "release-type": "node"
+    },
+    "packages/edge/caddy": {
+      "component": "edge-caddy",
+      "release-type": "node"
+    },
+    "packages/git/cli": {
+      "component": "git-cli",
+      "release-type": "node"
+    },
+    "packages/project-config": {
+      "component": "project-config",
+      "release-type": "node"
+    },
+    "packages/runtime/docker": {
+      "component": "runtime-docker",
       "release-type": "node"
     }
   },

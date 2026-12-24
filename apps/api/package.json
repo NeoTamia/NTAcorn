@@ -14,15 +14,22 @@
     "dev:types": "bun build src/index.ts --outdir dist --target bun --dts --watch --no-clear-screen",
     "start": "bun dist/index.js",
     "test:coverage": "bun test --coverage tests/unit tests/integration",
-    "test:integration": "bun test tests/integration",
+    "test:integration": "bun test --pass-with-no-tests tests/integration",
     "test:unit": "bun test tests/unit",
     "typecheck": "bun check"
   },
   "dependencies": {
     "@elysia/cors": "catalog:",
     "@elysia/openapi": "catalog:",
+    "@neotamia/ntacorn-build-dockerfile": "workspace:*",
+    "@neotamia/ntacorn-build-image": "workspace:*",
     "@neotamia/ntacorn-contracts": "workspace:*",
+    "@neotamia/ntacorn-core": "workspace:*",
     "@neotamia/ntacorn-database": "workspace:*",
+    "@neotamia/ntacorn-edge-caddy": "workspace:*",
+    "@neotamia/ntacorn-git-cli": "workspace:*",
+    "@neotamia/ntacorn-project-config": "workspace:*",
+    "@neotamia/ntacorn-runtime-docker": "workspace:*",
     "drizzle-orm": "catalog:",
     "elysia": "catalog:",
     "typebox": "catalog:"
