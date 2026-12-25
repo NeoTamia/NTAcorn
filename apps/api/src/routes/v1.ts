@@ -2,6 +2,8 @@ import {
   AcceptedSchema,
   ApiProblemSchema,
   CreateDeploymentSchema,
+  CreateDeployTriggerSchema,
+  CreateGitAppManifestSchema,
   CreateDomainSchema,
   CreateEnvironmentSchema,
   CreateProjectSchema,
@@ -14,6 +16,8 @@ import {
   DeploymentLogsQuerySchema,
   DeploymentParamsSchema,
   DeploymentSchema,
+  DeployTriggerListSchema,
+  DeployTriggerSchema,
   DomainListSchema,
   DomainParamsSchema,
   DomainSchema,
@@ -21,6 +25,13 @@ import {
   EnvironmentListSchema,
   EnvironmentParamsSchema,
   EnvironmentSchema,
+  GitAppCallbackQuerySchema,
+  GitAppManifestResultSchema,
+  GitAppSchema,
+  GitHubWebhookHeadersSchema,
+  GitInstallationListSchema,
+  GitInstallationParamsSchema,
+  GitRepositoryListSchema,
   IfMatchHeadersSchema,
   InstanceSettingsViewSchema,
   JoinRequestSchema,
@@ -28,7 +39,14 @@ import {
   ProjectListSchema,
   ProjectParamsSchema,
   ProjectSchema,
+  PreviewListSchema,
+  PreviewParamsSchema,
+  PreviewPolicySchema,
+  PreviewSchema,
+  PutPreviewPolicySchema,
+  PutRepositoryLinkSchema,
   PutVariablesSchema,
+  RepositoryLinkSchema,
   ResourceListSchema,
   ResourceParamsSchema,
   ResourceSchema,
@@ -36,6 +54,8 @@ import {
   ServerListSchema,
   ServerParamsSchema,
   ServerSchema,
+  TriggerParamsSchema,
+  UpdateDeployTriggerSchema,
   UpdateDomainSchema,
   UpdateEnvironmentSchema,
   UpdateInstanceSettingsSchema,
@@ -45,7 +65,9 @@ import {
   ValidateConfigResultSchema,
   ValidateConfigSchema,
   VariableListSchema,
+  VariablesQuerySchema,
   AcornError,
+  type VariablesQuery,
   type Authenticator,
   type Principal,
 } from "@neotamia/ntacorn-contracts";
@@ -63,6 +85,12 @@ const UNAUTHORIZED = { code: "UNAUTHORIZED", title: "Authentication required" } 
 function subject(principal: Principal | null): Principal {
   if (!principal) throw new AcornError("UNAUTHORIZED", "Authentication required");
   return principal;
+}
+
+/** The `preview` profile is lot Q's (NTA-25): it needs the project's preview policy. */
+function defaultProfileOnly(query: VariablesQuery): void {
+  if (query.profile === "preview")
+    throw new AcornError("NOT_IMPLEMENTED", "The preview variable profile is not implemented yet");
 }
 
 /** Success schema plus the problems every v1 route can answer. */
@@ -89,7 +117,7 @@ export function v1Routes({
   problemOf: ProblemOf;
   controlPlane: ControlPlane;
 }) {
-  const { catalog, deployments, deletion, servers } = controlPlane;
+  const { catalog, deployments, deletion, servers, git } = controlPlane;
 
   return (
     new Elysia({ name: "api-v1", prefix: "/api/v1" })
@@ -97,6 +125,31 @@ export function v1Routes({
       // token. The one-time join token in the body authenticates it (I22).
       .post("/agents/join", { body: JoinRequestSchema, response: responses({ 200: JoinResponseSchema }) }, ({ body }) =>
         servers.join(body)
+      )
+      // GitHub webhooks (spec M3 4): authenticated by the HMAC of the raw body (I31), so the body is
+      // kept as bytes. 202 at once; the events are processed from a Redis queue.
+      .post(
+        "/webhooks/github",
+        {
+          parse: "arrayBuffer",
+          headers: GitHubWebhookHeadersSchema,
+          response: responses({ 202: AcceptedSchema }),
+        },
+        async ({ body, request, status }) =>
+          status(
+            202,
+            await git.receiveWebhook({
+              headers: request.headers,
+              body: new Uint8Array(body instanceof ArrayBuffer ? body : new ArrayBuffer(0)),
+            })
+          )
+      )
+      // GitHub redirects the administrator's browser here after the manifest flow, without the admin
+      // token: the single-use `state` of POST /git/github/app/manifest authenticates the call.
+      .get(
+        "/git/github/app/callback",
+        { query: GitAppCallbackQuerySchema, response: responses({ 200: GitAppSchema }) },
+        ({ query }) => git.completeAppManifest(query)
       )
 
       .derive(async ({ request }) => ({ principal: await authenticator.authenticate(request) }))
@@ -148,6 +201,99 @@ export function v1Routes({
         "/servers/:serverId/join-token",
         { params: ServerParamsSchema, response: responses({ 201: RotateJoinTokenResultSchema }) },
         async ({ params, status }) => status(201, await servers.rotateJoinToken(params.serverId))
+      )
+
+      // Git integration (M3): the GitHub App, its installations, repository links, triggers, previews.
+      .post(
+        "/git/github/app/manifest",
+        { body: CreateGitAppManifestSchema, response: responses({ 201: GitAppManifestResultSchema }) },
+        async ({ body, status }) => status(201, await git.createAppManifest(body))
+      )
+      .get("/git/github/app", { response: responses({ 200: GitAppSchema }) }, () => git.app())
+      .delete("/git/github/app", { response: responses({ 202: AcceptedSchema }) }, async ({ status }) =>
+        status(202, await git.removeApp())
+      )
+      .get("/git/installations", { response: responses({ 200: GitInstallationListSchema }) }, () => git.installations())
+      .get(
+        "/git/installations/:installationId/repositories",
+        { params: GitInstallationParamsSchema, response: responses({ 200: GitRepositoryListSchema }) },
+        ({ params }) => git.installationRepositories(Number(params.installationId))
+      )
+      .get(
+        "/resources/:resourceId/repository",
+        { params: ResourceParamsSchema, response: responses({ 200: RepositoryLinkSchema }) },
+        ({ params }) => git.repositoryLink(params.resourceId)
+      )
+      .put(
+        "/resources/:resourceId/repository",
+        {
+          params: ResourceParamsSchema,
+          body: PutRepositoryLinkSchema,
+          response: responses({ 200: RepositoryLinkSchema }),
+        },
+        ({ params, body }) => git.linkRepository(params.resourceId, body)
+      )
+      .delete(
+        "/resources/:resourceId/repository",
+        { params: ResourceParamsSchema, response: responses({ 202: AcceptedSchema }) },
+        async ({ params, status }) => status(202, await git.unlinkRepository(params.resourceId))
+      )
+      .get(
+        "/resources/:resourceId/triggers",
+        { params: ResourceParamsSchema, response: responses({ 200: DeployTriggerListSchema }) },
+        ({ params }) => git.triggers(params.resourceId)
+      )
+      .post(
+        "/resources/:resourceId/triggers",
+        {
+          params: ResourceParamsSchema,
+          body: CreateDeployTriggerSchema,
+          response: responses({ 201: DeployTriggerSchema }),
+        },
+        async ({ params, body, status }) => status(201, await git.createTrigger(params.resourceId, body))
+      )
+      .patch(
+        "/triggers/:triggerId",
+        {
+          params: TriggerParamsSchema,
+          body: UpdateDeployTriggerSchema,
+          response: responses({ 200: DeployTriggerSchema }),
+        },
+        ({ params, body }) => git.updateTrigger(params.triggerId, body)
+      )
+      .delete(
+        "/triggers/:triggerId",
+        { params: TriggerParamsSchema, response: responses({ 202: AcceptedSchema }) },
+        async ({ params, status }) => status(202, await git.removeTrigger(params.triggerId))
+      )
+      .get(
+        "/projects/:projectId/preview-policy",
+        { params: ProjectParamsSchema, response: responses({ 200: PreviewPolicySchema }) },
+        ({ params }) => git.previewPolicy(params.projectId)
+      )
+      .put(
+        "/projects/:projectId/preview-policy",
+        {
+          params: ProjectParamsSchema,
+          body: PutPreviewPolicySchema,
+          response: responses({ 200: PreviewPolicySchema }),
+        },
+        ({ params, body }) => git.putPreviewPolicy(params.projectId, body)
+      )
+      .get(
+        "/projects/:projectId/previews",
+        { params: ProjectParamsSchema, response: responses({ 200: PreviewListSchema }) },
+        ({ params }) => git.previews(params.projectId)
+      )
+      .post(
+        "/projects/:projectId/previews/:pr/approve",
+        { params: PreviewParamsSchema, response: responses({ 202: PreviewSchema }) },
+        async ({ params, status }) => status(202, await git.approvePreview(params.projectId, Number(params.pr)))
+      )
+      .delete(
+        "/projects/:projectId/previews/:pr",
+        { params: PreviewParamsSchema, response: responses({ 202: AcceptedSchema }) },
+        async ({ params, status }) => status(202, await git.destroyPreview(params.projectId, Number(params.pr)))
       )
 
       // Projects (creating one also creates its production environment)
@@ -281,23 +427,32 @@ export function v1Routes({
         ({ params }) => catalog.effectiveConfig(params.resourceId)
       )
 
-      // Variables (secret values are never returned)
+      // Variables (secret values are never returned). `?profile=preview` on the template
+      // environment of the preview policy (M3).
       .get(
         "/environments/:environmentId/variables",
         {
           params: EnvironmentParamsSchema,
+          query: VariablesQuerySchema,
           response: responses({ 200: VariableListSchema }),
         },
-        ({ params }) => catalog.listVariables({ environmentId: params.environmentId })
+        ({ params, query }) => {
+          defaultProfileOnly(query);
+          return catalog.listVariables({ environmentId: params.environmentId });
+        }
       )
       .put(
         "/environments/:environmentId/variables",
         {
           params: EnvironmentParamsSchema,
+          query: VariablesQuerySchema,
           body: PutVariablesSchema,
           response: responses({ 200: VariableListSchema }),
         },
-        ({ params, body }) => catalog.replaceVariables({ environmentId: params.environmentId }, body.variables)
+        ({ params, query, body }) => {
+          defaultProfileOnly(query);
+          return catalog.replaceVariables({ environmentId: params.environmentId }, body.variables);
+        }
       )
       .get(
         "/resources/:resourceId/variables",
