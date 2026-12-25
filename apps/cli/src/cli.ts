@@ -1,0 +1,78 @@
+import { version } from "../package.json";
+import { parseCommandArgs, splitCommand } from "./args";
+import { deploy, logs, rollback, status } from "./commands/deployments";
+import { login } from "./commands/login";
+import { envCreate, envList, projectCreate, projectList } from "./commands/projects";
+import { domainAdd, domainList, resourceCreate, varList, varSet } from "./commands/resources";
+import { validate } from "./commands/validate";
+import { createContext, type Command, type Io } from "./context";
+import { describeError } from "./errors";
+
+export const COMMANDS: readonly Command[] = [
+  login,
+  projectCreate,
+  projectList,
+  envCreate,
+  envList,
+  resourceCreate,
+  domainAdd,
+  domainList,
+  varSet,
+  varList,
+  deploy,
+  status,
+  logs,
+  rollback,
+  validate,
+];
+
+const byName = new Map(COMMANDS.map(command => [command.name, command]));
+
+const GLOBAL_HELP = `Global options:
+  --json               Print JSON instead of text
+  -p, --project <ref>  Project slug or id (default: ACORN_PROJECT, else the only project)
+  -e, --env <ref>      Environment slug or id (default: ACORN_ENV, else production)
+  -h, --help           Show help
+
+ACORN_URL and ACORN_TOKEN override ~/.acorn/config.
+`;
+
+export function helpText(): string {
+  const width = Math.max(...COMMANDS.map(command => command.name.length));
+  const lines = COMMANDS.map(command => `  ${command.name.padEnd(width)}  ${command.summary}`);
+  return `acorn ${version}, the NTAcorn command line\n\nUsage: acorn <command> [options]\n\nCommands:\n${lines.join("\n")}\n\n${GLOBAL_HELP}`;
+}
+
+const commandHelp = (command: Command): string => `Usage: ${command.usage}\n\n${command.summary}.\n\n${GLOBAL_HELP}`;
+
+/** Runs one invocation and returns its exit code. Never throws. */
+export async function run(argv: readonly string[], io: Io): Promise<number> {
+  if (argv.length === 0 || argv[0] === "help" || argv[0] === "--help" || argv[0] === "-h") {
+    io.stdout(helpText());
+    return 0;
+  }
+  if (argv[0] === "--version" || argv[0] === "-v" || argv[0] === "version") {
+    io.stdout(`${version}\n`);
+    return 0;
+  }
+  const split = splitCommand(argv, words => byName.has(words.join(" ")));
+  const command = split.unknown ? undefined : byName.get(split.words.join(" "));
+  if (!command) {
+    const typed = split.words.join(" ");
+    io.stderr(`acorn: unknown command${typed ? ` "${typed}"` : ""}. Run \`acorn --help\`.\n`);
+    return 2;
+  }
+  try {
+    const args = parseCommandArgs(split.rest, command.options ?? {});
+    if (args.values.help === true) {
+      io.stdout(commandHelp(command));
+      return 0;
+    }
+    return (await command.run(createContext(io, args))) ?? 0;
+  } catch (error) {
+    const { message, exitCode } = describeError(error);
+    io.stderr(`acorn: ${message}\n`);
+    if (exitCode === 2) io.stderr(`Usage: ${command.usage}\n`);
+    return exitCode;
+  }
+}
