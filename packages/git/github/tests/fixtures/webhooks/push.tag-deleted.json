@@ -1,0 +1,39 @@
+{
+  "event": "push",
+  "payload": {
+    "ref": "refs/tags/simple-tag",
+    "before": "6113728f27ae82c7b1a177c8d03f9e96e0adf246",
+    "after": "0000000000000000000000000000000000000000",
+    "created": false,
+    "deleted": true,
+    "forced": false,
+    "base_ref": null,
+    "commits": [],
+    "head_commit": null,
+    "pusher": {
+      "name": "acme"
+    },
+    "installation": {
+      "id": 1
+    },
+    "repository": {
+      "id": 186853002,
+      "name": "sample-app",
+      "full_name": "acme/sample-app",
+      "private": false,
+      "fork": false,
+      "default_branch": "master",
+      "html_url": "https://github.com/acme/sample-app",
+      "owner": {
+        "login": "acme",
+        "id": 21031067,
+        "type": "User"
+      }
+    },
+    "sender": {
+      "login": "acme",
+      "id": 21031067,
+      "type": "User"
+    }
+  }
+}

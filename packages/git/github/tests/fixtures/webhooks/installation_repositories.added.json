@@ -1,0 +1,32 @@
+{
+  "event": "installation_repositories",
+  "payload": {
+    "action": "added",
+    "installation": {
+      "id": 957387,
+      "app_id": 29310,
+      "target_type": "User",
+      "repository_selection": "selected",
+      "account": {
+        "login": "acme",
+        "id": 21031067,
+        "type": "User"
+      }
+    },
+    "repository_selection": "selected",
+    "repositories_added": [
+      {
+        "id": 186853007,
+        "name": "worker-app",
+        "full_name": "acme/worker-app",
+        "private": false
+      }
+    ],
+    "repositories_removed": [],
+    "sender": {
+      "login": "acme",
+      "id": 21031067,
+      "type": "User"
+    }
+  }
+}

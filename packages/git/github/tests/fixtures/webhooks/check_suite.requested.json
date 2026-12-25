@@ -1,0 +1,39 @@
+{
+  "event": "check_suite",
+  "payload": {
+    "action": "requested",
+    "check_suite": {
+      "id": 118578174,
+      "head_branch": "master",
+      "head_sha": "f95f852bd8fca8fcc58a9a2d6c842781e32a215e",
+      "status": "queued",
+      "conclusion": null,
+      "app": {
+        "id": 29310,
+        "name": "acme-org-linter"
+      }
+    },
+    "installation": {
+      "id": 957387
+    },
+    "repository": {
+      "id": 186853002,
+      "name": "sample-app",
+      "full_name": "acme/sample-app",
+      "private": false,
+      "fork": false,
+      "default_branch": "master",
+      "html_url": "https://github.com/acme/sample-app",
+      "owner": {
+        "login": "acme",
+        "id": 21031067,
+        "type": "User"
+      }
+    },
+    "sender": {
+      "login": "acme",
+      "id": 21031067,
+      "type": "User"
+    }
+  }
+}
