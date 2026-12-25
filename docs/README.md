@@ -535,3 +535,10 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
 79. **`readFile` paths** are relative to the repository root (the caller adds `link.path`); a 404 checks the repository to tell an absent file from an unreachable repository; a file above 1 MB is `UNSUPPORTED`. A pull request whose `head.repo` is null (deleted fork) counts as a fork.
 80. **Reporter**: `started` is idempotent and records `pending`; an update to the recorded state is skipped; `auto_inactive` keeps GitHub's default, so a success makes older deployments of the environment inactive.
 81. **Fake GitHub gaps** (lot P): scoped token requests, the `auto_merge`, `required_contexts` and `task` fields of deployments, request headers, rate-limit headers in `failNext` and check-run pagination are not modelled; those cases are covered by unit tests only.
+
+### Found while merging lot R (Git CLI and web)
+
+82. **`acorn git app setup` writes a self-submitting page** (`~/.acorn/github-app-manifest.html`, mode 0600): GitHub's manifest flow needs a form POST, not a URL. The `state` is in that page and in `--json`, never in the text output.
+83. **`acorn trigger add` has no `--env` of its own**: a trigger deploys its resource's environment (deviation 66), so `--env` stays the global option that locates the resource.
+84. **`acorn preview policy` reads, patches and writes back** the whole policy (`PUT` replaces it); `--basic-auth <user>` without a file keeps the stored password of the same user. Extra options: `--org` and `--name` on setup, `--installation` on link, `--disabled` on trigger add, `--no-basic-auth` and `--require-ci|--ignore-ci` on the policy.
+85. **Route expectations of the CLI and web** (lot R, for lot Q): a missing repository link is a 404 other than `RESOURCE_NOT_FOUND`; a missing App answers `GIT_APP_NOT_CONFIGURED`; `GitAppManifestResult.url` carries `?state=`. Optional contract additions proposed: `VARIABLE_PROFILES`, `GitApp.installUrl`, `RepositoryLink.htmlUrl`, `Preview.pullRequestUrl`.

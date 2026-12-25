@@ -1,9 +1,12 @@
 import {
   AcornError,
+  CANCELLABLE_STATUSES,
   DEFAULT_ENVIRONMENT,
   isInFlight,
+  type DeploymentStatus,
   type Environment,
   type Project,
+  type RemoveVolumesPolicy,
   type Resource,
 } from "@neotamia/ntacorn-contracts";
 import type { BackgroundTasks, ControlPlaneDependencies, Lookups } from "./types";
@@ -12,6 +15,18 @@ const ACCEPTED = { status: "accepted" as const };
 /** How long a deletion waits for a deployment that started meanwhile. */
 const DRAIN_TIMEOUT_MS = 10 * 60_000;
 
+/** How an environment goes. Previews (M3) override the defaults of a manual deletion. */
+export interface EnvironmentDeletionOptions {
+  /** Default `delete-all` for a preview (I33), `per-retention` otherwise (spec 2.5). */
+  volumes?: RemoveVolumesPolicy | undefined;
+  /** Cancels the running deployments instead of refusing (a closed pull request, I33). */
+  force?: boolean | undefined;
+  /** Once no deployment runs, before the runtime cleanup and the rows go (GitHub `inactive`). */
+  beforeCleanup?: (() => Promise<void>) | undefined;
+  /** Once the environment row is gone. */
+  afterCleanup?: (() => Promise<void>) | undefined;
+}
+
 /**
  * Orchestrated deletion (spec 2.5): the entity moves to `deleting`, the runtime is cleaned
  * (containers, edge routes, networks; volumes per their retention), then the rows go, children
@@ -19,17 +34,25 @@ const DRAIN_TIMEOUT_MS = 10 * 60_000;
  * and a failed one leaves them `deleting`, so repeating the DELETE resumes it.
  */
 export function createDeletionService(dependencies: ControlPlaneDependencies, find: Lookups, tasks: BackgroundTasks) {
-  const { repositories, store, agents, bus } = dependencies;
+  const { repositories, store, agents, bus, cancellations } = dependencies;
   const pollMs = dependencies.deletionPollMs ?? 1_000;
 
-  /** Refuses while a deployment runs, then marks the resources deleting and cancels their queued deployments. */
-  async function prepare(resources: Resource[]): Promise<void> {
+  /**
+   * Refuses while a deployment runs (unless `force` asks the worker to cancel it), then marks the
+   * resources deleting and cancels their queued deployments.
+   */
+  async function prepare(resources: Resource[], force = false): Promise<void> {
     const pending = await repositories.deployments.listPending(resources.map(resource => resource.id));
-    if (pending.some(record => isInFlight(record.status)))
+    const running = pending.filter(record => isInFlight(record.status));
+    if (running.length > 0 && !force)
       throw new AcornError(
         "DEPLOYMENT_STATE_CONFLICT",
         "A deployment is running: wait for it to finish or cancel it before deleting"
       );
+    // Past `building` a deployment cannot be cancelled: the cleanup waits for it (drained).
+    for (const record of running)
+      if ((CANCELLABLE_STATUSES as readonly DeploymentStatus[]).includes(record.status))
+        await cancellations.request(record.id);
     for (const resource of resources) await repositories.resources.setStatus(resource.id, "deleting");
     for (const record of pending.filter(entry => entry.status === "queued")) {
       try {
@@ -54,11 +77,15 @@ export function createDeletionService(dependencies: ControlPlaneDependencies, fi
     }
   }
 
-  async function cleanupResource(resource: Resource, environment: Environment): Promise<void> {
+  async function cleanupResource(
+    resource: Resource,
+    environment: Environment,
+    volumes: RemoveVolumesPolicy = "per-retention"
+  ): Promise<void> {
     await drained(resource.id);
     // An unreachable server fails the cleanup: the resource stays deleting until a DELETE resumes it.
     const agent = await agents.forEnvironment(environment.id);
-    await agent.remove(await find.runtimeRef(resource), { volumes: "per-retention" });
+    await agent.remove(await find.runtimeRef(resource), { volumes });
     await repositories.resources.remove(resource.id);
     await bus?.emit("resource.deleted", {
       projectId: environment.projectId,
@@ -69,14 +96,24 @@ export function createDeletionService(dependencies: ControlPlaneDependencies, fi
     });
   }
 
-  async function cleanupEnvironment(environment: Environment, resources: Resource[]): Promise<void> {
-    for (const resource of resources) await cleanupResource(resource, environment);
+  async function cleanupEnvironment(
+    environment: Environment,
+    resources: Resource[],
+    options: EnvironmentDeletionOptions = {}
+  ): Promise<void> {
+    if (options.beforeCleanup) {
+      for (const resource of resources) await drained(resource.id);
+      await options.beforeCleanup();
+    }
+    const volumes = options.volumes ?? (environment.kind === "preview" ? "delete-all" : "per-retention");
+    for (const resource of resources) await cleanupResource(resource, environment, volumes);
     await repositories.environments.remove(environment.id);
     await bus?.emit("environment.deleted", {
       projectId: environment.projectId,
       environmentId: environment.id,
       slug: environment.slug,
     });
+    await options.afterCleanup?.();
   }
 
   async function cleanupProject(project: Project, environments: { environment: Environment; resources: Resource[] }[]) {
@@ -94,15 +131,15 @@ export function createDeletionService(dependencies: ControlPlaneDependencies, fi
       return ACCEPTED;
     },
 
-    async deleteEnvironment(environmentId: string) {
+    async deleteEnvironment(environmentId: string, options: EnvironmentDeletionOptions = {}) {
       const environment = await find.environment(environmentId);
       // I2: the production environment lives as long as its project.
       if (environment.slug === DEFAULT_ENVIRONMENT.slug && environment.kind === DEFAULT_ENVIRONMENT.kind)
         throw new AcornError("FORBIDDEN", "The production environment is deleted with its project (I2)");
       const resources = await repositories.resources.listByEnvironment(environmentId);
-      await prepare(resources);
+      await prepare(resources, options.force);
       await repositories.environments.markDeleting(environmentId);
-      tasks.run("environment.delete", () => cleanupEnvironment(environment, resources));
+      tasks.run("environment.delete", () => cleanupEnvironment(environment, resources, options));
       return ACCEPTED;
     },
 

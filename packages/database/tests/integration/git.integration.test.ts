@@ -251,9 +251,3 @@ describe("webhook deliveries (I31)", () => {
     expect((await database.db.select().from(webhookDeliveries)).map(row => row.deliveryId)).toEqual(["recent"]);
   });
 });
-
-test("the repositories left to lot Q answer NOT_IMPLEMENTED", async () => {
-  const error = await repositories.gitApps.get("github").catch((caught: unknown) => caught);
-  expect(error).toBeInstanceOf(AcornError);
-  expect((error as AcornError).code).toBe("NOT_IMPLEMENTED");
-});

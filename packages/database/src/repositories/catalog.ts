@@ -10,7 +10,9 @@ import type {
   DesiredRuntimeState,
   Domain,
   Environment,
+  EnvironmentDefaults,
   InstanceSettingsView,
+  PreviewInfo,
   Project,
   Resource,
   ResourceStatus,
@@ -90,6 +92,29 @@ export interface EnvironmentRepository {
    * resources follow the base domain of the new server (M2-F). Null when the environment is unknown.
    */
   assignServer(environmentId: string, serverId: string): Promise<Environment | null>;
+  findBySlug(projectId: string, slug: string): Promise<Environment | null>;
+  /**
+   * The preview environment of a pull request (M3-F), on the server of its template. Counted under
+   * the project lock: PREVIEW_LIMIT_REACHED once the project has `maxConcurrent` previews, SLUG_TAKEN
+   * when the slug is used. I21 holds as for any environment.
+   */
+  createPreview(projectId: string, input: CreatePreviewEnvironmentInput): Promise<Environment>;
+  /** A new head of the pull request: the preview info and its expiry (inactivity TTL, M3-F). */
+  touchPreview(environmentId: string, input: { preview: PreviewInfo; expiresAt: Date }): Promise<Environment | null>;
+  /** Preview environments of the project, those being deleted included. */
+  listPreviews(projectId: string): Promise<Environment[]>;
+  /** Active preview environments whose expiresAt passed, on the database clock unless `now` is given. */
+  listExpiredPreviews(now?: Date): Promise<Environment[]>;
+}
+
+export interface CreatePreviewEnvironmentInput {
+  slug: string;
+  name: string;
+  serverId: string;
+  defaults?: EnvironmentDefaults | undefined;
+  preview: PreviewInfo;
+  expiresAt: Date;
+  maxConcurrent: number;
 }
 
 export interface PlatformDomainOption {
@@ -222,8 +247,21 @@ export interface VariableRepository {
   list(scope: VariableScope): Promise<Variable[]>;
   /** Replaces every variable of the scope in one transaction. Secret values are encrypted (Q8). */
   replace(scope: VariableScope, variables: VariableInput[]): Promise<Variable[]>;
-  /** Environment and resource variables with clear values, for the resolve step only (never returned by the API). */
-  resolve(scope: { environmentId: string; resourceId: string }): Promise<ConfigVariable[]>;
+  /**
+   * Environment and resource variables with clear values, for the resolve step only (never returned
+   * by the API). With `preview` (a preview environment, NTA-25), a `preview` variable replaces the
+   * `default` one of the same level and key.
+   */
+  resolve(scope: {
+    environmentId: string;
+    resourceId: string;
+    preview?: boolean | undefined;
+  }): Promise<ConfigVariable[]>;
+  /**
+   * Copies the variables of a scope to another one (a preview from its template, M3-F), replacing
+   * what the target held. Secrets are decrypted and encrypted again for the target scope.
+   */
+  copy(from: VariableScope, to: VariableScope): Promise<number>;
 }
 
 /** A deployment left out of the desired runtime state. */
@@ -274,7 +312,7 @@ export interface Repositories {
   deployments: DeploymentHistoryRepository;
   servers: ServerRepository;
   joinTokens: JoinTokenRepository;
-  // M3 (spec M3 2). Only webhookDeliveries is implemented by the foundation; lot Q implements the others.
+  // M3 (spec M3 2).
   gitApps: GitAppRepository;
   gitInstallations: GitInstallationRepository;
   repositoryLinks: RepositoryLinkRepository;

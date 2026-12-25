@@ -11,6 +11,9 @@ import {
   type CertificateAuthority,
   type DeploymentStore,
   type EdgeProvider,
+  type ExternalDeploymentStore,
+  type GitAppCredentials,
+  type RepositoryLink,
   type RuntimeAdapter,
   type SourceFetcher,
 } from "@neotamia/ntacorn-contracts";
@@ -31,6 +34,7 @@ import { createOpensslCertificateAuthority, mtlsFetch } from "@neotamia/ntacorn-
 import { createLocalAgent, type CertificateProbe } from "./agent/local";
 import { createAgentRegistry, type AgentDirectory, type RemoteAgentFactory, type ServerAgents } from "./agent/registry";
 import { createControlPlaneIdentity, createRemoteAgentFactory, lazyCertificateAuthority } from "./agent/remote";
+import { createGitCredentialPort, createGitHubIntegration, type GitHubIntegration } from "./git/github";
 import { createFileWorkspace } from "./worker/workspace";
 
 // Composition root of the control plane (NTA-9). This is the only place that knows the concrete
@@ -71,6 +75,21 @@ export interface PlatformOptions {
   edgeProbeAddress?: { host: string; port: number } | undefined;
   /** Tests: the TLS probe of the local edge. Default lot K's prober on `edgeProbeAddress`. */
   probeCertificates?: CertificateProbe | undefined;
+  /** M3: the GitHub App. Without it, no App is ever configured and linked sources clone without a token. */
+  git?: PlatformGitOptions | undefined;
+}
+
+/** What the GitHub integration reads from the database (M3). */
+export interface PlatformGitOptions {
+  /** Decrypted App secrets (M3-C), for the client only. */
+  credentials: () => Promise<GitAppCredentials | null>;
+  /** Where the reporter records the GitHub deployments. */
+  externalDeployments: ExternalDeploymentStore;
+  /** Repository links, for the clone credential of a deployment. */
+  links: { findById(linkId: string): Promise<RepositoryLink | null> };
+  /** ACORN_GITHUB_API_URL and ACORN_GITHUB_WEB_URL: the fake GitHub in tests, an Enterprise Server... */
+  apiUrl?: string | undefined;
+  webUrl?: string | undefined;
 }
 
 export interface Platform {
@@ -85,6 +104,8 @@ export interface Platform {
   agents: ServerAgents;
   /** Instance CA (M2-C), created on first use in `caDir`. */
   certificateAuthority: CertificateAuthority;
+  /** GitHub provider, Deployments reporter and App setup (lot P, M3). */
+  git: GitHubIntegration;
   pipeline: DeploymentPipeline;
 }
 
@@ -161,15 +182,30 @@ export function bootstrap(options: PlatformOptions): Platform {
     directory: options.directory ?? LOCAL_ONLY,
     createRemote,
   });
+  // M3: one GitHub client for webhooks, clone tokens, CI states and the Deployments API.
+  const git = createGitHubIntegration({
+    credentials: options.git?.credentials ?? (async () => null),
+    store: options.git?.externalDeployments ?? {
+      linkForDeployment: async () => null,
+      find: async () => null,
+      save: async () => {
+        throw new Error("The Git integration has no database");
+      },
+    },
+    apiUrl: options.git?.apiUrl,
+    webUrl: options.git?.webUrl,
+  });
   const pipeline = createDeploymentPipeline({
     store: options.store,
     context: options.context,
     agents,
     fetcher: fetchers.get("git"),
+    // A linked repository clones with a short-lived installation token (spec M3 3).
+    credentials: options.git ? createGitCredentialPort(git.provider, options.git.links) : undefined,
     workspace: options.workspace ?? createFileWorkspace(options.stateDir),
     bus,
     leaseMs: options.leaseMs,
   });
 
-  return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, pipeline };
+  return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, git, pipeline };
 }

@@ -1,8 +1,6 @@
 import {
   AcornError,
-  LOCAL_SERVER_ID,
   builtImageTag,
-  platformHostname,
   type Artifact,
   type CreateDomain,
   type CreateEnvironment,
@@ -23,8 +21,11 @@ import {
   type ValidateConfig,
   type ValidateConfigResult,
   type VariableInput,
+  type VariableProfile,
 } from "@neotamia/ntacorn-contracts";
 import { gitShaOf } from "@neotamia/ntacorn-core";
+import { platformHostOf } from "./hosts";
+import { templateEnvironment } from "./previews";
 import { ensureActive, type ControlPlaneDependencies, type Lookups } from "./types";
 
 const unescapePointer = (segment: string) => segment.replaceAll("~1", "/").replaceAll("~0", "~");
@@ -58,20 +59,8 @@ export function paasFromEffectiveConfig(effective: EffectiveConfig): PaasConfigV
 export function createCatalogService(dependencies: ControlPlaneDependencies, find: Lookups) {
   const { repositories, bus, config, context } = dependencies;
 
-  /** The base domain of the environment's server wins over the instance one (M2-F). */
-  const platformHost = async (environmentId: string, resourceSlug: string): Promise<string> => {
-    const environment = await find.environment(environmentId);
-    const project = await find.project(environment.projectId);
-    const instance = await repositories.instance.get();
-    if (!instance) throw new AcornError("INTERNAL_ERROR", "The instance settings are not initialized");
-    const server = await repositories.servers.get(environment.serverId ?? LOCAL_SERVER_ID);
-    return platformHostname({
-      resource: resourceSlug,
-      environment: environment.slug,
-      project: project.slug,
-      baseDomain: server?.baseDomain ?? instance.baseDomain,
-    });
-  };
+  const platformHost = (environmentId: string, resourceSlug: string) =>
+    platformHostOf(repositories, find, environmentId, resourceSlug);
 
   const resourceEvent = async (name: "resource.created" | "resource.updated", resource: Resource) => {
     const { environment } = await find.lineage(resource);
@@ -191,10 +180,11 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
       return updated;
     },
 
-    async listVariables(scope: { environmentId?: string; resourceId?: string }) {
+    /** `profile: "preview"` only on an environment, the template of the project's previews (NTA-25). */
+    async listVariables(scope: VariableScopeInput) {
       return { items: await repositories.variables.list(await variableScope(scope)) };
     },
-    async replaceVariables(scope: { environmentId?: string; resourceId?: string }, variables: VariableInput[]) {
+    async replaceVariables(scope: VariableScopeInput, variables: VariableInput[]) {
       return { items: await repositories.variables.replace(await variableScope(scope, true), variables) };
     },
 
@@ -276,16 +266,32 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     },
   };
 
-  async function variableScope(scope: { environmentId?: string; resourceId?: string }, write = false) {
+  async function variableScope(scope: VariableScopeInput, write = false) {
     if (scope.resourceId) {
+      if (scope.profile === "preview")
+        throw new AcornError("VALIDATION_ERROR", "The preview profile applies to environment variables only");
       const resource = await find.resource(scope.resourceId);
       if (write) ensureActive(resource, "resource");
       return { environmentId: resource.environmentId, resourceId: resource.id };
     }
     const environment = await find.environment(scope.environmentId ?? "");
     if (write) ensureActive(environment, "environment");
-    return { environmentId: environment.id };
+    if (scope.profile !== "preview") return { environmentId: environment.id };
+    // The preview profile belongs to the environment the previews copy (spec M3 4).
+    const template = await templateEnvironment(repositories, environment.projectId);
+    if (template?.id !== environment.id)
+      throw new AcornError(
+        "VALIDATION_ERROR",
+        "The preview profile applies to the template environment of the project's preview policy only"
+      );
+    return { environmentId: environment.id, profile: "preview" as const };
   }
 }
 
 export type CatalogService = ReturnType<typeof createCatalogService>;
+
+export interface VariableScopeInput {
+  environmentId?: string;
+  resourceId?: string;
+  profile?: VariableProfile | undefined;
+}

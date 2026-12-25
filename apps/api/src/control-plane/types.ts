@@ -3,8 +3,10 @@ import {
   type AgentRegistry,
   type CertificateAuthority,
   type DeploymentQueue,
+  type DeploymentStatusReporter,
   type DeploymentStore,
   type Environment,
+  type GitProvider,
   type Project,
   type Resource,
   type RuntimeResourceRef,
@@ -13,6 +15,9 @@ import {
 import type { ConfigEngine, EventBus } from "@neotamia/ntacorn-core";
 import type { Repositories } from "@neotamia/ntacorn-database";
 import type { ServerAgents } from "../agent/registry";
+import type { GitAppSetup } from "../git/github";
+import type { GitEventQueue } from "../git/queue";
+import type { ManifestStateStore } from "../git/states";
 import type { Logger } from "../logger";
 import type { CancellationChannel } from "../worker/cancellation";
 import type { ContextLoader } from "./context";
@@ -42,6 +47,27 @@ export interface ControlPlaneDependencies {
   log: Logger;
   /** Delay between two checks while a deletion waits for a running deployment. Default 1 s. */
   deletionPollMs?: number | undefined;
+  /** M3: the Git provider and the webhook queue. Absent: the Git routes answer GIT_APP_NOT_CONFIGURED. */
+  git?: GitDependencies | undefined;
+}
+
+/** What the Git integration needs (spec M3 4, 5). */
+export interface GitDependencies {
+  provider: GitProvider;
+  setup: GitAppSetup;
+  /** GitHub Deployments API (NTA-19). Absent: nothing is reported. */
+  reporter?: DeploymentStatusReporter | undefined;
+  /** The dedicated webhook queue (Redis). Absent: webhooks answer RUNTIME_UNAVAILABLE. */
+  events?: GitEventQueue | undefined;
+  /** Single-use states of the manifest flow. */
+  states: ManifestStateStore;
+  /**
+   * ACORN_GITHUB_WEB_URL: a linked resource clones from the `clone_url` GitHub gives, and from
+   * `<web URL>/<owner>/<repo>.git` when GitHub cannot be asked. Default https://github.com.
+   */
+  webUrl?: string | undefined;
+  /** How long a trigger waits for the CI. Default PENDING_TRIGGER_TTL_MS (24 h). */
+  pendingTtlMs?: number | undefined;
 }
 
 /** Background work started by a request (deletions), awaited by tests and at shutdown. */

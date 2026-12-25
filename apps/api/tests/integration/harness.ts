@@ -12,13 +12,21 @@ import {
   type RemoveVolumesPolicy,
   type RuntimeResourceRef,
   type Server,
+  type SourceFetcher,
 } from "@neotamia/ntacorn-contracts";
-import { createDeploymentPipeline, createEventBus, type ConfigEngine } from "@neotamia/ntacorn-core";
+import {
+  createDeploymentPipeline,
+  createEventBus,
+  type ConfigEngine,
+  type GitCredentialPort,
+  type WorkspacePort,
+} from "@neotamia/ntacorn-core";
 import {
   createDeploymentStore,
   createRepositories,
   createSecretCipher,
   parseSecretKey,
+  type Repositories,
 } from "@neotamia/ntacorn-database";
 import { createTestDatabase } from "@neotamia/ntacorn-database/test-support";
 import {
@@ -34,7 +42,10 @@ import { createAgentRegistry, type RemoteAgentConnection, type RemoteAgentFactor
 import { createServerSupervisor } from "@/agent/supervisor";
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
-import { createControlPlane, createDeploymentContextPort } from "@/control-plane";
+import { createControlPlane, createDeploymentContextPort, type GitDependencies } from "@/control-plane";
+import { createRedisGitEventQueue } from "@/git/queue";
+import { createMemoryManifestStateStore } from "@/git/states";
+import type { Logger } from "@/logger";
 import { createRedisCancellationChannel } from "@/worker/cancellation";
 import { createRedisDeploymentQueue } from "@/worker/redis-queue";
 import { createDeploymentWorker } from "@/worker/worker";
@@ -124,6 +135,16 @@ export interface HarnessOptions {
   certificateAuthority?: CertificateAuthority | undefined;
   /** Default: the fake remote agents of `remoteAgent`. */
   createRemote?: ((context: { instanceId: string; ca: CertificateAuthority }) => RemoteAgentFactory) | undefined;
+  /** Default: the fake fetcher of test-utils. */
+  fetcher?: SourceFetcher | undefined;
+  /** Default: the fake workspace of test-utils. */
+  workspace?: ((stateDir: string) => WorkspacePort) | undefined;
+  /** Default: quiet. */
+  log?: Logger | undefined;
+  /** M3: the Git provider and what goes with it; the harness adds the webhook queue and the states. */
+  git?:
+    | ((repositories: Repositories) => Omit<GitDependencies, "events" | "states"> & { credentials?: GitCredentialPort })
+    | undefined;
 }
 
 /**
@@ -190,17 +211,21 @@ export async function createHarness(options: HarnessOptions = {}) {
     joinCheckDelayMs: 10,
     log: quiet,
   });
+  const stateDir = mkdtempSync(join(tmpdir(), "acorn-api-"));
+  const log = options.log ?? quiet;
+  const gitOptions = options.git?.(repositories);
+  const gitEvents = gitOptions ? createRedisGitEventQueue(redisUrl(), { prefix, pollMs: 50 }) : undefined;
   const pipeline = createDeploymentPipeline({
     store,
     context,
     agents,
-    fetcher: createFakeFetcher(),
-    workspace: createFakeWorkspace(),
+    fetcher: options.fetcher ?? createFakeFetcher(),
+    credentials: gitOptions?.credentials,
+    workspace: options.workspace?.(stateDir) ?? createFakeWorkspace(),
     config,
     bus,
     leaseMs: options.leaseMs,
   });
-  const stateDir = mkdtempSync(join(tmpdir(), "acorn-api-"));
   const controlPlane = createControlPlane({
     repositories,
     store,
@@ -214,8 +239,9 @@ export async function createHarness(options: HarnessOptions = {}) {
     config,
     stateDir,
     bus,
-    log: quiet,
+    log,
     deletionPollMs: 20,
+    ...(gitOptions ? { git: { ...gitOptions, events: gitEvents, states: createMemoryManifestStateStore() } } : {}),
   });
   const app = createApp({
     corsOrigins: [],
@@ -255,9 +281,24 @@ export async function createHarness(options: HarnessOptions = {}) {
     return { status: response.status, body: text ? JSON.parse(text) : undefined };
   }
 
+  /** Runs the queued webhook events through the trigger engine, as the Git worker does. */
+  async function processGitEvents(): Promise<void> {
+    if (!gitEvents) return;
+    const signal = new AbortController().signal;
+    for (
+      let job = await gitEvents.next({ signal, timeoutMs: 100 });
+      job;
+      job = await gitEvents.next({ signal, timeoutMs: 100 })
+    )
+      for (const event of job.events) await controlPlane.git.engine.handle(event);
+    await controlPlane.idle();
+  }
+
   return {
     database,
     repositories,
+    gitEvents,
+    processGitEvents,
     instance,
     store,
     context,
@@ -283,9 +324,11 @@ export async function createHarness(options: HarnessOptions = {}) {
       await worker.stop({ timeoutMs: 2_000 });
       await controlPlane.idle();
       const redis = new RedisClient(redisUrl());
-      await redis.del(`${prefix}:deployments:ready`, `${prefix}:deployments:delayed`);
+      await redis.del(`${prefix}:deployments:ready`, `${prefix}:deployments:delayed`, `${prefix}:git:events`);
       redis.close();
       queue.close();
+      gitEvents?.close();
+      controlPlane.close();
       cancellations.close();
       await database.client.end();
     },
