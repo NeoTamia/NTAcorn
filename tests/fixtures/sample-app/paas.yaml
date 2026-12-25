@@ -1,0 +1,9 @@
+version: 1
+build:
+  type: dockerfile
+services:
+  sample-app:
+    port: 3000
+    healthCheck:
+      type: http
+      path: /health
