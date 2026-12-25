@@ -28,7 +28,7 @@ type Row = typeof deployments.$inferSelect;
 const TABLE = "deployments";
 const opt = <T>(value: T | null): T | undefined => value ?? undefined;
 
-function toRecord(row: Row): DeploymentRecord {
+export function toRecord(row: Row): DeploymentRecord {
   const at = (column: string) => ({ table: TABLE, column, id: row.id });
   const sourceRef = fromJsonb(DeploymentSourceRefSchema, row.sourceRef, at("source_ref"));
   if (!sourceRef) throw new AcornError("INTERNAL_ERROR", `Deployment ${row.id} has no source_ref`);

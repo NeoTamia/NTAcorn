@@ -1,8 +1,11 @@
 import type {
+  ConfigVariable,
   CreateDomain,
   CreateEnvironment,
   CreateProject,
   CreateResource,
+  DeploymentEvent,
+  DeploymentRecord,
   Domain,
   Environment,
   InstanceSettingsView,
@@ -18,10 +21,15 @@ import type {
   VariableInput,
 } from "@neotamia/ntacorn-contracts";
 import type { Database } from "../client";
+import type { SecretCipher } from "./cipher";
+import { createDeploymentHistoryRepository } from "./history";
+import { createEnvironmentRepository, createInstanceRepository, createProjectRepository } from "./projects";
+import { createDomainRepository, createResourceRepository } from "./resources";
+import { createVariableRepository } from "./variables";
 
-// Repository signatures for the API (lot F implements them). Each repository validates JSONB with
-// the contract schemas on write and on read (see ../json.ts) and maps constraint violations to the
-// stable error codes (SLUG_TAKEN, DOMAIN_TAKEN, PRIMARY_DOMAIN_CONFLICT, SPEC_VERSION_CONFLICT).
+// Repositories of the API (lot F). Each repository validates JSONB with the contract schemas on write
+// and on read (see ../json.ts) and maps constraint violations to the stable error codes (SLUG_TAKEN,
+// DOMAIN_TAKEN, PRIMARY_DOMAIN_CONFLICT, REDIRECT_INVALID...). Errors are AcornError with safe messages.
 
 export interface InstanceSettingsRepository {
   /** Creates the singleton row with a fresh instanceId on first start. */
@@ -47,40 +55,69 @@ export interface EnvironmentRepository {
   findById(environmentId: string): Promise<Environment | null>;
   update(environmentId: string, input: UpdateEnvironment): Promise<Environment | null>;
   markDeleting(environmentId: string): Promise<Environment | null>;
+  /** Fails while resources remain. Variables of the environment cascade. */
   remove(environmentId: string): Promise<boolean>;
 }
 
+export interface PlatformDomainOption {
+  /**
+   * Platform hostname of the resource. Attached in the same transaction when the resource becomes
+   * exposed, detached when it stops being exposed (I10).
+   */
+  platformHost?: string | undefined;
+}
+
 export interface ResourceRepository {
-  create(environmentId: string, input: CreateResource): Promise<Resource>;
+  create(environmentId: string, input: CreateResource, options?: PlatformDomainOption): Promise<Resource>;
   listByEnvironment(environmentId: string): Promise<Resource[]>;
   findById(resourceId: string): Promise<Resource | null>;
   /** Optimistic concurrency: null when `expectedSpecVersion` is stale (SPEC_VERSION_CONFLICT). */
-  update(resourceId: string, input: UpdateResource, expectedSpecVersion: number): Promise<Resource | null>;
-  setStatus(resourceId: string, status: ResourceStatus): Promise<void>;
+  update(
+    resourceId: string,
+    input: UpdateResource,
+    expectedSpecVersion: number,
+    options?: PlatformDomainOption
+  ): Promise<Resource | null>;
+  /** Follows RESOURCE_TRANSITIONS: false when the move is refused (a deleting resource stays deleting). */
+  setStatus(resourceId: string, status: ResourceStatus): Promise<boolean>;
+  /** Deployments, domains and variables of the resource cascade. */
   remove(resourceId: string): Promise<boolean>;
 }
 
 export interface DomainRepository {
+  /** Refused on an unexposed resource (I10) and when redirects would break I9. */
   attach(resourceId: string, input: CreateDomain & { origin: "platform" | "custom" }): Promise<Domain>;
   listByResource(resourceId: string): Promise<Domain[]>;
   findById(domainId: string): Promise<Domain | null>;
   update(domainId: string, input: UpdateDomain): Promise<Domain | null>;
+  /** Refused while another domain redirects to this one (I9). */
   detach(domainId: string): Promise<boolean>;
+}
+
+/** An environment-level scope when `resourceId` is absent. */
+export interface VariableScope {
+  environmentId: string;
+  resourceId?: string | undefined;
 }
 
 export interface VariableRepository {
   /** Secret values come back without `value`. */
-  list(scope: { environmentId: string; resourceId?: string | undefined }): Promise<Variable[]>;
-  /** Replaces every variable of the scope in one transaction. */
-  replace(
-    scope: { environmentId: string; resourceId?: string | undefined },
-    variables: VariableInput[]
-  ): Promise<Variable[]>;
-  /** Clear values for the resolve step only (never returned by the API). */
-  resolve(scope: {
-    environmentId: string;
-    resourceId: string;
-  }): Promise<{ key: string; value: string; isSecret: boolean }[]>;
+  list(scope: VariableScope): Promise<Variable[]>;
+  /** Replaces every variable of the scope in one transaction. Secret values are encrypted (Q8). */
+  replace(scope: VariableScope, variables: VariableInput[]): Promise<Variable[]>;
+  /** Environment and resource variables with clear values, for the resolve step only (never returned by the API). */
+  resolve(scope: { environmentId: string; resourceId: string }): Promise<ConfigVariable[]>;
+}
+
+/** Read side of deployments for the API; writes go through DeploymentStore. */
+export interface DeploymentHistoryRepository {
+  /** Most recent revision first. */
+  listByResource(resourceId: string, limit?: number): Promise<DeploymentRecord[]>;
+  findActive(resourceId: string): Promise<DeploymentRecord | null>;
+  /** Queued and in-flight deployments of the resources, oldest revision first. */
+  listPending(resourceIds: string[]): Promise<DeploymentRecord[]>;
+  /** Events after `afterId`, in order (at most 1000). */
+  listEvents(deploymentId: string, afterId?: number): Promise<DeploymentEvent[]>;
 }
 
 export interface Repositories {
@@ -90,39 +127,22 @@ export interface Repositories {
   resources: ResourceRepository;
   domains: DomainRepository;
   variables: VariableRepository;
+  deployments: DeploymentHistoryRepository;
 }
 
-const notImplemented = (name: string) => (): never => {
-  throw new Error(`${name} is not implemented yet (lot F)`);
-};
-
-function stub<T extends object>(name: string, methods: (keyof T)[]): T {
-  return Object.fromEntries(methods.map(method => [method, notImplemented(`${name}.${String(method)}`)])) as T;
+export interface RepositoryOptions {
+  /** Encrypts secret variables. Without it, secret variables are refused with UNSUPPORTED. */
+  cipher?: SecretCipher | undefined;
 }
 
-/** Skeleton: every method throws until lot F implements it. */
-export function createRepositories(db: Database): Repositories {
-  void db;
+export function createRepositories(db: Database, options: RepositoryOptions = {}): Repositories {
   return {
-    instance: stub<InstanceSettingsRepository>("instance", ["ensure", "get", "update"]),
-    projects: stub<ProjectRepository>("projects", ["create", "list", "findById", "update", "markDeleting", "remove"]),
-    environments: stub<EnvironmentRepository>("environments", [
-      "create",
-      "listByProject",
-      "findById",
-      "update",
-      "markDeleting",
-      "remove",
-    ]),
-    resources: stub<ResourceRepository>("resources", [
-      "create",
-      "listByEnvironment",
-      "findById",
-      "update",
-      "setStatus",
-      "remove",
-    ]),
-    domains: stub<DomainRepository>("domains", ["attach", "listByResource", "findById", "update", "detach"]),
-    variables: stub<VariableRepository>("variables", ["list", "replace", "resolve"]),
+    instance: createInstanceRepository(db),
+    projects: createProjectRepository(db),
+    environments: createEnvironmentRepository(db),
+    resources: createResourceRepository(db),
+    domains: createDomainRepository(db),
+    variables: createVariableRepository(db, options.cipher),
+    deployments: createDeploymentHistoryRepository(db),
   };
 }
