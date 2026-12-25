@@ -1,6 +1,4 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { dirname } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { AcornEvent, Artifact, DeploymentSpec } from "@neotamia/ntacorn-contracts";
 import { projectConfigEngine } from "@neotamia/ntacorn-core";
 import { gitApps, previewPolicies } from "@neotamia/ntacorn-database";
@@ -31,9 +29,6 @@ setDefaultTimeout(60_000);
 
 beforeAll(async () => {
   github = await createFakeGitHub({ port: FAKE_GITHUB_PORT, hostname: "127.0.0.1" });
-  // Every repository of the fake GitHub lives at `<root>/<owner>/<repo>`.
-  const probe = await github.addRepository({ owner: "probe", name: "root", files: { "x.txt": "x\n" } });
-  cloneRoot = pathToFileURL(dirname(dirname(probe.dir))).toString();
   for (const method of ["info", "warn", "error"] as const)
     spies.push(
       spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -56,8 +51,7 @@ beforeAll(async () => {
       });
       return {
         ...integration,
-        // The fake GitHub serves its repositories at `<root>/<owner>/<repo>` over file://.
-        cloneBaseUrl: cloneRoot,
+        webUrl: github.url,
         credentials: createGitCredentialPort(integration.provider, repositories.repositoryLinks),
       };
     },
@@ -80,7 +74,6 @@ afterAll(async () => {
   for (const spy of spies) spy.mockRestore();
 });
 
-let cloneRoot = "file:///nonexistent";
 let counter = 0;
 
 /** Delivers a webhook to the API as GitHub would, signed with the App's secret. */
@@ -233,7 +226,8 @@ describe("repository links and triggers (I30, NTA-21)", () => {
     expect(link).toMatchObject({ owner: repository.owner.login, repo: "sample-app", repoId: repository.id });
     const spec = (await h.api("GET", `/resources/${resource.id}`)).body.spec;
     expect(spec.source.repository).toEqual({
-      url: `${cloneRoot}/${repository.owner.login}/sample-app`,
+      // The clone_url GitHub gives: file:// on the fake GitHub.
+      url: repository.cloneUrl,
       ref: "main",
       repositoryLinkId: link.id,
     });
@@ -253,6 +247,24 @@ describe("repository links and triggers (I30, NTA-21)", () => {
     expect((await h.api("PATCH", `/triggers/${trigger.body.id}`, { enabled: false })).body.enabled).toBe(false);
     expect((await h.api("DELETE", `/triggers/${trigger.body.id}`)).status).toBe(202);
     expect((await h.api("DELETE", `/triggers/${trigger.body.id}`)).body.code).toBe("NOT_FOUND");
+    // `acorn resource create --git <url>` then `acorn resource link`: the ref and build stay.
+    const created = await h.api("POST", `/environments/${other.environment.id}/resources`, {
+      slug: "api",
+      name: "API",
+      spec: {
+        ...GIT_APP,
+        source: { ...GIT_APP.source, repository: { url: "https://example.invalid/old.git", ref: "release" } },
+      },
+    });
+    await h.api("PUT", `/resources/${created.body.id}/repository`, {
+      owner: repository.owner.login,
+      repo: "sample-app",
+      path: "apps/api",
+    });
+    expect((await h.api("GET", `/resources/${created.body.id}`)).body.spec.source).toMatchObject({
+      build: { type: "dockerfile" },
+      repository: { url: repository.cloneUrl, ref: "release", path: "apps/api" },
+    });
     expect((await h.api("DELETE", `/resources/${resource.id}/repository`)).status).toBe(202);
     expect(
       (await h.api("GET", `/resources/${resource.id}`)).body.spec.source.repository.repositoryLinkId

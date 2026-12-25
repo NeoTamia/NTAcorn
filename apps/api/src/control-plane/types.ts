@@ -62,10 +62,10 @@ export interface GitDependencies {
   /** Single-use states of the manifest flow. */
   states: ManifestStateStore;
   /**
-   * Base of the clone URL written in a linked resource's GitSource: `<base>/<owner>/<repo>`.
-   * ACORN_GITHUB_CLONE_URL, default the GitHub web URL. Tests use the fake GitHub's file:// root.
+   * ACORN_GITHUB_WEB_URL: a linked resource clones from the `clone_url` GitHub gives, and from
+   * `<web URL>/<owner>/<repo>.git` when GitHub cannot be asked. Default https://github.com.
    */
-  cloneBaseUrl?: string | undefined;
+  webUrl?: string | undefined;
   /** How long a trigger waits for the CI. Default PENDING_TRIGGER_TTL_MS (24 h). */
   pendingTtlMs?: number | undefined;
 }

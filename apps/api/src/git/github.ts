@@ -17,6 +17,7 @@ import {
   createGitHubProvider,
   createGitHubStatusReporter,
   manifestCreationUrl,
+  repositoryPath,
   type GitHubAppConversion,
   type GitHubClient,
 } from "@neotamia/ntacorn-git-github";
@@ -37,6 +38,8 @@ export interface GitAppSetup {
   installationRepositories(installationId: number): Promise<GitRepository[]>;
   /** Drops the cached tokens of an installation that was removed or suspended. */
   forgetInstallation(installationId: number): void;
+  /** The `clone_url` GitHub gives for the repository (https, or file:// on the fake GitHub). */
+  cloneUrl(installationId: number, repository: { owner: string; repo: string }): Promise<string | undefined>;
 }
 
 export interface GitHubOptions {
@@ -124,6 +127,14 @@ export function createGitHubIntegration(options: GitHubOptions): GitHubIntegrati
       convert: code => convertManifestCode({ ...endpoints, code, ...(options.fetch ? { fetch: options.fetch } : {}) }),
       installationRepositories: installationId => listInstallationRepositories(client, installationId),
       forgetInstallation: installationId => client.forgetInstallation(installationId),
+      async cloneUrl(installationId, repository) {
+        const { data } = await client.request<{ clone_url?: unknown }>({
+          method: "GET",
+          path: repositoryPath(repository),
+          auth: { kind: "installation", installationId },
+        });
+        return typeof data?.clone_url === "string" ? data.clone_url : undefined;
+      },
     },
   };
 }

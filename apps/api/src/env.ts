@@ -38,8 +38,6 @@ export interface ApiEnv {
   githubApiUrl: string | undefined;
   /** ACORN_GITHUB_WEB_URL: where the App is created from its manifest. Default https://github.com. */
   githubWebUrl: string | undefined;
-  /** ACORN_GITHUB_CLONE_URL: base of the clone URLs of linked repositories. Default the web URL. */
-  githubCloneUrl: string | undefined;
   /** ACORN_PREVIEW_SWEEP_MS: period of the preview TTL sweeper. */
   previewSweepMs: number;
 }
@@ -167,8 +165,6 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     edgeProbeAddress: hostPort("ACORN_EDGE_PROBE_ADDRESS"),
     githubApiUrl: baseUrl("ACORN_GITHUB_API_URL", ["https:", "http:"]),
     githubWebUrl: baseUrl("ACORN_GITHUB_WEB_URL", ["https:", "http:"]),
-    // GitSource accepts https and, for the fake GitHub of the tests, file:// (ACORN_GIT_ALLOW_FILE_URLS).
-    githubCloneUrl: baseUrl("ACORN_GITHUB_CLONE_URL", ["https:", "file:"]),
     previewSweepMs: milliseconds("ACORN_PREVIEW_SWEEP_MS", 60_000, 1_000, 3_600_000),
     reattachTimeoutMs: milliseconds(
       "ACORN_AGENT_REATTACH_TIMEOUT",

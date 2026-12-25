@@ -108,7 +108,7 @@ const controlPlane = createControlPlane({
     setup: platform.git.setup,
     events: gitEvents,
     states: manifestStates,
-    cloneBaseUrl: env.githubCloneUrl ?? env.githubWebUrl,
+    webUrl: env.githubWebUrl,
   },
 });
 

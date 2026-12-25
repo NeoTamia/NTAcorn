@@ -67,18 +67,28 @@ export function createGitService(
     return trigger;
   };
 
+  /** The repository's `clone_url` from GitHub, else the web URL form when GitHub cannot be asked. */
+  async function cloneUrlOf(link: RepositoryLink): Promise<string> {
+    try {
+      const url = await git().setup.cloneUrl(link.installationId, link);
+      if (url && /^(https|file):\/\//.test(url)) return url;
+    } catch (error) {
+      log("warn", "git.clone_url_unknown", errorFields(error));
+    }
+    return `${(git().webUrl ?? GITHUB_WEB_URL).replace(/\/+$/, "")}/${link.owner}/${link.repo}.git`;
+  }
+
   /** The GitSource of a linked resource: clone URL of the repository, path, and the link (M3). */
-  function linkedSpec(spec: ResourceSpec, link: RepositoryLink): ResourceSpec {
+  function linkedSpec(spec: ResourceSpec, link: RepositoryLink, url: string): ResourceSpec {
     ensureLinkable(spec);
     if (!("source" in spec)) return spec;
-    const base = (git().cloneBaseUrl ?? GITHUB_WEB_URL).replace(/\/+$/, "");
     const previous = spec.source.kind === "git" ? spec.source : undefined;
     return {
       ...spec,
       source: {
         kind: "git",
         repository: {
-          url: `${base}/${link.owner}/${link.repo}`,
+          url,
           ref: previous?.repository.ref ?? link.defaultBranch,
           ...(link.path ? { path: link.path } : {}),
           // The installation token replaces a stored credential.
@@ -216,7 +226,8 @@ export function createGitService(
         defaultBranch: repository.defaultBranch ?? "main",
         path: input.path,
       });
-      await saveSpec(resourceId, spec => linkedSpec(spec, link));
+      const url = await cloneUrlOf(link);
+      await saveSpec(resourceId, spec => linkedSpec(spec, link, url));
       return link;
     },
     async unlinkRepository(resourceId: string): Promise<Accepted> {
