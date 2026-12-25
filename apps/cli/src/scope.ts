@@ -1,4 +1,5 @@
 import { unwrap } from "@neotamia/ntacorn-api-client";
+import { LOCAL_SERVER_ID, LOCAL_SERVER_SLUG, type Server } from "@neotamia/ntacorn-contracts";
 import { stringOption } from "./args";
 import type { Context } from "./context";
 import { CliError } from "./errors";
@@ -48,6 +49,42 @@ export async function resolveResource(context: Context, ref: string) {
   const resource = items.find(item => item.slug === ref);
   if (!resource) throw new CliError(`Resource "${ref}" not found in environment "${environment.slug}".`);
   return resource;
+}
+
+/** Every server of the instance (GET /servers). */
+export async function listServers(context: Context): Promise<Server[]> {
+  const client = await context.client();
+  return (await unwrap(client.api.v1.servers.get())).items;
+}
+
+/** A server by slug or id. */
+export async function resolveServer(context: Context, ref: string): Promise<Server> {
+  const server = (await listServers(context)).find(item => matches(item, ref));
+  if (!server) throw new CliError(`Server "${ref}" not found. \`acorn server list\` shows them.`);
+  return server;
+}
+
+/**
+ * The id behind --server. The local server has a fixed id, so `--server local` needs no lookup and
+ * keeps working against an API that serves no server route.
+ */
+export async function resolveServerId(context: Context, ref: string): Promise<string> {
+  if (ref === LOCAL_SERVER_SLUG || ref === LOCAL_SERVER_ID) return LOCAL_SERVER_ID;
+  return (await resolveServer(context, ref)).id;
+}
+
+/**
+ * Slug of the server behind each id, for listings. Only remote servers need GET /servers: when it
+ * fails, the listing shows their ids rather than failing as a whole.
+ */
+export async function serverSlugs(context: Context, ids: readonly (string | undefined)[]) {
+  const slugs = new Map<string, string>([[LOCAL_SERVER_ID, LOCAL_SERVER_SLUG]]);
+  if (ids.some(id => id !== undefined && !slugs.has(id))) {
+    const servers = await listServers(context).catch(() => []);
+    for (const server of servers) slugs.set(server.id, server.slug);
+  }
+  // M1 environments carry no serverId: they run on the local server.
+  return (id: string | undefined): string => slugs.get(id ?? LOCAL_SERVER_ID) ?? id ?? LOCAL_SERVER_SLUG;
 }
 
 export function requireDeploymentId(ref: string | undefined): string {
