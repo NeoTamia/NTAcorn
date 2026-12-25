@@ -47,6 +47,7 @@ bun run check              # format, lint, deps, types, unit tests, builds
 bun run test:integration   # PostgreSQL, needs `docker compose up -d postgres`
 bun run test:e2e           # Playwright, needs Chromium (bunx playwright install chromium)
 bun run test:acceptance    # M1 acceptance on the local Docker engine, see docs/poc.md
+bun run test:acceptance:m2 # M2 acceptance with a second node in Docker-in-Docker, see docs/multi-node.md
 docker compose down        # stop the services (add --volumes to drop the data)
 ```
 
@@ -177,7 +178,8 @@ goes through a small `contracts:` change as in M1.
 | M control plane        | `apps/api/**`, `packages/database/src/repositories/**`, the schema and migrations, `.env.example` | Server routes and join, real `AgentRegistry`, heartbeat, reconcile per server, certificate renewal and polling, I20, I21, I24, M2-F               | Yes, with `createFakeCertificateAuthority` and fake agents until L merges | `createServerRepository`, then `POST /servers` and `POST /agents/join` on `joinTokens` and the fake CA                                                |
 | N CLI and web          | `apps/cli/**`, `apps/web/**`                                                                      | `acorn server add\|list\|show\|remove\|token`, `--server` on `env create\|update`, server views                                                   | Yes against the route types; the routes answer 501 until M merges         | `acorn server add\|list` against `createApp` with a fake `servers` service (see `apps/api/tests/unit/app.test.ts`)                                    |
 
-Lot O (M2 acceptance) starts once K, L, M and N are merged.
+Lot O (M2 acceptance) is done: `bun run test:acceptance:m2` replays the 9 criteria of spec M2 6.5
+(CI job `M2 acceptance`), and [docs/multi-node.md](multi-node.md) describes a real second host.
 
 ### M2 contracts worth knowing
 
@@ -370,3 +372,17 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     (`apps/web/playwright.config.ts`, run in the Browser E2E job).
 53. **`database/errors.ts`** maps `ON DELETE RESTRICT` violations (`23001`) to a conflict, so
     `projects.remove` and `servers.remove` no longer answer 500.
+
+### Found during the M2 acceptance (lot O)
+
+54. **The agent joins through a relay in the acceptance**: a container of the DinD node cannot reach
+    the host loopback where the API listens, so the script forwards only `POST /api/v1/agents/join`
+    from the node network gateway (`ACORN_PUBLIC_URL`). A real node reaches the public URL directly.
+55. **`deploy/edge/compose.yaml` hard-codes the `acorn-platform` network**: the acceptance runs its
+    local edge from `tests/poc/m2/compose.yaml` on `acorn-platform-m2`. To make configurable, as in
+    `deploy/agent`.
+56. **`ACORN_JOIN_TOKEN` has no `_FILE` variant** in `deploy/agent/compose.yaml`: the spent token stays
+    visible in `docker inspect`.
+57. **The agent image ships Debian's Docker CLI 26.1** (API 1.45): it would break against a daemon
+    that raises its minimum API version above 1.45.
+58. **CLI `resource restart` and `resource stop`** were added by lot O (criterion 4).
