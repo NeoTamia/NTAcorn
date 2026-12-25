@@ -64,6 +64,11 @@ export const GitSourceSchema = Type.Object(
     /** Monorepo subdirectory holding paas.yaml and the build context. */
     path: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
     credentialRef: Type.Optional(SecretRefSchema),
+    /**
+     * Repository link of the resource (M3): the pipeline clones with a short-lived credential of
+     * GitProvider.cloneCredential instead of `credentialRef`. Never stored with the credential.
+     */
+    repositoryLinkId: Type.Optional(IdSchema),
   },
   { additionalProperties: false }
 );

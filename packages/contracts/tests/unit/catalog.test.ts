@@ -16,7 +16,7 @@ describe("errors", () => {
 });
 
 describe("events", () => {
-  test("declares the stable event names of spec 3.8", () => {
+  test("declares the stable event names of spec 3.8 and spec M3 3", () => {
     expect(EVENT_NAMES).toEqual([
       "project.created",
       "project.deleted",
@@ -36,6 +36,12 @@ describe("events", () => {
       "network.removed",
       "edge.attached",
       "edge.detached",
+      "git.event.received",
+      "trigger.pending",
+      "trigger.fired",
+      "trigger.dropped",
+      "preview.created",
+      "preview.destroyed",
     ]);
   });
 

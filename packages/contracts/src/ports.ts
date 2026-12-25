@@ -246,9 +246,21 @@ export interface FetchedSource {
   commitSha: string;
 }
 
+/** What a fetch receives beside the source. */
+export interface SourceFetchContext {
+  signal: AbortSignal;
+  workdir: string;
+  log: LogSink;
+  /**
+   * Short-lived credential of `source.repositoryLinkId` (M3, GitProvider.cloneCredential): used
+   * instead of `source.credentialRef`, kept in memory only, never written nor logged.
+   */
+  credential?: { username: string; token: string } | undefined;
+}
+
 /** Git clone (M1: git CLI), GitHub providers in M3. */
 export interface SourceFetcher {
-  fetch(source: GitSource, ctx: { signal: AbortSignal; workdir: string; log: LogSink }): Promise<FetchedSource>;
+  fetch(source: GitSource, ctx: SourceFetchContext): Promise<FetchedSource>;
 }
 
 export interface BuildRequest {

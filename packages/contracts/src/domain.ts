@@ -171,6 +171,8 @@ export const DeploymentTriggerSchema = Type.Enum([
   "rollback",
   "git_push",
   "pull_request",
+  // M3: a tag trigger (NTA-21).
+  "git_tag",
 ]);
 export type DeploymentTrigger = Static<typeof DeploymentTriggerSchema>;
 
