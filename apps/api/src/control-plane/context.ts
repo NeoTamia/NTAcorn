@@ -1,4 +1,9 @@
-import { AcornError, type DeploymentContext, type InstanceSettings } from "@neotamia/ntacorn-contracts";
+import {
+  AcornError,
+  type DeploymentContext,
+  type InstanceSettings,
+  type LinkedResource,
+} from "@neotamia/ntacorn-contracts";
 import type { DeploymentContextPort } from "@neotamia/ntacorn-core";
 import { toAttachment, type Repositories } from "@neotamia/ntacorn-database";
 
@@ -34,10 +39,11 @@ export function createDeploymentContextPort(repositories: Repositories): Context
     const project = environment && (await repositories.projects.findById(environment.projectId));
     if (!environment || !project)
       throw new AcornError("INTERNAL_ERROR", `The parents of resource ${resourceId} are missing`);
-    const [instance, domains, variables] = await Promise.all([
+    const [instance, domains, variables, linkedResources] = await Promise.all([
       instanceSettings(repositories),
       repositories.domains.listByResource(resourceId),
       repositories.variables.resolve({ environmentId: environment.id, resourceId }),
+      linked(resource.spec),
     ]);
     return {
       instance,
@@ -51,7 +57,18 @@ export function createDeploymentContextPort(repositories: Repositories): Context
       resource: { id: resource.id, slug: resource.slug, spec: resource.spec },
       domains: domains.map(toAttachment),
       variables,
+      ...(linkedResources ? { linkedResources } : {}),
     };
+  }
+
+  /** Targets of the bindings that exist; the configuration engine checks them (NTA-83). */
+  async function linked(spec: DeploymentContext["resource"]["spec"]): Promise<LinkedResource[] | undefined> {
+    const ids = [...new Set(("bindings" in spec ? (spec.bindings ?? []) : []).map(binding => binding.resourceId))];
+    if (ids.length === 0) return undefined;
+    const targets = await Promise.all(ids.map(id => repositories.resources.findById(id)));
+    return targets
+      .filter(target => target !== null)
+      .map(target => ({ id: target.id, slug: target.slug, environmentId: target.environmentId, spec: target.spec }));
   }
 
   return {
