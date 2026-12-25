@@ -1,0 +1,47 @@
+{
+  "event": "installation",
+  "payload": {
+    "action": "created",
+    "installation": {
+      "id": 957387,
+      "app_id": 29310,
+      "target_id": 21031067,
+      "target_type": "User",
+      "repository_selection": "selected",
+      "permissions": {
+        "administration": "write",
+        "checks": "write",
+        "contents": "write",
+        "deployments": "write",
+        "issues": "write",
+        "pages": "write",
+        "pull_requests": "write",
+        "repository_hooks": "write",
+        "repository_projects": "write",
+        "statuses": "write",
+        "metadata": "read",
+        "vulnerability_alerts": "read"
+      },
+      "events": [],
+      "suspended_at": null,
+      "account": {
+        "login": "acme",
+        "id": 21031067,
+        "type": "User"
+      }
+    },
+    "repositories": [
+      {
+        "id": 186853002,
+        "name": "sample-app",
+        "full_name": "acme/sample-app",
+        "private": false
+      }
+    ],
+    "sender": {
+      "login": "acme",
+      "id": 21031067,
+      "type": "User"
+    }
+  }
+}

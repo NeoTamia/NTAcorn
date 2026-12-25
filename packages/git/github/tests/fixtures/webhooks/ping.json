@@ -1,0 +1,14 @@
+{
+  "event": "ping",
+  "payload": {
+    "zen": "Anything added dilutes everything else.",
+    "hook_id": 109948940,
+    "hook": {
+      "type": "Repository",
+      "id": 109948940,
+      "app_id": 29310,
+      "active": true,
+      "events": ["*"]
+    }
+  }
+}

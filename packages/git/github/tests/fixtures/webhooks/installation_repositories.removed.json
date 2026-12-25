@@ -1,0 +1,32 @@
+{
+  "event": "installation_repositories",
+  "payload": {
+    "action": "removed",
+    "installation": {
+      "id": 2,
+      "app_id": 5725,
+      "target_type": "User",
+      "repository_selection": "selected",
+      "account": {
+        "login": "acme-admin",
+        "id": 1,
+        "type": "User"
+      }
+    },
+    "repository_selection": "selected",
+    "repositories_added": [],
+    "repositories_removed": [
+      {
+        "id": 1296269,
+        "name": "sample-app",
+        "full_name": "acme-admin/sample-app",
+        "private": false
+      }
+    ],
+    "sender": {
+      "login": "acme-admin",
+      "id": 1,
+      "type": "User"
+    }
+  }
+}
