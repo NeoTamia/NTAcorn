@@ -4,7 +4,7 @@ import {
   type DeploymentRecord,
   type DeploymentStatus,
 } from "@neotamia/ntacorn-contracts";
-import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import { deploymentEvents, deployments } from "../schema";
 import type { DeploymentHistoryRepository } from "./catalog";
@@ -35,6 +35,28 @@ export function createDeploymentHistoryRepository(db: Database): DeploymentHisto
     },
     async findActive(resourceId): Promise<DeploymentRecord | null> {
       return (await byStatus([resourceId], ["active"]))[0] ?? null;
+    },
+    async findCurrent(resourceId): Promise<DeploymentRecord | null> {
+      const active = (await byStatus([resourceId], ["active"]))[0];
+      if (active) return active;
+      // A recreate deployment supersedes the active one before it applies (the old containers are
+      // replaced): the last deployment superseded since a starting or verifying one was claimed.
+      const [row] = await db
+        .select()
+        .from(deployments)
+        .where(
+          and(
+            eq(deployments.resourceId, resourceId),
+            eq(deployments.status, "superseded"),
+            isNotNull(deployments.activatedAt),
+            sql`exists (select 1 from ${deployments} as next where next.resource_id = ${deployments.resourceId}
+              and next.status in ('starting', 'verifying') and next.revision > ${deployments.revision}
+              and next.started_at <= ${deployments.finishedAt})`
+          )
+        )
+        .orderBy(desc(deployments.activatedAt))
+        .limit(1);
+      return row ? toRecord(row) : null;
     },
     listPending(resourceIds) {
       return byStatus(resourceIds, ["queued", ...IN_FLIGHT_STATUSES]);

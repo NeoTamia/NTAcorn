@@ -114,6 +114,12 @@ export interface DeploymentHistoryRepository {
   /** Most recent revision first. */
   listByResource(resourceId: string, limit?: number): Promise<DeploymentRecord[]>;
   findActive(resourceId: string): Promise<DeploymentRecord | null>;
+  /**
+   * The active deployment or, while a `recreate` deployment is starting or verifying, the one it
+   * superseded when the runtime started: it stays the reference of the resource until the new one
+   * is active (NTA-85).
+   */
+  findCurrent(resourceId: string): Promise<DeploymentRecord | null>;
   /** Queued and in-flight deployments of the resources, oldest revision first. */
   listPending(resourceIds: string[]): Promise<DeploymentRecord[]>;
   /** Events after `afterId`, in order (at most 1000). */

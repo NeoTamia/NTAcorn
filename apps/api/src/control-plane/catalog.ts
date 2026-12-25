@@ -218,7 +218,9 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     async effectiveConfig(resourceId: string): Promise<EffectiveConfigView> {
       const ctx = await context.read(resourceId);
       const resource = await find.resource(resourceId);
-      const active = await repositories.deployments.findActive(resourceId);
+      // During a recreate deployment the previous one stays the reference until the new one is
+      // active, so the configuration it runs with does not show as pending meanwhile (NTA-85).
+      const active = await repositories.deployments.findCurrent(resourceId);
       // paas.yaml is only read by a deployment (fetch step): the view reuses what the active
       // deployment took from it, so that only changes made through the API show as pending.
       const paas = active?.effectiveConfig ? paasFromEffectiveConfig(active.effectiveConfig) : undefined;
