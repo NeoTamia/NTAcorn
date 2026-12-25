@@ -1,0 +1,47 @@
+# NTAcorn edge (lot C): acorn-caddy and the acorn-platform network. Start it once per host:
+#   docker compose -f deploy/edge/compose.yaml up -d --build
+# Deployments never recreate this container: the runtime only connects it to the networks of
+# exposed resources, and caddy-docker-proxy reloads its configuration from their labels.
+name: ntacorn-edge
+
+services:
+  acorn-caddy:
+    image: ${ACORN_CADDY_IMAGE:-acorn-caddy:local}
+    build:
+      context: ../caddy
+    container_name: ${ACORN_EDGE_CONTAINER:-acorn-caddy}
+    restart: unless-stopped
+    # Loopback only: Nook already owns 80 and 443 on development hosts. A public host publishes
+    # 80 and 443 through an override file once ACME is enabled (after M1).
+    ports:
+      - "127.0.0.1:${ACORN_EDGE_HTTP_PORT:-18481}:80"
+      - "127.0.0.1:${ACORN_EDGE_HTTPS_PORT:-18444}:443"
+      - "127.0.0.1:${ACORN_EDGE_HTTPS_PORT:-18444}:443/udp"
+    environment:
+      # CADDY_INGRESS_NETWORKS stays unset on purpose (NTA-80): caddy-docker-proxy then proxies over
+      # the networks this container is actually attached to, which the runtime manages.
+      CADDY_DOCKER_POLLING_INTERVAL: 30s
+    labels:
+      re.neotamia.acorn.kind: edge
+    networks:
+      - acorn-platform
+    volumes:
+      # Read-only mount: caddy-docker-proxy only reads containers and their labels. Docker still
+      # grants full API access through the socket, so this container is as trusted as the API.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+networks:
+  acorn-platform:
+    name: acorn-platform
+
+volumes:
+  caddy_data:
+  caddy_config:
