@@ -6,6 +6,7 @@ import {
   parseWith,
   type JoinRequest,
 } from "@neotamia/ntacorn-contracts";
+import { mtlsFetch } from "@neotamia/ntacorn-transport-mtls";
 import type { Leaf, TestCa } from "./pki";
 
 // Fake control plane for the join (spec M2 4.3): one valid one-time token, the CSR signed by the test
@@ -72,11 +73,12 @@ export async function startFakeControlPlane(ca: TestCa, options: { slug?: string
   }) as FakeControlPlane;
 }
 
-/** fetch with a client certificate: the stand-in for lot L's mtlsFetch, trusting only the test CA. */
+/**
+ * The control plane's fetch: lot L's mtlsFetch with a client certificate, trusting only the test CA.
+ * Without an identity, a plain fetch that presents no client certificate.
+ */
 export function clientFetch(identity: Leaf | undefined, caPem: string): typeof fetch {
+  if (identity) return mtlsFetch({ ...identity, caPem });
   return ((input: string | URL | Request, init?: RequestInit) =>
-    fetch(input, {
-      ...init,
-      tls: { ca: caPem, ...(identity ? { cert: identity.certificatePem, key: identity.keyPem } : {}) },
-    })) as typeof fetch;
+    fetch(input, { ...init, tls: { ca: caPem } })) as typeof fetch;
 }

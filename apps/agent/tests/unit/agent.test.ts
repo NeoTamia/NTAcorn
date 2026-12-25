@@ -190,14 +190,18 @@ describe.skipIf(!opensslAvailable)("agent", () => {
         response => response.status,
         () => "refused"
       );
+    // No client certificate, or one of another CA: the handshake fails.
     expect(await refused(clientFetch(undefined, ca.caPem))).toBe("refused");
     const otherCa = await foreignCa.issue(`control-plane:${plane.instanceId}`, "client");
     expect(await refused(clientFetch(otherCa, ca.caPem))).toBe("refused");
+    // A certificate of the instance CA with another subject: 403, the routes are never reached.
     const otherSubject = await ca.issue(`control-plane:${Bun.randomUUIDv7()}`, "client");
-    expect(await refused(clientFetch(otherSubject, ca.caPem))).toBe("refused");
+    const forbidden = await clientFetch(otherSubject, ca.caPem)(url(AGENT_PATHS.health));
+    expect(forbidden.status).toBe(403);
+    expect(await forbidden.json()).toMatchObject({ code: "FORBIDDEN" });
     const agentCertificate = await ca.issue("agent:node-3", "client");
-    expect(await refused(clientFetch(agentCertificate, ca.caPem))).toBe("refused");
-    expect(logLines.filter(line => line.includes("agent.client_rejected")).length).toBeGreaterThanOrEqual(2);
+    expect(await refused(clientFetch(agentCertificate, ca.caPem))).toBe(403);
+    expect(logLines.some(line => line.includes(AGENT_PATHS.health) && line.includes("403"))).toBe(false);
   });
 
   test("streams an operation over SSE, resumes it and answers resource commands", async () => {

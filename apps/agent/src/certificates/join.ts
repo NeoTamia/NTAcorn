@@ -8,8 +8,14 @@ import {
   type JoinRequest,
   type JoinResponse,
 } from "@neotamia/ntacorn-contracts";
+import {
+  certificateMatchesKey,
+  createCsr,
+  endpointSan,
+  inspectCertificate,
+  isIssuedBy,
+} from "@neotamia/ntacorn-transport-mtls";
 import { errorFields, silentLog, type Logger } from "../logger";
-import { certificateMatchesKey, createCsr, inspectCertificate, isIssuedBy } from "../tls";
 import type { AgentIdentity, IdentityStore } from "./identity";
 
 // Join of a node (spec M2 4.3). On the first start the agent makes its key and CSR, then calls
@@ -36,11 +42,8 @@ export interface JoinOptions {
 
 const JOIN_TIMEOUT_MS = 30_000;
 const MAX_RETRY_DELAY_MS = 30_000;
-
-/** The host of the endpoint, IPv6 brackets removed: the SAN of the agent certificate. */
-export function endpointHost(endpoint: string): string {
-  return new URL(endpoint).hostname.replace(/^\[(.*)\]$/, "$1");
-}
+/** Longest CN of the transport (X.520 limit, checked by createCsr). */
+const MAX_SUBJECT_LENGTH = 64;
 
 /** A failed attempt; `retry` when the control plane may answer later. */
 class JoinFailure extends Error {
@@ -104,10 +107,12 @@ export async function ensureIdentity(options: JoinOptions): Promise<AgentIdentit
   if (!options.joinToken) throw new Error("ACORN_JOIN_TOKEN is required on the first start of the agent");
   if (!options.controlPlaneUrl) throw new Error("ACORN_CONTROL_PLANE_URL is required on the first start of the agent");
 
-  const host = endpointHost(options.endpoint);
+  const host = endpointSan(options.endpoint);
   // The agent does not know its server slug before the join: the CA sets the CN `agent:<slug>`
   // when it signs (CertificateAuthority.signCsr), this CN only names the request.
-  const { csrPem, keyPem } = await createCsr({ subject: agentSubject(host), sans: [host] });
+  const named = agentSubject(host);
+  const subject = named.length <= MAX_SUBJECT_LENGTH && !named.endsWith(":") ? named : agentSubject("joining");
+  const { csrPem, keyPem } = await createCsr({ subject, sans: [host] });
   const url = new URL(AGENT_JOIN_PATH, options.controlPlaneUrl).href;
   const request: JoinRequest = {
     token: options.joinToken,

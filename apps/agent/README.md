@@ -63,21 +63,20 @@ and issuing a new token (`acorn server token <slug>`) joins again.
 A spike on Bun 1.5.0 showed that `Bun.serve` with `tls: { ca, requestCert: true, rejectUnauthorized:
 true }` does verify the client chain, but exposes nothing of the client certificate to the handler
 (no `getPeerCertificate` on the server or the request). The subject check of I23 is impossible there.
-
-The agent therefore serves on `node:https`, as Bun implements it, through a small node-to-fetch
-adapter (`src/tls/server.ts`) in front of `app.handle`:
+Lot L reached the same conclusion, so the agent serves through `serveMtls` of
+`@neotamia/ntacorn-transport-mtls`, which runs `node:https` (as Bun implements it) in front of
+`app.handle`:
 
 - `requestCert` and `rejectUnauthorized` refuse a client without a certificate or from another CA
-  during the handshake;
-- on `secureConnection` the socket is destroyed unless the verified peer CN is the control plane
-  subject saved at the join, so an unauthorized client never reaches a route (checked again per
-  request as a safety net);
-- `setSecureContext` swaps the server certificate on renewal without a restart.
+  during the handshake (TLS 1.3 only);
+- a verified client whose CN is not the control plane subject saved at the join gets a 403
+  `FORBIDDEN` problem and never reaches a route;
+- responses stream chunk by chunk, so server-sent events flow as they are written;
+- `reload(serverTlsOptions(...))` swaps the server certificate on renewal, without a restart.
 
-`src/tls/pki.ts` stands in for lot L's `createCsr`, `inspectCertificate` and `serverTlsOptions`, with
-the same signatures, until `@neotamia/ntacorn-transport-mtls` is implemented. Only `src/tls/index.ts`
-re-exports them: switching to L is an import change there. The tests make their CA with the openssl
-CLI (`tests/support/pki.ts`), to be replaced by L's `createOpensslCertificateAuthority`.
+Keys and CSRs come from L's `createCsr`, certificate checks from `inspectCertificate`,
+`certificateMatchesKey` and `isIssuedBy`. The tests use L's `createOpensslCertificateAuthority` as
+the instance CA (`tests/support/pki.ts`) and `mtlsFetch` as the control plane's client.
 
 ## Protocol notes for the client (lot L)
 
@@ -86,7 +85,8 @@ CLI (`tests/support/pki.ts`), to be replaced by L's `createOpensslCertificateAut
   second `deploy` of a resource while one runs is 409 `DEPLOYMENT_STATE_CONFLICT`.
 - **Events.** `GET /v1/operations/:id/events?after=<seq>` is `text/event-stream`: each message is
   `id: <seq>` and `data: <OperationEvent JSON>`, without an `event:` field. The stream ends after the
-  `result` or `error` entry. Comments (`: keepalive`) come every 15 s. An unknown or expired operation
+  `result` or `error` entry. A `: ping` comment comes every 15 s, well within the client's 60 s idle
+  timeout. An unknown or expired operation
   is 404 `OPERATION_NOT_FOUND` before any stream.
 - **Cancel.** `POST /v1/operations/:id/cancel` answers 202; the journal then ends with an `error`
   entry of code `CANCELLED`. Errors other than `AcornError` are journaled as `INTERNAL_ERROR`
@@ -114,8 +114,10 @@ bun run --filter @neotamia/ntacorn-agent test:integration  # real Docker, curl a
 The unit tests use ephemeral ports. The integration test uses the names and ports reserved to lot K:
 agent on 18520, Compose project `ntacorn-lotk` with `acorn-caddy-lotk` on 18525 (HTTP) and 18526
 (HTTPS) and a private `acorn-platform-lotk` network. It deploys a whoami over mTLS, checks it
-through the edge, probes its `tls internal` certificate, then restarts, stops and removes it, and
-removes everything carrying its random instance label. `ACORN_CADDY_TEST_IMAGE` reuses an
+through the edge, probes its `tls internal` certificate, then restarts, stops and removes it; a
+second test does the same through lot L's `RemoteAgent` with a pinned fingerprint (loaded by path:
+a workspace dependency on `agent-client`, which depends on this app for its types, would be a
+cycle). Everything carrying the random instance label is removed at the end. `ACORN_CADDY_TEST_IMAGE` reuses an
 `acorn-caddy` image (default `acorn-caddy:integration`, built from `deploy/caddy` when missing).
 
 Known limit: a `follow` log stream of a quiet container keeps its Docker connection until the next

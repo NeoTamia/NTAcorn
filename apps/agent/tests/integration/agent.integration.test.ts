@@ -5,7 +5,11 @@ import { join } from "node:path";
 import {
   AGENT_PATHS,
   LABELS,
+  agentSubject,
   hex,
+  type AgentClient,
+  type RuntimeEvent,
+  type RuntimeResourceRef,
   type CertificateProbeResult,
   type DeploymentSpec,
   type LogLine,
@@ -13,6 +17,7 @@ import {
   type RuntimeStatus,
 } from "@neotamia/ntacorn-contracts";
 import { makeContext, makeDeploymentSpec, makeEffectiveConfig, testIds } from "@neotamia/ntacorn-test-utils";
+import { mtlsFetch } from "@neotamia/ntacorn-transport-mtls";
 import { startAgent, type RunningAgent } from "@/bootstrap";
 import { loadAgentEnv } from "@/env";
 import { silentLog } from "@/logger";
@@ -62,6 +67,16 @@ let plane: FakeControlPlane;
 let stateDir: string;
 let agent: RunningAgent | undefined;
 let instanceId: string;
+
+/**
+ * Lot L's RemoteAgent, loaded by path: `@neotamia/ntacorn-agent-client` already depends on this app
+ * for its types, so a dependency the other way would be a workspace cycle. Only the calls this test
+ * makes are typed.
+ */
+type RemoteAgentFactory = (options: { endpoint: string; fetch: typeof fetch; serverId?: string }) => AgentClient & {
+  status(ref: RuntimeResourceRef): Promise<RuntimeStatus>;
+};
+const AGENT_CLIENT_ENTRY = join(import.meta.dir, "../../../../packages/agent-client/src/index.ts");
 
 async function run(command: string[], env: Record<string, string | undefined> = process.env): Promise<string> {
   const child = Bun.spawn(command, { env, stdout: "pipe", stderr: "pipe" });
@@ -258,6 +273,63 @@ describe.skipIf(!ready)("acorn-agent on the real Docker engine", () => {
     TIMEOUT
   );
 
+  test(
+    "is driven by lot L's RemoteAgent with a pinned fingerprint",
+    async () => {
+      const { createRemoteAgent } = (await import(AGENT_CLIENT_ENTRY)) as { createRemoteAgent: RemoteAgentFactory };
+      const certificatePem = await Bun.file(join(stateDir, "identity", "agent-cert.pem")).text();
+      const remote = createRemoteAgent({
+        endpoint: url(""),
+        serverId: plane.serverId,
+        fetch: mtlsFetch({
+          ...plane.client,
+          caPem: ca.caPem,
+          pinnedFingerprint: ca.fingerprint(certificatePem),
+          expectedSubject: agentSubject("node-lotk"),
+        }),
+      });
+      expect(await remote.health()).toMatchObject({ ok: true, serverId: plane.serverId });
+
+      const host = `remote-${hex(instanceId).slice(-8)}.lotk.localhost`;
+      const spec = whoamiSpec(host);
+      const events: RuntimeEvent[] = [];
+      const deployed = await remote.deploy(spec, {
+        signal: AbortSignal.timeout(TIMEOUT),
+        emit: event => events.push(event),
+      });
+      expect(deployed.healthy).toBe(true);
+      expect(events.some(event => event.data?.step === "verify")).toBe(true);
+
+      const ref = {
+        instanceId,
+        projectId: spec.project.id,
+        environmentId: spec.environment.id,
+        resourceId: spec.resource.id,
+      };
+      expect((await remote.status(ref)).state).toBe("running");
+      const lines: LogLine[] = [];
+      for await (const line of remote.logs(ref, { tail: 20 })) lines.push(line);
+      expect(lines.length).toBeGreaterThan(0);
+      const [probed] = await waitFor(
+        () => remote.probeCertificates([host]),
+        results => results[0]?.state === "active"
+      );
+      expect(probed?.issuer).toContain("Caddy Local Authority");
+
+      await remote.restart(ref);
+      await remote.stop(ref);
+      expect((await remote.status(ref)).state).toBe("stopped");
+      await remote.remove(ref, { volumes: "per-retention" });
+      expect((await remote.status(ref)).state).toBe("missing");
+      const report = await remote.reconcile(
+        { instanceId, deployments: [], networks: [] },
+        { signal: AbortSignal.timeout(TIMEOUT), emit: () => undefined }
+      );
+      expect(report.errors).toEqual([]);
+    },
+    TIMEOUT
+  );
+
   test("refuses a caller without the control plane certificate", async () => {
     const outcome = await clientFetch(
       undefined,
@@ -267,15 +339,8 @@ describe.skipIf(!ready)("acorn-agent on the real Docker engine", () => {
       () => "refused"
     );
     expect(outcome).toBe("refused");
+    // A certificate of the instance CA with another subject never reaches a route.
     const stranger = await ca.issue("agent:node-lotk", "client");
-    expect(
-      await clientFetch(
-        stranger,
-        ca.caPem
-      )(url(AGENT_PATHS.health)).then(
-        response => response.status,
-        () => "refused"
-      )
-    ).toBe("refused");
+    expect((await clientFetch(stranger, ca.caPem)(url(AGENT_PATHS.health))).status).toBe(403);
   });
 });

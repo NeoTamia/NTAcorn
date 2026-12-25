@@ -1,7 +1,12 @@
 import { AcornError, type CertificateCsrResponse, type InstalledCertificate } from "@neotamia/ntacorn-contracts";
+import {
+  certificateMatchesKey,
+  createCsr,
+  endpointSan,
+  inspectCertificate,
+  isIssuedBy,
+} from "@neotamia/ntacorn-transport-mtls";
 import { silentLog, type Logger } from "../logger";
-import { certificateMatchesKey, createCsr, inspectCertificate, isIssuedBy } from "../tls";
-import { endpointHost } from "./join";
 import type { AgentIdentity, IdentityStore } from "./identity";
 
 // Renewal of the agent certificate, driven by the control plane (spec M2 4.3): `POST
@@ -30,7 +35,7 @@ export function createCertificateRenewal(options: CertificateRenewalOptions): Ce
       const current = options.current();
       const info = inspectCertificate(current.certificatePem);
       // Same subject and names as the certificate in use; the CA decides what it signs anyway.
-      const sans = info.sans.length > 0 ? info.sans : [endpointHost(current.state.endpoint)];
+      const sans = info.sans.length > 0 ? info.sans : [endpointSan(current.state.endpoint)];
       const { csrPem, keyPem } = await createCsr({ subject: info.subject, sans });
       await options.store.savePendingKey(keyPem);
       log("info", "agent.renewal_requested", { serverId: current.state.serverId });

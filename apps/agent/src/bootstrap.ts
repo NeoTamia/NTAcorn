@@ -6,6 +6,7 @@ import type { Builder, RuntimeAdapter } from "@neotamia/ntacorn-contracts";
 import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
+import { inspectCertificate, serveMtls, serverTlsOptions, type MtlsServer } from "@neotamia/ntacorn-transport-mtls";
 import packageJson from "../package.json" with { type: "json" };
 import { createAgentApp } from "./app";
 import {
@@ -17,15 +18,16 @@ import {
 } from "./certificates";
 import type { AgentEnv } from "./env";
 import { createNodeHealthProbe } from "./health";
-import { log as defaultLog, type Logger } from "./logger";
+import { errorFields, log as defaultLog, type Logger } from "./logger";
 import { createOperationManager } from "./operations";
 import { createOperationRunner } from "./operations/runner";
 import { createAgentService } from "./service";
-import { inspectCertificate, serverTlsOptions, startMtlsServer, type MtlsServer } from "./tls";
 
 // Composition root of the agent (lot K), the agent's counterpart of apps/api/src/bootstrap.ts: the
 // join on first start, then the Docker runtime with the server label (I25), the builders, the git
-// fetcher and the Caddy edge, the operation manager, and the mTLS server.
+// fetcher and the Caddy edge, the operation manager, and the mTLS server of
+// @neotamia/ntacorn-transport-mtls (serveMtls on node:https: Bun.serve does not expose the client
+// certificate, so it could not check the control plane subject of I23).
 
 export const AGENT_VERSION: string = packageJson.version;
 
@@ -97,13 +99,22 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
     log,
   });
 
+  const tlsOf = (current: AgentIdentity) =>
+    serverTlsOptions({
+      certificatePem: current.certificatePem,
+      keyPem: current.keyPem,
+      caPem: current.caPem,
+      allowedClientSubject: current.state.controlPlaneSubject,
+    });
   let server: MtlsServer | undefined;
   const renewal = createCertificateRenewal({
     store,
     current: () => identity,
     onInstalled: next => {
+      // Checked before the swap: a pair that does not match throws and the old identity stays.
+      const tls = tlsOf(next);
       identity = next;
-      server?.setIdentity(next);
+      server?.reload(tls);
     },
     log,
   });
@@ -121,16 +132,29 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
   });
   const app = createAgentApp({ service });
 
-  server = await startMtlsServer({
-    tls: serverTlsOptions({
-      certificatePem: identity.certificatePem,
-      keyPem: identity.keyPem,
-      caPem: identity.caPem,
-      allowedClientSubject: identity.state.controlPlaneSubject,
-    }),
-    listen: env.listen,
-    handler: request => app.handle(request),
-    log,
+  server = await serveMtls({
+    tls: tlsOf(identity),
+    hostname: env.listen.hostname,
+    port: env.listen.port,
+    // Only the control plane reaches this handler: serveMtls answers 403 to any other verified
+    // client, and a client without a certificate of the instance CA fails the handshake.
+    fetch: async request => {
+      const started = performance.now();
+      const route = new URL(request.url).pathname;
+      try {
+        const response = await app.handle(request);
+        log("info", "agent.request", {
+          method: request.method,
+          route,
+          status: response.status,
+          durationMs: Math.round(performance.now() - started),
+        });
+        return response;
+      } catch (error) {
+        log("error", "agent.request_failed", { method: request.method, route, ...errorFields(error) });
+        throw error;
+      }
+    },
   });
   const listening = server;
   log("info", "agent.listening", { host: env.listen.hostname, port: listening.port, serverId, instanceId });

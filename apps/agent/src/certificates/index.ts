@@ -2,5 +2,5 @@
 // directory and the renewal driven by the control plane. Certificate probes of the edge (NTA-84,
 // M2-G) live in @neotamia/ntacorn-edge-caddy (createCertificateProber).
 export { createIdentityStore, type AgentIdentity, type AgentState, type IdentityStore } from "./identity";
-export { endpointHost, ensureIdentity, type JoinOptions } from "./join";
+export { ensureIdentity, type JoinOptions } from "./join";
 export { createCertificateRenewal, recoverRenewal, type CertificateRenewal } from "./renewal";
