@@ -2,7 +2,17 @@
   import { KeyRound } from "@lucide/vue";
 
   const config = useRuntimeConfig();
+  const route = useRoute();
   const { clearToken } = useToken();
+
+  // Projects own everything below them (environments, resources, deployments).
+  const sections = computed(() => {
+    const onServers = route.path.startsWith("/servers");
+    return [
+      { label: "Projects", to: "/", active: !onServers },
+      { label: "Servers", to: "/servers", active: onServers },
+    ];
+  });
 
   const apiHost = computed(() => {
     try {
@@ -30,8 +40,21 @@
           <AppMark class="size-5" />
           NTAcorn
         </NuxtLink>
-        <span class="hidden h-4 w-px bg-slate-200 sm:block" aria-hidden="true" />
-        <span class="hidden truncate font-mono text-xs text-slate-500 sm:block" :title="config.public.apiBaseUrl">
+        <nav aria-label="Sections" class="flex items-center gap-1">
+          <NuxtLink
+            v-for="section in sections"
+            :key="section.to"
+            :to="section.to"
+            :aria-current="section.active ? 'page' : undefined"
+            :class="[
+              'rounded-md px-2 py-1 text-[0.8125rem] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-slate-900',
+              section.active ? 'bg-slate-100 font-medium text-slate-950' : 'text-slate-600 hover:text-slate-950',
+            ]"
+            >{{ section.label }}</NuxtLink
+          >
+        </nav>
+        <span class="hidden h-4 w-px bg-slate-200 md:block" aria-hidden="true" />
+        <span class="hidden truncate font-mono text-xs text-slate-500 md:block" :title="config.public.apiBaseUrl">
           {{ apiHost }}
         </span>
         <span
