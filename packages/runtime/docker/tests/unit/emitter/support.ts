@@ -31,21 +31,27 @@ export const IDS = {
 };
 export const DEPLOYMENT_ID = "0194d1a0-0000-7000-8000-000000000005";
 
-/** `shop/production/web` running traefik/whoami, derived like the pipeline does. */
+/**
+ * `shop/production/web` running traefik/whoami, derived like the pipeline does. Deep-copied: the
+ * spec shares arrays with the WHOAMI constant, and a test that edits it would change the golden
+ * files of every test that runs after it.
+ */
 export function whoamiSpec(
   options: { resource?: ResourceSpec; config?: Partial<EffectiveConfig> } = {}
 ): DeploymentSpec {
   const context = makeContext({ ids: IDS, spec: options.resource ?? WHOAMI });
-  return makeDeploymentSpec({
-    config: { ...makeEffectiveConfig(context), ...options.config },
-    instanceId: IDS.instanceId,
-    deploymentId: DEPLOYMENT_ID,
-    revision: 1,
-    project: { id: IDS.projectId, slug: "shop" },
-    environment: { id: IDS.environmentId, slug: "production", kind: "permanent" },
-    resource: { id: IDS.resourceId, slug: "web" },
-    artifact: TEST_ARTIFACT,
-  });
+  return structuredClone(
+    makeDeploymentSpec({
+      config: { ...makeEffectiveConfig(context), ...options.config },
+      instanceId: IDS.instanceId,
+      deploymentId: DEPLOYMENT_ID,
+      revision: 1,
+      project: { id: IDS.projectId, slug: "shop" },
+      environment: { id: IDS.environmentId, slug: "production", kind: "permanent" },
+      resource: { id: IDS.resourceId, slug: "web" },
+      artifact: TEST_ARTIFACT,
+    })
+  );
 }
 
 /** Adds the project network next to the environment one, the service joining both. */
