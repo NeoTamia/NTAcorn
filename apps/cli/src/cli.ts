@@ -2,7 +2,7 @@ import { version } from "../package.json";
 import { parseCommandArgs, splitCommand } from "./args";
 import { deploy, logs, rollback, status } from "./commands/deployments";
 import { login } from "./commands/login";
-import { envCreate, envList, projectCreate, projectList, projectUpdate } from "./commands/projects";
+import { envCreate, envList, envUpdate, projectCreate, projectList, projectUpdate } from "./commands/projects";
 import {
   domainAdd,
   domainList,
@@ -12,6 +12,7 @@ import {
   varList,
   varSet,
 } from "./commands/resources";
+import { serverAdd, serverList, serverRemove, serverShow, serverToken } from "./commands/servers";
 import { validate } from "./commands/validate";
 import { createContext, type Command, type Io } from "./context";
 import { describeError } from "./errors";
@@ -22,7 +23,13 @@ export const COMMANDS: readonly Command[] = [
   projectList,
   projectUpdate,
   envCreate,
+  envUpdate,
   envList,
+  serverAdd,
+  serverList,
+  serverShow,
+  serverRemove,
+  serverToken,
   resourceCreate,
   resourceDelete,
   resourceConfig,

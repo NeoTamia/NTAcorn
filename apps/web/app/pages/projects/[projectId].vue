@@ -100,6 +100,7 @@
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-slate-600">
               <span class="font-mono text-xs">{{ environment.slug }}</span>
               <span class="text-xs">{{ environment.kind }}</span>
+              <AppServerLink :server-id="environment.serverId" />
               <AppStatusBadge v-if="environment.status !== 'active'" kind="lifecycle" :status="environment.status" />
               <span v-if="environment.preview" class="font-mono text-xs">
                 PR #{{ environment.preview.pullRequest }} {{ environment.preview.ref }}

@@ -8,6 +8,7 @@
     "dev": "nook-run -- bun --bun nuxt dev",
     "start": "bun --bun .output/server/index.mjs",
     "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test",
     "test:unit": "vitest run",
     "typecheck": "bun --bun nuxt prepare && bun check --runExternalCode && bun check -p server"
   },
