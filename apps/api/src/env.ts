@@ -34,6 +34,14 @@ export interface ApiEnv {
   reattachTimeoutMs: number;
   /** ACORN_EDGE_PROBE_ADDRESS (`host:port`): the local edge's HTTPS listener for certificate probes. */
   edgeProbeAddress: { host: string; port: number } | undefined;
+  /** ACORN_GITHUB_API_URL: GitHub's REST API. Default https://api.github.com. */
+  githubApiUrl: string | undefined;
+  /** ACORN_GITHUB_WEB_URL: where the App is created from its manifest. Default https://github.com. */
+  githubWebUrl: string | undefined;
+  /** ACORN_GITHUB_CLONE_URL: base of the clone URLs of linked repositories. Default the web URL. */
+  githubCloneUrl: string | undefined;
+  /** ACORN_PREVIEW_SWEEP_MS: period of the preview TTL sweeper. */
+  previewSweepMs: number;
 }
 
 /** `host:port`, `[ipv6]:port` included. */
@@ -54,6 +62,16 @@ function milliseconds(name: string, fallback: number, min: number, max: number):
   if (!Number.isInteger(value) || value < min || value > max)
     throw new Error(`${name} must be an integer of milliseconds between ${min} and ${max}`);
   return value;
+}
+
+/** An absolute URL of the given protocols, without query nor trailing slash, or undefined when unset. */
+function baseUrl(name: string, protocols: string[]): string | undefined {
+  const raw = process.env[name];
+  if (!raw) return undefined;
+  const url = URL.parse(raw);
+  if (!url || !protocols.includes(url.protocol) || url.search || url.hash || url.username || url.password)
+    throw new Error(`${name} must be a ${protocols.join(" or ")} URL without credentials nor query`);
+  return raw.replace(/\/+$/, "");
 }
 
 // A leading `*.` allows any subdomain depth, for example worktree-isolated
@@ -147,6 +165,11 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     publicUrl: publicUrl?.replace(/\/$/, ""),
     heartbeatMs: milliseconds("ACORN_AGENT_HEARTBEAT_MS", DEFAULT_HEARTBEAT_MS, 1_000, 3_600_000),
     edgeProbeAddress: hostPort("ACORN_EDGE_PROBE_ADDRESS"),
+    githubApiUrl: baseUrl("ACORN_GITHUB_API_URL", ["https:", "http:"]),
+    githubWebUrl: baseUrl("ACORN_GITHUB_WEB_URL", ["https:", "http:"]),
+    // GitSource accepts https and, for the fake GitHub of the tests, file:// (ACORN_GIT_ALLOW_FILE_URLS).
+    githubCloneUrl: baseUrl("ACORN_GITHUB_CLONE_URL", ["https:", "file:"]),
+    previewSweepMs: milliseconds("ACORN_PREVIEW_SWEEP_MS", 60_000, 1_000, 3_600_000),
     reattachTimeoutMs: milliseconds(
       "ACORN_AGENT_REATTACH_TIMEOUT",
       DEFAULT_AGENT_REATTACH_TIMEOUT_MS,

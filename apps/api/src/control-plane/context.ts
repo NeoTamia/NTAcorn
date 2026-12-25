@@ -43,7 +43,12 @@ export function createDeploymentContextPort(repositories: Repositories): Context
     const [instance, domains, variables, linkedResources, server] = await Promise.all([
       instanceSettings(repositories),
       repositories.domains.listByResource(resourceId),
-      repositories.variables.resolve({ environmentId: environment.id, resourceId }),
+      // NTA-25: a preview applies the `preview` profile over `default`.
+      repositories.variables.resolve({
+        environmentId: environment.id,
+        resourceId,
+        preview: environment.kind === "preview",
+      }),
       linked(resource.spec),
       repositories.servers.get(environment.serverId ?? LOCAL_SERVER_ID),
     ]);
@@ -65,6 +70,7 @@ export function createDeploymentContextPort(repositories: Repositories): Context
         ...(server.baseDomain ? { baseDomain: server.baseDomain } : {}),
       },
       domains: domains.map(toAttachment),
+      // PREVIEW_URL comes from the configuration engine, which knows the resource's URL (NTA-25).
       variables,
       ...(linkedResources ? { linkedResources } : {}),
     };

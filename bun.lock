@@ -51,6 +51,7 @@
         "@neotamia/ntacorn-database": "workspace:*",
         "@neotamia/ntacorn-edge-caddy": "workspace:*",
         "@neotamia/ntacorn-git-cli": "workspace:*",
+        "@neotamia/ntacorn-git-github": "workspace:*",
         "@neotamia/ntacorn-project-config": "workspace:*",
         "@neotamia/ntacorn-runtime-docker": "workspace:*",
         "@neotamia/ntacorn-transport-mtls": "workspace:*",

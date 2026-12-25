@@ -67,7 +67,6 @@ import {
   VariableListSchema,
   VariablesQuerySchema,
   AcornError,
-  type VariablesQuery,
   type Authenticator,
   type Principal,
 } from "@neotamia/ntacorn-contracts";
@@ -85,12 +84,6 @@ const UNAUTHORIZED = { code: "UNAUTHORIZED", title: "Authentication required" } 
 function subject(principal: Principal | null): Principal {
   if (!principal) throw new AcornError("UNAUTHORIZED", "Authentication required");
   return principal;
-}
-
-/** The `preview` profile is lot Q's (NTA-25): it needs the project's preview policy. */
-function defaultProfileOnly(query: VariablesQuery): void {
-  if (query.profile === "preview")
-    throw new AcornError("NOT_IMPLEMENTED", "The preview variable profile is not implemented yet");
 }
 
 /** Success schema plus the problems every v1 route can answer. */
@@ -436,10 +429,7 @@ export function v1Routes({
           query: VariablesQuerySchema,
           response: responses({ 200: VariableListSchema }),
         },
-        ({ params, query }) => {
-          defaultProfileOnly(query);
-          return catalog.listVariables({ environmentId: params.environmentId });
-        }
+        ({ params, query }) => catalog.listVariables({ environmentId: params.environmentId, profile: query.profile })
       )
       .put(
         "/environments/:environmentId/variables",
@@ -449,10 +439,8 @@ export function v1Routes({
           body: PutVariablesSchema,
           response: responses({ 200: VariableListSchema }),
         },
-        ({ params, query, body }) => {
-          defaultProfileOnly(query);
-          return catalog.replaceVariables({ environmentId: params.environmentId }, body.variables);
-        }
+        ({ params, query, body }) =>
+          catalog.replaceVariables({ environmentId: params.environmentId, profile: query.profile }, body.variables)
       )
       .get(
         "/resources/:resourceId/variables",
