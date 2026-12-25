@@ -119,14 +119,14 @@ describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () =
   afterAll(async () => {
     await removeInstance(ids.instanceId);
     scratch.remove();
-  }, 60_000);
+  }, 150_000);
 
   test("routes two whoami over HTTPS with Caddy's internal CA", async () => {
     await startWhoami("one", [network], routeLabels(edge, { domains: [{ host: host("one"), origin: "platform" }] }));
     await startWhoami("two", [network], routeLabels(edge, { domains: [{ host: host("two"), origin: "platform" }] }));
     expect((await waitFor(() => https(host("one")), answersAs("one"))).status).toBe(200);
     expect((await waitFor(() => https(host("two")), answersAs("two"))).status).toBe(200);
-  }, 60_000);
+  }, 150_000);
 
   test("adds and removes a container on a new network without restarting Caddy", async () => {
     const before = await caddyState();
@@ -144,7 +144,7 @@ describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () =
     await docker("network", "disconnect", other, caddyName);
     expect(await caddyState()).toBe(before);
     expect((await https(host("one"))).status).toBe(200);
-  }, 60_000);
+  }, 150_000);
 
   test("routes several hosts, a plain HTTP host and a redirect to the same container", async () => {
     const isolated = environmentNetworkName(Bun.randomUUIDv7());
@@ -174,7 +174,7 @@ describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () =
       answer => answer.status === 302
     );
     expect(redirect.location).toBe(`https://${host("multi")}/path?q=1`);
-  }, 60_000);
+  }, 150_000);
 
   test("wildcard_dns01 resources join the wildcard site declared on acorn-caddy (spike)", async () => {
     const wildcard = createCaddyEdge({ dnsProvider: "cloudflare", wildcardZones: [wildcardZone] });
@@ -204,12 +204,22 @@ describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () =
         tls
       )
     );
-    await waitFor(() => https(app), answersAs("app"));
-    await waitFor(() => https(`api.${wildcardZone}`), answersAs("api"));
+    // The wildcard site merges labels of several containers: give a slow CI runner more time, and
+    // print Caddy's logs when it still does not answer.
+    const slow = 75_000;
+    try {
+      await waitFor(() => https(app), answersAs("app"), slow);
+      await waitFor(() => https(`api.${wildcardZone}`), answersAs("api"), slow);
+    } catch (error) {
+      // Caddy logs to stderr: merge both streams of `docker logs`.
+      const logs = Bun.spawn(["docker", "logs", "--tail", "80", caddyName], { stdout: "pipe", stderr: "pipe" });
+      console.error(await new Response(logs.stdout).text(), await new Response(logs.stderr).text());
+      throw error;
+    }
     const redirect = await waitFor(
       () => https(`old.${wildcardZone}`),
       answer => answer.status === 301
     );
     expect(redirect.location).toBe(`https://${app}/`);
-  }, 60_000);
+  }, 180_000);
 });

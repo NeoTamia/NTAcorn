@@ -97,6 +97,28 @@ jobs:
           path: acceptance-report.md
           if-no-files-found: ignore
 
+  # M2 acceptance (lot O): criteria 1 to 8 of spec M2 6.5 with a second node in Docker-in-Docker,
+  # which needs a privileged container (GitHub-hosted runners allow it). Criterion 9 is the quality,
+  # integration and M1 acceptance jobs.
+  acceptance-m2:
+    name: M2 acceptance
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run test:acceptance:m2 --skip-checks --report acceptance-m2-report.md
+      - name: Upload the acceptance report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m2-acceptance-${{ github.run_id }}
+          path: acceptance-m2-report.md
+          if-no-files-found: ignore
+
   e2e:
     name: Browser E2E
     runs-on: ubuntu-26.04

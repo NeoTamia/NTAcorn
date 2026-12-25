@@ -152,9 +152,11 @@ function buildSites(route: EdgeRouteSpec, tls: ResolvedTlsContext): Site[] {
 
   if (handles.length > 0 && tls.wildcardZone) {
     // Matcher names are global to the merged site: derive them from a host, unique on the edge.
+    // No `_` before the hash: caddy-docker-proxy reads a trailing `_<digits>` as an ordering index
+    // and strips it, so an all-digit hash would rename the matcher and break the whole site.
     const directives: [string, string][] = [];
     handles.forEach((handle, index) => {
-      const matcher = `@acorn_${shortHash(handle.hosts[0] ?? "", 8)}`;
+      const matcher = `@acorn-${shortHash(handle.hosts[0] ?? "", 8)}`;
       const name = handles.length === 1 ? "handle" : `handle_${index}`;
       directives.push([`${matcher}.host`, handle.hosts.join(" ")], [name, matcher]);
       for (const [key, value] of handle.body) directives.push([`${name}.${key}`, value]);

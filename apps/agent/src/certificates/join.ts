@@ -27,7 +27,7 @@ export interface JoinOptions {
   store: IdentityStore;
   /** ACORN_CONTROL_PLANE_URL. */
   controlPlaneUrl: string | undefined;
-  /** ACORN_JOIN_TOKEN. */
+  /** ACORN_JOIN_TOKEN_FILE or ACORN_JOIN_TOKEN. */
   joinToken: string | undefined;
   /** ACORN_AGENT_ENDPOINT. */
   endpoint: string;
@@ -104,7 +104,8 @@ export async function ensureIdentity(options: JoinOptions): Promise<AgentIdentit
     log("info", "agent.identity_loaded", { serverId: saved.state.serverId, instanceId: saved.state.instanceId });
     return saved;
   }
-  if (!options.joinToken) throw new Error("ACORN_JOIN_TOKEN is required on the first start of the agent");
+  if (!options.joinToken)
+    throw new Error("ACORN_JOIN_TOKEN_FILE or ACORN_JOIN_TOKEN is required on the first start of the agent");
   if (!options.controlPlaneUrl) throw new Error("ACORN_CONTROL_PLANE_URL is required on the first start of the agent");
 
   const host = endpointSan(options.endpoint);

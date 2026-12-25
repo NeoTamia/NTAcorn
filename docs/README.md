@@ -47,6 +47,7 @@ bun run check              # format, lint, deps, types, unit tests, builds
 bun run test:integration   # PostgreSQL, needs `docker compose up -d postgres`
 bun run test:e2e           # Playwright, needs Chromium (bunx playwright install chromium)
 bun run test:acceptance    # M1 acceptance on the local Docker engine, see docs/poc.md
+bun run test:acceptance:m2 # M2 acceptance with a second node in Docker-in-Docker, see docs/multi-node.md
 docker compose down        # stop the services (add --volumes to drop the data)
 ```
 
@@ -177,7 +178,8 @@ goes through a small `contracts:` change as in M1.
 | M control plane        | `apps/api/**`, `packages/database/src/repositories/**`, the schema and migrations, `.env.example` | Server routes and join, real `AgentRegistry`, heartbeat, reconcile per server, certificate renewal and polling, I20, I21, I24, M2-F               | Yes, with `createFakeCertificateAuthority` and fake agents until L merges | `createServerRepository`, then `POST /servers` and `POST /agents/join` on `joinTokens` and the fake CA                                                |
 | N CLI and web          | `apps/cli/**`, `apps/web/**`                                                                      | `acorn server add\|list\|show\|remove\|token`, `--server` on `env create\|update`, server views                                                   | Yes against the route types; the routes answer 501 until M merges         | `acorn server add\|list` against `createApp` with a fake `servers` service (see `apps/api/tests/unit/app.test.ts`)                                    |
 
-Lot O (M2 acceptance) starts once K, L, M and N are merged.
+Lot O (M2 acceptance) is done: `bun run test:acceptance:m2` replays the 9 criteria of spec M2 6.5
+(CI job `M2 acceptance`), and [docs/multi-node.md](multi-node.md) describes a real second host.
 
 ### M2 contracts worth knowing
 
@@ -306,7 +308,8 @@ project, baseDomain })` already gives the M3-G host `<resource>-pr-<n>-<project>
 11. **Caddy is not a service of the root `compose.yaml`**: `acorn-caddy` is a custom image owned by
     lot C in `deploy/edge/compose.yaml`; the socle only reserves its port variables.
 12. **The API image** installs Debian's `docker-cli`, `docker-compose`, `docker-buildx` and `git`
-    (Docker 26.1, Compose 2.26, Buildx 0.13) for the in-process `LocalAgent`, and creates
+    (Docker 26.1, Compose 2.26, Buildx 0.13; Docker's own packages since NTA-89, see 57) for the
+    in-process `LocalAgent`, and creates
     `/var/lib/acorn` for the worker state volume of `compose.production.yaml`.
 13. **Release Please** lists every M1 package as a component, libraries included, so no lot edits it.
 14. **The template todo UI is gone**: `apps/web` shows a placeholder home page and its e2e test only
@@ -420,7 +423,9 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     `agentCode` in `details`; the `error` entry of an operation journal keeps its own code.
 45. **Renewal and `status` live on `RemoteAgent`**, not on the `AgentClient` port
     (`createCertificateCsr`, `installCertificate`); the API types them as `RemoteAgentConnection`.
-    An additive optional pair on `AgentClient` can follow.
+    **Resolved (NTA-91)**: `AgentClient` has the optional pair (additive); `RemoteAgentConnection`
+    stays in the API for `close()`, and only makes the pair required. `status` stays on
+    `RemoteAgent`.
 46. **Join order**: the API checks the token, signs the CSR, then consumes the token atomically
     (I22), so a transient 5xx leaves it usable for the agent's retry; a 401 stops the agent. A node
     already registered may join again with a new token, which replaces the pin. The CSR CN is
@@ -437,18 +442,54 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
 50. **Platform domains** follow `servers.baseDomain` when an environment moves to another server;
     changing the base domain of a server or of the instance does not rename attached domains (as in M1).
 51. **`notBefore` is not backdated** in issued certificates: clock skew between nodes may reject a
-    fresh certificate. openssl 3.0 or later is required (keys go through stdin).
+    fresh certificate. openssl 3.0 or later is required (keys go through stdin). **Resolved
+    (NTA-90)**: `signCsr` and `issueClient` sign with `openssl ca` and explicit `-startdate` and
+    `-enddate`, notBefore 5 minutes back (`CERTIFICATE_BACKDATE_MS`), the expiry still `days` from
+    now. `x509 -not_before` would need OpenSSL 3.4.
 52. **CLI and web**: `acorn domain list` stays per resource (no instance-wide route) and shows the
     stored status (`valid`). The server views have their own Playwright config against fakes
     (`apps/web/playwright.config.ts`, run in the Browser E2E job).
 53. **`database/errors.ts`** maps `ON DELETE RESTRICT` violations (`23001`) to a conflict, so
     `projects.remove` and `servers.remove` no longer answer 500.
 
+### Found during the M2 acceptance (lot O)
+
+54. **The agent joins through a relay in the acceptance**: a container of the DinD node cannot reach
+    the host loopback where the API listens, so the script forwards only `POST /api/v1/agents/join`
+    from the node network gateway (`ACORN_PUBLIC_URL`). A real node reaches the public URL directly.
+55. **`deploy/edge/compose.yaml` hard-codes the `acorn-platform` network**: the acceptance runs its
+    local edge from `tests/poc/m2/compose.yaml` on `acorn-platform-m2`. To make configurable, as in
+    `deploy/agent`. **Resolved (NTA-87)**: `ACORN_PLATFORM_NETWORK` (default `acorn-platform`). The
+    M2 acceptance starts its local edge from `deploy/edge/compose.yaml` as shipped (Compose project
+    `<M2_COMPOSE_PROJECT>-edge`), and its criterion 9 moves the M1 run's network too.
+56. **`ACORN_JOIN_TOKEN` has no `_FILE` variant** in `deploy/agent/compose.yaml`: the spent token stays
+    visible in `docker inspect`. **Resolved (NTA-88)**: `ACORN_JOIN_TOKEN_FILE` wins over
+    `ACORN_JOIN_TOKEN`, read once at start, never logged; Compose mounts it as a secret (the file must
+    be readable by uid 1000). The M2 acceptance joins that way and checks `docker inspect`.
+57. **The agent image ships Debian's Docker CLI 26.1** (API 1.45): it would break against a daemon
+    that raises its minimum API version above 1.45. **Resolved (NTA-89)**: the `docker-runtime`
+    stage installs `docker-ce-cli` 29.10.2 (API 1.57), `docker-compose-plugin` 5.8.1 and
+    `docker-buildx-plugin` 0.39.1 from Docker's APT repository, pinned, with its key checked against
+    the published fingerprint in a throwaway stage (no gpg in the images).
+58. **CLI `resource restart` and `resource stop`** were added by lot O (criterion 4).
+
+### Found during lot J2 (M2 follow-ups)
+
+59. **The `api` image did not build**: `packages/agent-client` types its calls with the agent's
+    `dist/index.d.ts`, which the `api-build` stage never built (TS2307 on `dev`). It now builds the
+    agent first.
+60. **The CA certificate itself is not backdated**: `req -x509` has no start date in OpenSSL 3.0. It
+    is created once, at the first start of the instance, usually long before a node joins.
+61. **M2 acceptance names**: the images default to `<M2_COMPOSE_PROJECT>/agent:local` and
+    `.../acorn-caddy:local`, so that parallel runs never share a tag; `M2_EDGE_COMPOSE_PROJECT`
+    moves the local edge's project. The M1 acceptance reads `ACORN_PLATFORM_NETWORK` for its
+    criterion 1 and builds the edge under `ACORN_CADDY_IMAGE`.
+
 ### Found during the M3 foundation (S5)
 
-54. **API bodies live in `git.ts`**, like the servers' in `servers.ts`, and follow the `api.ts` names
+62. **API bodies live in `git.ts`**, like the servers' in `servers.ts`, and follow the `api.ts` names
     (`PutRepositoryLinkSchema`, `CreateDeployTriggerSchema`, `PutPreviewPolicySchema`...).
-55. **Contract additions beyond spec M3 3**: `CommitShaSchema`, `GitRepository`, `GitAppCredentials`,
+63. **Contract additions beyond spec M3 3**: `CommitShaSchema`, `GitRepository`, `GitAppCredentials`,
     `GitApp.ownerLogin`, `GitCloneCredential`, `GitWebhookRequest`, `ExternalDeploymentStore`,
     `ExternalDeploymentState` (the GitHub states) and `ReportedDeploymentState`, `Preview` and
     `PreviewState`, `PendingTrigger.triggerId`, the defaults (`DEFAULT_PREVIEW_TTL`,
@@ -457,30 +498,30 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     `previewEnvironmentName`, `GitHubAppManifestSchema`, `GitAppManifestResult` (with `state`),
     `GitHubWebhookHeadersSchema`, `VariablesQuery`, `SourceFetchContext`, and a `cause` on
     `trigger.dropped` and `preview.destroyed`.
-56. **Fork approval is a pending trigger** waiting for `approval` (I34), not a new table: approving moves
+64. **Fork approval is a pending trigger** waiting for `approval` (I34), not a new table: approving moves
     it to the CI gate. The CI event of `NormalizedGitEvent` also carries its `source` and `name`.
-57. **`RepositoryLink.installationId` is the GitHub installation id**, a foreign key on
+65. **`RepositoryLink.installationId` is the GitHub installation id**, a foreign key on
     `git_installations.installation_id`. Links cascade when the installation or the App goes; the
     resource keeps its `GitSource`, whose `repositoryLinkId` then fails with `REPOSITORY_NOT_ACCESSIBLE`.
-58. **`DeployTrigger.environmentId` is the resource's environment**: a resource lives in one environment,
+66. **`DeployTrigger.environmentId` is the resource's environment**: a resource lives in one environment,
     so the API defaults to it and refuses another. Triggers are unique by resource, kind and pattern.
-59. **The manifest callback is outside the admin guard** (the spec lists it with the admin routes): a
+67. **The manifest callback is outside the admin guard** (the spec lists it with the admin routes): a
     browser redirect carries no bearer token. Where Q keeps the single-use state (Redis, one hour) is
     its choice.
-60. **No per-server preview domain**: the preview base domain of M3-G is the existing
+68. **No per-server preview domain**: the preview base domain of M3-G is the existing
     `InstanceSettings.previewDomain`; a server override would need an additive `servers.preview_domain`.
-61. **Core and git-cli changed** (no M3 lot owns them): `GitCredentialPort` in the pipeline and
+69. **Core and git-cli changed** (no M3 lot owns them): `GitCredentialPort` in the pipeline and
     `SourceFetchContext.credential` in the git-cli fetcher, so Q only wires the provider.
-62. **Variables**: the scope key now includes the profile and the repository filters on it;
+70. **Variables**: the scope key now includes the profile and the repository filters on it;
     `?profile=preview` answers 501 until Q checks the template environment.
-63. **Problem codes are typed as `string`** in the API's error handler: the union of every error code,
+71. **Problem codes are typed as `string`** in the API's error handler: the union of every error code,
     repeated in each route's error type, pushed the App declarations past TS7056 once the M3 routes
     joined. Routes already declared `ApiProblemSchema`, whose `code` is a string.
-64. **The fake GitHub** is on its own entry (`./github`) so the in-memory fakes never load Elysia; it
+72. **The fake GitHub** is on its own entry (`./github`) so the in-memory fakes never load Elysia; it
     serves clones over `file://` rather than HTTP, files only in `contents` (no directory listing),
     check runs and the combined status but no check suites, and accepts a JWT whose `iss` is the App id
     or its client id. Its private key is PKCS#1, as GitHub's.
-65. **The fake provider** reads the normalized events themselves from a signed body
+73. **The fake provider** reads the normalized events themselves from a signed body
     (`provider.request(events)`), and answers `success` for a commit without a CI state.
-66. **Repositories left to Q** are typed proxies that throw `NOT_IMPLEMENTED`, so `createRepositories`
+74. **Repositories left to Q** are typed proxies that throw `NOT_IMPLEMENTED`, so `createRepositories`
     keeps its shape.

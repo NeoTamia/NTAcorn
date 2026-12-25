@@ -14,7 +14,7 @@ import type { DeploymentDetail } from "./api";
 import type { EffectiveConfig } from "./config";
 import type { Artifact, DeploymentError, DeploymentSourceRef, DeploymentStatus, DeploymentTrigger } from "./domain";
 import type { EdgeRouteSpec, ResolvedTlsContext } from "./edge";
-import type { CertificateProbeResult } from "./agent";
+import type { CertificateCsrResponse, CertificateProbeResult, InstalledCertificate } from "./agent";
 import type { PaasBuild } from "./paas";
 
 // Ports (spec 3.5): pure TypeScript interfaces implemented by plugins. Data crossing a port is
@@ -306,6 +306,13 @@ export interface AgentClient {
   build(request: BuildRequest, ctx: AgentBuildContext): Promise<Artifact>;
   /** TLS handshake with the node's edge for each host (M2-G). */
   probeCertificates(hosts: string[]): Promise<CertificateProbeResult[]>;
+  /**
+   * Renewal of the agent certificate (spec M2 4.3), step 1 (`POST /v1/certificate/csr`): a CSR for
+   * a new key the agent keeps. Remote agents only; the LocalAgent has no certificate.
+   */
+  createCertificateCsr?(): Promise<CertificateCsrResponse>;
+  /** Renewal, step 2 (`PUT /v1/certificate`): the agent swaps its TLS identity. Remote agents only. */
+  installCertificate?(certificatePem: string): Promise<InstalledCertificate>;
 }
 
 /** Agents by server (implemented by apps/api): `local` is the LocalAgent, `remote` a RemoteAgent. */

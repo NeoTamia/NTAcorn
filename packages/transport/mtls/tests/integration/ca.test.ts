@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { X509Certificate } from "node:crypto";
 import { LEAF_CERTIFICATE_DAYS, agentSubject, controlPlaneSubject } from "@neotamia/ntacorn-contracts";
 import {
+  CERTIFICATE_BACKDATE_MS,
   certificateMatchesKey,
   createCsr,
   createOpensslCertificateAuthority,
@@ -58,7 +59,7 @@ describe("openssl certificate authority", () => {
       issuer: "NTAcorn instance CA",
       isCa: false,
     });
-    expect(info.notAfter.getTime() - info.notBefore.getTime()).toBe(90 * DAY_MS);
+    expect(info.notAfter.getTime() - info.notBefore.getTime()).toBe(90 * DAY_MS + CERTIFICATE_BACKDATE_MS);
     expect(info.fingerprint).toBe(ca.fingerprint(certificatePem));
     expect(isIssuedBy(certificatePem, caCertificatePem)).toBe(true);
     expect(certificateMatchesKey(certificatePem, keyPem)).toBe(true);
@@ -77,6 +78,29 @@ describe("openssl certificate authority", () => {
     expect(new X509Certificate(certificatePem).keyUsage).toEqual(["1.3.6.1.5.5.7.3.2"]);
     expect(certificateMatchesKey(certificatePem, keyPem)).toBe(true);
     expect(isIssuedBy(certificatePem, caCertificatePem)).toBe(true);
+  });
+
+  test("backdates notBefore by 5 minutes against clock skew, the expiry still counting from now", async () => {
+    const ca = createOpensslCertificateAuthority({ dir: join(root, "ca-backdate") });
+    await ca.ensure();
+    const { csrPem } = await createCsr({ subject: "agent:x", sans: [] });
+    // Certificates hold whole seconds.
+    const before = Math.floor(Date.now() / 1000) * 1000;
+    const server = inspectCertificate(await ca.signCsr(csrPem, { subject: "agent:x", sans: ["a.test"], days: 30 }));
+    const client = inspectCertificate((await ca.issueClient(controlPlaneSubject(instanceId))).certificatePem);
+    const after = Date.now();
+    expect(CERTIFICATE_BACKDATE_MS).toBe(5 * 60_000);
+    for (const [info, days] of [
+      [server, 30],
+      [client, LEAF_CERTIFICATE_DAYS],
+    ] as const) {
+      expect(info.notBefore.getTime()).toBeGreaterThanOrEqual(before - CERTIFICATE_BACKDATE_MS);
+      expect(info.notBefore.getTime()).toBeLessThanOrEqual(after - CERTIFICATE_BACKDATE_MS);
+      expect(info.notAfter.getTime() - info.notBefore.getTime()).toBe(days * DAY_MS + CERTIFICATE_BACKDATE_MS);
+    }
+    // A node whose clock is 4 minutes behind the control plane already sees both as valid.
+    const skewed = Date.now() - 4 * 60_000;
+    for (const info of [server, client]) expect(info.notBefore.getTime()).toBeLessThan(skewed);
   });
 
   test("refuses invalid CSRs, subjects, SANs and durations", async () => {

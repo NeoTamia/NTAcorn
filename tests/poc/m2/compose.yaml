@@ -1,0 +1,38 @@
+# Control plane services of the M2 acceptance run (tests/poc/m2.ts), in the Compose project
+# `ntacorn-m2` reserved to lot O: PostgreSQL and Redis. The API runs on the host, as in the M1
+# acceptance, and the edge of the `local` server is deploy/edge/compose.yaml as shipped, in its own
+# project (`ntacorn-m2-edge`). Loopback ports only (spec M2 6.4).
+name: ntacorn-m2
+
+services:
+  postgres:
+    image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+    environment:
+      PGPORT: ${M2_POSTGRES_PORT:-55510}
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_USER: app
+    ports:
+      - "127.0.0.1:${M2_POSTGRES_PORT:-55510}:${M2_POSTGRES_PORT:-55510}"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ../../../deploy/postgres/init-test-database.sql:/docker-entrypoint-initdb.d/10-create-test-database.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:8.12.2-trixie@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71
+    command: ["redis-server", "--save", ""]
+    ports:
+      - "127.0.0.1:${M2_REDIS_PORT:-56430}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:

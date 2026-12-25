@@ -62,13 +62,25 @@ describe("labels per TLS strategy (spec 3.7)", () => {
     );
     const result = labels(input, cloudflare);
     const matcher = result["caddy.handle"];
-    expect(matcher).toMatch(/^@acorn_[0-9a-f]{8}$/);
+    expect(matcher).toMatch(/^@acorn-[0-9a-f]{8}$/);
     expect(result).toEqual({
       caddy: "*.client.neotamia.re",
       [`caddy.${matcher}.host`]: "web-production-shop.client.neotamia.re api-production-shop.client.neotamia.re",
       "caddy.handle": matcher ?? "",
       "caddy.handle.reverse_proxy": "{{upstreams 80}}",
     });
+  });
+
+  test("wildcard_dns01 matcher names survive an all-digit hash", () => {
+    // shortHash("web18.client.neotamia.re", 8) is all digits: with `@acorn_<hash>`, caddy-docker-proxy
+    // would strip `_65295502` as an ordering index.
+    const input = labelInput(
+      { tlsDefault: "wildcard_dns01", domains: [{ host: "web18.client.neotamia.re", origin: "platform" }] },
+      dnsContext
+    );
+    const matcher = labels(input, cloudflare)["caddy.handle"] ?? "";
+    expect(matcher).toBe("@acorn-65295502");
+    expect(matcher).not.toMatch(/_\d+$/);
   });
 
   test("wildcard_dns01 refuses an undeclared zone and a host deeper than one label", () => {

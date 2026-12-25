@@ -6,8 +6,10 @@
 #   ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=<public IP> \
 #   docker compose -f deploy/agent/compose.yaml up -d
 # The join token is used once, on the first start: the agent key and certificates then live in the
-# acorn-agent-state volume, and later starts need no token. Every port binds to ACORN_BIND_ADDRESS,
-# loopback by default.
+# acorn-agent-state volume, and later starts need no token. To keep it out of `docker inspect`, give
+# a file instead (ACORN_JOIN_TOKEN_FILE=<path on the node>, readable by uid 1000): it is mounted as a
+# Compose secret and wins over ACORN_JOIN_TOKEN. Every port binds to ACORN_BIND_ADDRESS, loopback by
+# default.
 name: ntacorn-agent
 
 services:
@@ -21,8 +23,10 @@ services:
     restart: unless-stopped
     environment:
       ACORN_CONTROL_PLANE_URL: ${ACORN_CONTROL_PLANE_URL:-}
-      # First start only; unused once the state volume holds the agent identity.
+      # First start only; unused once the state volume holds the agent identity. The file variant
+      # points at the secret below only when ACORN_JOIN_TOKEN_FILE is given.
       ACORN_JOIN_TOKEN: ${ACORN_JOIN_TOKEN:-}
+      ACORN_JOIN_TOKEN_FILE: ${ACORN_JOIN_TOKEN_FILE:+/run/secrets/acorn_join_token}
       ACORN_AGENT_ENDPOINT: ${ACORN_AGENT_ENDPOINT:?set ACORN_AGENT_ENDPOINT, the https URL the control plane calls}
       ACORN_AGENT_LISTEN: 0.0.0.0:7443
       ACORN_AGENT_STATE_DIR: /var/lib/acorn
@@ -40,6 +44,8 @@ services:
     volumes:
       - ${ACORN_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock
       - acorn-agent-state:/var/lib/acorn
+    secrets:
+      - acorn_join_token
     ports:
       - "${ACORN_BIND_ADDRESS:-127.0.0.1}:${ACORN_AGENT_PORT:-7443}:7443"
     networks:
@@ -80,6 +86,12 @@ services:
 networks:
   acorn-platform:
     name: ${ACORN_PLATFORM_NETWORK:-acorn-platform}
+
+secrets:
+  # A bind mount of the token file, kept with its owner and mode. Without a file, /dev/null: the
+  # agent then ignores the empty secret, ACORN_JOIN_TOKEN_FILE being unset in the container.
+  acorn_join_token:
+    file: ${ACORN_JOIN_TOKEN_FILE:-/dev/null}
 
 volumes:
   acorn-agent-state:

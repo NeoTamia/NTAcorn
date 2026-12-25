@@ -3,22 +3,18 @@ import {
   LOCAL_SERVER_ID,
   type AgentClient,
   type AgentRegistry,
-  type CertificateCsrResponse,
-  type InstalledCertificate,
   type Server,
 } from "@neotamia/ntacorn-contracts";
 import type { EnvironmentRepository, ServerRepository } from "@neotamia/ntacorn-database";
 
 /**
  * The agent of a joined remote server, pinned to its endpoint and certificate fingerprint: the
- * RemoteAgent of packages/agent-client, whose certificate renewal (spec M2 4.3) is not part of the
- * AgentClient port.
+ * RemoteAgent of packages/agent-client, which always implements the certificate renewal that the
+ * AgentClient port leaves optional (spec M2 4.3), and the connection it holds.
  */
 export interface RemoteAgentConnection extends AgentClient {
-  /** Renewal, step 1 (`POST /v1/certificate/csr`): a CSR for a key the agent keeps. */
-  createCertificateCsr(): Promise<CertificateCsrResponse>;
-  /** Renewal, step 2 (`PUT /v1/certificate`): the agent swaps its TLS identity. */
-  installCertificate(certificatePem: string): Promise<InstalledCertificate>;
+  createCertificateCsr: NonNullable<AgentClient["createCertificateCsr"]>;
+  installCertificate: NonNullable<AgentClient["installCertificate"]>;
   /** Closes the idle pinned connections, once the pin changed or the server is gone. */
   close(): void;
 }

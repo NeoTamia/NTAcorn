@@ -65,6 +65,7 @@
     "prepare": "lefthook install",
     "test": "bun run test:unit && bun run test:integration",
     "test:acceptance": "bun tests/poc/acceptance.ts",
+    "test:acceptance:m2": "bun tests/poc/m2.ts",
     "test:coverage": "turbo run test:coverage --env-mode=loose",
     "test:e2e": "bun --env-file=.env tooling/assert-test-database.ts && bun --env-file=.env playwright test",
     "test:integration": "bun --env-file=.env tooling/assert-test-database.ts && bun --env-file=.env turbo run test:integration --concurrency=1 --env-mode=loose",

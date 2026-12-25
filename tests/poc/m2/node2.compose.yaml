@@ -1,0 +1,40 @@
+# Node 2 of the M2 acceptance run (tests/poc/m2.ts): a Docker host simulated by Docker-in-Docker, in
+# the Compose project `ntacorn-m2-node2` reserved to lot O. Its engine is a separate daemon with its
+# own images, containers, networks and volumes; the run starts deploy/agent/compose.yaml in it, as
+# an operator would on a real second host (docs/multi-node.md).
+#
+# - privileged: dockerd needs it to manage cgroups, iptables and overlay mounts;
+# - its socket is also exposed in a directory of the host (M2_NODE_SOCKET_DIR), owned by the host
+#   user's group, so the run observes node 2 with `docker -H unix://...` and loads images into it;
+# - the agent (7443) and the edge (80, 443) of the node are published on the host loopback only;
+# - its /var/lib/docker is an anonymous volume, removed with the container.
+name: ntacorn-m2-node2
+
+services:
+  node:
+    image: docker:29.10.1-dind@sha256:637dfe00c0d4978768f4037864ecf8cb35f7a7ca6125f588fda21846f324141f
+    container_name: ${M2_NODE_CONTAINER:-ntacorn-m2-node2}
+    hostname: node-2
+    privileged: true
+    environment:
+      # No TCP listener and no TLS material: the run reaches the engine through the Unix socket only.
+      DOCKER_TLS_CERTDIR: ""
+    command:
+      - dockerd
+      - --host=unix:///var/run/docker.sock
+      - --host=unix:///run/acorn-node2/docker.sock
+      - --group=${M2_SOCKET_GID:?set M2_SOCKET_GID}
+    ports:
+      - "127.0.0.1:${M2_AGENT_PORT:-18561}:7443"
+      - "127.0.0.1:${M2_NODE_HTTP_PORT:-18562}:80"
+      - "127.0.0.1:${M2_NODE_HTTPS_PORT:-18563}:443"
+    volumes:
+      - ${M2_NODE_SOCKET_DIR:?set M2_NODE_SOCKET_DIR}:/run/acorn-node2
+      # The sample app repository, copied at the same path inside the node (see tests/poc/m2.ts).
+      - ${M2_REPO:?set M2_REPO}:/mnt/sample-app:ro
+      - /var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "info", "--format", "{{.ServerVersion}}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

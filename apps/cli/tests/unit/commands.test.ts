@@ -285,6 +285,20 @@ describe("deployments", () => {
       expect(JSON.parse((await acorn("status", "web", "--json")).out).deployments).toHaveLength(1);
     }));
 
+  test("resource restart and resource stop call the resource's runtime", () =>
+    session(async ({ api, acorn }) => {
+      await withResource(api, acorn);
+      const resourceId = String(api.resources[0]?.id);
+      const restart = await acorn("resource", "restart", "web");
+      expect(restart).toMatchObject({ code: 0 });
+      expect(restart.out).toContain("Restarting resource web");
+      expect(api.requests.at(-1)).toMatchObject({ method: "POST", path: `/api/v1/resources/${resourceId}/restart` });
+      const stop = await acorn("resource", "stop", "web", "--json");
+      expect(JSON.parse(stop.out)).toMatchObject({ resource: { slug: "web" }, accepted: { status: "accepted" } });
+      expect(api.requests.at(-1)).toMatchObject({ method: "POST", path: `/api/v1/resources/${resourceId}/stop` });
+      expect((await acorn("resource", "stop")).code).toBe(2);
+    }));
+
   test("rollback queues a new revision of the same resource", () =>
     session(async ({ api, acorn }) => {
       await withResource(api, acorn);

@@ -1,0 +1,9 @@
+# Test-only additions to deploy/agent/compose.yaml for the M2 acceptance run, applied on node 2.
+# The sample app is served from a local repository (file://), as in the M1 acceptance: the agent
+# clones the same URL as the control plane, so the repository sits at the same path on the node.
+services:
+  acorn-agent:
+    environment:
+      ACORN_GIT_ALLOW_FILE_URLS: "true"
+    volumes:
+      - ${M2_REPO:?set M2_REPO}:${M2_REPO}:ro
