@@ -6,6 +6,7 @@ import type {
   CreateResource,
   DeploymentEvent,
   DeploymentRecord,
+  DesiredRuntimeState,
   Domain,
   Environment,
   InstanceSettingsView,
@@ -109,6 +110,18 @@ export interface VariableRepository {
   resolve(scope: { environmentId: string; resourceId: string }): Promise<ConfigVariable[]>;
 }
 
+/** A deployment left out of the desired runtime state. */
+export interface SkippedDeployment {
+  deploymentId: string;
+  reason: "missing_snapshot" | "invalid_snapshot" | "other_instance";
+}
+
+export interface DesiredRuntimeRead {
+  /** `partial` is set when a deployment had to be skipped. */
+  state: DesiredRuntimeState;
+  skipped: SkippedDeployment[];
+}
+
 /** Read side of deployments for the API; writes go through DeploymentStore. */
 export interface DeploymentHistoryRepository {
   /** Most recent revision first. */
@@ -120,6 +133,13 @@ export interface DeploymentHistoryRepository {
    * is active (NTA-85).
    */
   findCurrent(resourceId: string): Promise<DeploymentRecord | null>;
+  /**
+   * What should run on the node, for reconcile at start (NTA-82): the snapshots of the active
+   * deployments, of those the runtime is applying (starting, verifying) and of the last one of a
+   * stopped resource, whose containers stay. Networks follow from them, with the edge on those of
+   * an exposed service. A missing or invalid snapshot is skipped and makes the state partial.
+   */
+  desiredRuntimeState(instanceId: string): Promise<DesiredRuntimeRead>;
   /** Queued and in-flight deployments of the resources, oldest revision first. */
   listPending(resourceIds: string[]): Promise<DeploymentRecord[]>;
   /** Events after `afterId`, in order (at most 1000). */

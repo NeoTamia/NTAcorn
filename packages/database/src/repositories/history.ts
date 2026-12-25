@@ -1,15 +1,37 @@
 import {
+  DeploymentSpecSchema,
   IN_FLIGHT_STATUSES,
   type DeploymentEvent,
   type DeploymentRecord,
+  type DeploymentSpec,
   type DeploymentStatus,
+  type DesiredRuntimeState,
 } from "@neotamia/ntacorn-contracts";
-import { and, asc, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { Value } from "typebox/value";
 import type { Database } from "../client";
-import { deploymentEvents, deployments } from "../schema";
-import type { DeploymentHistoryRepository } from "./catalog";
+import { deploymentEvents, deployments, resources } from "../schema";
+import type { DeploymentHistoryRepository, SkippedDeployment } from "./catalog";
 import { toRecord } from "./deployments";
 import { compact, opt } from "./support";
+
+/** Networks the specs use, with the edge attached to those of an exposed service, sorted by name. */
+function wantedNetworks(specs: DeploymentSpec[]): DesiredRuntimeState["networks"] {
+  const edge = new Map<string, boolean>();
+  for (const spec of specs) {
+    const names = new Map(spec.networks.map(network => [network.key, network.name]));
+    for (const name of names.values()) if (!edge.has(name)) edge.set(name, false);
+    for (const service of spec.services)
+      if (service.edge)
+        for (const entry of service.networks) {
+          const name = names.get(entry.key);
+          if (name) edge.set(name, true);
+        }
+  }
+  return [...edge]
+    .map(([name, attached]) => ({ name, edge: attached }))
+    .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
 
 /** Read side of deployments for the API: the pipeline writes through DeploymentStore only. */
 export function createDeploymentHistoryRepository(db: Database): DeploymentHistoryRepository {
@@ -57,6 +79,52 @@ export function createDeploymentHistoryRepository(db: Database): DeploymentHisto
         .orderBy(desc(deployments.activatedAt))
         .limit(1);
       return row ? toRecord(row) : null;
+    },
+    async desiredRuntimeState(instanceId) {
+      const rows = await db
+        .select({
+          id: deployments.id,
+          resourceId: deployments.resourceId,
+          revision: deployments.revision,
+          status: deployments.status,
+          activatedAt: deployments.activatedAt,
+          spec: deployments.spec,
+        })
+        .from(deployments)
+        .innerJoin(resources, eq(resources.id, deployments.resourceId))
+        .where(
+          or(
+            inArray(deployments.status, ["active", "starting", "verifying"]),
+            and(eq(deployments.status, "stopped"), eq(resources.status, "stopped"))
+          )
+        )
+        .orderBy(asc(deployments.resourceId), asc(deployments.revision));
+      // Only the last stopped deployment of a stopped resource still has containers.
+      const lastStopped = new Map<string, (typeof rows)[number]>();
+      for (const row of rows) {
+        const current = lastStopped.get(row.resourceId);
+        if (row.status === "stopped" && (!current || (row.activatedAt ?? 0) > (current.activatedAt ?? 0)))
+          lastStopped.set(row.resourceId, row);
+      }
+      const specs: DeploymentSpec[] = [];
+      const skipped: SkippedDeployment[] = [];
+      for (const row of rows) {
+        if (row.status === "stopped" && lastStopped.get(row.resourceId) !== row) continue;
+        if (row.spec === null) skipped.push({ deploymentId: row.id, reason: "missing_snapshot" });
+        else if (!Value.Check(DeploymentSpecSchema, row.spec))
+          skipped.push({ deploymentId: row.id, reason: "invalid_snapshot" });
+        else if (row.spec.instanceId !== instanceId) skipped.push({ deploymentId: row.id, reason: "other_instance" });
+        else specs.push(row.spec);
+      }
+      return {
+        state: {
+          instanceId,
+          deployments: specs,
+          networks: wantedNetworks(specs),
+          ...(skipped.length > 0 ? { partial: true } : {}),
+        },
+        skipped,
+      };
     },
     listPending(resourceIds) {
       return byStatus(resourceIds, ["queued", ...IN_FLIGHT_STATUSES]);
