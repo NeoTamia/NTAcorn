@@ -262,6 +262,10 @@ const httpsAnswers = (host: string, status: number, credentials?: string) =>
     2000
   );
 
+/** The GitHub deployment that mirrors an NTAcorn deployment: the reporter names it in the payload. */
+const mirrors = (external: { payload: unknown }, deploymentId: string) =>
+  (external.payload as { deploymentId?: unknown } | null)?.deploymentId === deploymentId;
+
 const platformHost = (resource: string, environment: string) => `${resource}-${environment}-shop.${BASE_DOMAIN}`;
 const hostOf = (url: string | undefined) => (url ? new URL(url).hostname : undefined);
 
@@ -573,7 +577,7 @@ async function criteria(): Promise<void> {
 
       const host = platformHost("api", "production");
       const external = await eventually("the GitHub deployment to succeed", async () => {
-        const found = gh.deployments("production").find(item => item.sha === pushed.sha);
+        const found = gh.deployments("production").find(item => mirrors(item, deployed.id));
         return found && gh.statesOf(found).includes("success") ? found : undefined;
       });
       const states = gh.statesOf(external);
@@ -610,10 +614,13 @@ async function criteria(): Promise<void> {
       `push refs/tags/v1.0.0: revision ${deployed.revision} active, trigger git_tag, ref ${deployed.sourceRef.ref ?? "-"}`
     );
     const external = await eventually("the GitHub deployment of the tag", async () => {
-      const found = gh.deployments("production").find(item => item.ref.endsWith("v1.0.0"));
+      const found = gh.deployments("production").find(item => mirrors(item, deployed.id));
       return found && gh.statesOf(found).includes("success") ? found : undefined;
     });
-    evidence.push(`GitHub deployment ${external.id}: ref ${external.ref}, ${gh.statesOf(external).join(" -> ")}`);
+    check(external.sha === state.mainSha, `the GitHub deployment is on ${external.sha}`);
+    evidence.push(
+      `GitHub deployment ${external.id} (production, on the tagged commit): ${gh.statesOf(external).join(" -> ")}`
+    );
   });
 
   let preview: Preview | undefined;
@@ -644,18 +651,13 @@ async function criteria(): Promise<void> {
         await gh.pullRequest({ action: "opened", number: 1, headRef: "feature/hello", headSha: head.sha }),
         "pull_request opened"
       );
-      preview = await eventually(
-        "the preview of PR 1",
-        async () => (await previews()).find(item => item.pullRequest === 1 && item.state === "active"),
-        600_000,
+      const created = await eventually(
+        "the environment pr-1",
+        async () => (await environments()).find(item => item.slug === "pr-1"),
+        120_000,
         2000
       );
-      const created = (await environments()).find(item => item.slug === "pr-1");
-      check(created?.kind === "preview" && created.id === preview.environmentId, "no preview environment pr-1");
-      evidence.push(
-        `PR 1 opened: environment pr-1 (kind preview), acorn preview list: ${preview.state} ${preview.url}`
-      );
-
+      check(created.kind === "preview", `pr-1 is of kind ${created.kind}`);
       const first = await settledDeployment(
         inEnv("pr-1"),
         "api",
@@ -664,6 +666,14 @@ async function criteria(): Promise<void> {
       );
       check(first.trigger === "pull_request", `trigger ${first.trigger}`);
       previewApiId = (await statusOf(inEnv("pr-1"), "api")).resource.id;
+      // The preview URL is the primary host of its first exposed resource, known once it is deployed.
+      preview = await eventually("the preview of PR 1 with its URL", async () =>
+        (await previews()).find(item => item.pullRequest === 1 && item.state === "active" && item.url)
+      );
+      check(created.id === preview.environmentId, "acorn preview list does not point at pr-1");
+      evidence.push(
+        `PR 1 opened: environment pr-1 (kind preview), revision ${first.revision} trigger pull_request; acorn preview list: ${preview.state} ${preview.url}`
+      );
 
       const host = platformHost("api", "pr-1");
       check(hostOf(preview.url) === host, `preview URL ${preview.url}, expected ${host}`);
@@ -683,7 +693,7 @@ async function criteria(): Promise<void> {
       evidence.push(`docker inspect: PREVIEW_URL=${previewUrl}, GREETING=from-preview (absent from production)`);
 
       const external = await eventually("the GitHub deployment of preview/pr-1", async () => {
-        const found = gh.deployments("preview/pr-1").find(item => item.sha === head.sha);
+        const found = gh.deployments("preview/pr-1").find(item => mirrors(item, first.id));
         return found && gh.statesOf(found).includes("success") ? found : undefined;
       });
       const success = external.statuses.find(item => item.state === "success");
