@@ -246,6 +246,19 @@
         "typescript": "catalog:",
       },
     },
+    "packages/git/github": {
+      "name": "@neotamia/ntacorn-git-github",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@neotamia/ntacorn-test-utils": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/process": {
       "name": "@neotamia/ntacorn-process",
       "version": "0.0.0",
@@ -286,6 +299,8 @@
       "version": "0.0.0",
       "dependencies": {
         "@neotamia/ntacorn-contracts": "workspace:*",
+        "elysia": "catalog:",
+        "typebox": "catalog:",
       },
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
@@ -577,6 +592,8 @@
     "@neotamia/ntacorn-edge-caddy": ["@neotamia/ntacorn-edge-caddy@workspace:packages/edge/caddy"],
 
     "@neotamia/ntacorn-git-cli": ["@neotamia/ntacorn-git-cli@workspace:packages/git/cli"],
+
+    "@neotamia/ntacorn-git-github": ["@neotamia/ntacorn-git-github@workspace:packages/git/github"],
 
     "@neotamia/ntacorn-process": ["@neotamia/ntacorn-process@workspace:packages/process"],
 
