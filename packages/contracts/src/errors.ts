@@ -46,6 +46,13 @@ export const ERROR_CODES = [
   "ENVIRONMENT_HAS_DEPLOYMENTS",
   "NETWORK_SCOPE_SPANS_SERVERS",
   "OPERATION_NOT_FOUND",
+  // M3 (spec M3 3): Git integration and previews.
+  "WEBHOOK_SIGNATURE_INVALID",
+  "GIT_APP_NOT_CONFIGURED",
+  "REPOSITORY_NOT_ACCESSIBLE",
+  "PREVIEW_LIMIT_REACHED",
+  "PREVIEW_FORK_NOT_APPROVED",
+  "TRIGGER_PATTERN_INVALID",
 ] as const;
 export const ErrorCodeSchema = Type.Enum(ERROR_CODES);
 export type ErrorCode = Static<typeof ErrorCodeSchema>;
@@ -96,6 +103,15 @@ export const ERROR_DETAILS: Readonly<Record<ErrorCode, { title: string; status: 
   ENVIRONMENT_HAS_DEPLOYMENTS: { title: "Environment has active or running deployments", status: 409 },
   NETWORK_SCOPE_SPANS_SERVERS: { title: "Project network spans several servers", status: 409 },
   OPERATION_NOT_FOUND: { title: "Operation not found", status: 404 },
+  /** Missing or wrong HMAC signature of a webhook (I31). */
+  WEBHOOK_SIGNATURE_INVALID: { title: "Invalid webhook signature", status: 401 },
+  GIT_APP_NOT_CONFIGURED: { title: "No Git App is configured", status: 409 },
+  /** No installation of the App gives access to the repository, or it was revoked. */
+  REPOSITORY_NOT_ACCESSIBLE: { title: "Repository not accessible", status: 403 },
+  PREVIEW_LIMIT_REACHED: { title: "Too many preview environments", status: 409 },
+  /** A pull request from a fork waits for `acorn preview approve` (I34). */
+  PREVIEW_FORK_NOT_APPROVED: { title: "Preview of a fork not approved", status: 403 },
+  TRIGGER_PATTERN_INVALID: { title: "Invalid trigger pattern", status: 422 },
 };
 
 /** Error carrying a stable code, thrown by ports and caught by the pipeline. */

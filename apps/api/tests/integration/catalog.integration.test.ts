@@ -206,8 +206,8 @@ describe("variables", () => {
     });
     expect(put.status).toBe(200);
     expect(put.body.items).toEqual([
-      { key: "API_TOKEN", isSecret: true, updatedAt: expect.any(String) },
-      { key: "LOG_LEVEL", value: "info", isSecret: false, updatedAt: expect.any(String) },
+      { key: "API_TOKEN", isSecret: true, profile: "default", updatedAt: expect.any(String) },
+      { key: "LOG_LEVEL", value: "info", isSecret: false, profile: "default", updatedAt: expect.any(String) },
     ]);
     const [stored] = await h.database.db.select().from(variables).where(eq(variables.key, "API_TOKEN"));
     expect(stored?.value).toStartWith("enc:v1:");

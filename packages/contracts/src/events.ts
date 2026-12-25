@@ -3,6 +3,7 @@ import { IdSchema, NetworkScopeSchema, ResourceTypeSchema, SlugSchema } from "./
 import { DeploymentStatusSchema, DeploymentTriggerSchema } from "./domain";
 import { CertificateStatusSchema, DomainOriginSchema, TlsStrategySchema } from "./edge";
 import { ErrorCodeSchema } from "./errors";
+import { GitProviderKindSchema, PendingTriggerReasonSchema, PendingTriggerWaitSchema } from "./git";
 
 // Events of the core bus (spec 3.8). Stable names; payloads hold ids and scalars only, never secrets.
 // Future subscribers: notifications (NTA-71), NTMetrics, GitHub Deployments (NTA-19).
@@ -15,6 +16,15 @@ const EnvironmentRef = { ...ProjectRef, environmentId: IdSchema };
 const ResourceRef = { ...EnvironmentRef, resourceId: IdSchema };
 const DeploymentRef = { ...ResourceRef, deploymentId: IdSchema, revision: Type.Integer({ minimum: 1 }) };
 const DomainRef = { ...ResourceRef, host: Type.String(), origin: DomainOriginSchema };
+const PendingTriggerRef = {
+  pendingTriggerId: IdSchema,
+  resourceId: IdSchema,
+  commitSha: Type.String(),
+  ref: Type.String(),
+  reason: PendingTriggerReasonSchema,
+  environmentId: Type.Optional(IdSchema),
+  prNumber: Type.Optional(Type.Integer({ minimum: 1 })),
+};
 const NetworkRef = {
   networkName: Type.String(),
   scope: NetworkScopeSchema,
@@ -41,6 +51,43 @@ export const EventPayloadSchemas = {
   "network.removed": object(NetworkRef),
   "edge.attached": object({ networkName: Type.String(), edgeContainer: Type.String() }),
   "edge.detached": object({ networkName: Type.String(), edgeContainer: Type.String() }),
+  // M3 (spec M3 3): webhooks, triggers and previews.
+  /** A verified webhook delivery, once per delivery id (I31), before it is queued. */
+  "git.event.received": object({
+    provider: GitProviderKindSchema,
+    deliveryId: Type.String(),
+    /** `X-GitHub-Event`. */
+    event: Type.String(),
+    installationId: Type.Optional(Type.Integer()),
+    repoId: Type.Optional(Type.Integer()),
+  }),
+  /** A matched trigger waits for its gate (CI or approval) in pending_triggers. */
+  "trigger.pending": object({
+    ...PendingTriggerRef,
+    waitingFor: PendingTriggerWaitSchema,
+  }),
+  /** The gate opened: the deployment is queued. `pendingTriggerId` is absent without a gate. */
+  "trigger.fired": object({
+    resourceId: IdSchema,
+    pendingTriggerId: Type.Optional(IdSchema),
+    triggerId: Type.Optional(IdSchema),
+    deploymentId: IdSchema,
+    commitSha: Type.String(),
+    ref: Type.String(),
+    reason: PendingTriggerReasonSchema,
+  }),
+  /** The pending trigger is abandoned: failed CI, expired after 24 h or replaced by a new push (I35). */
+  "trigger.dropped": object({
+    ...PendingTriggerRef,
+    cause: Type.Enum(["ci_failed", "expired", "superseded", "closed"]),
+  }),
+  "preview.created": object({ ...EnvironmentRef, slug: SlugSchema, pullRequest: Type.Integer({ minimum: 1 }) }),
+  "preview.destroyed": object({
+    ...EnvironmentRef,
+    slug: SlugSchema,
+    pullRequest: Type.Integer({ minimum: 1 }),
+    cause: Type.Enum(["closed", "expired", "manual"]),
+  }),
 } as const;
 
 export type EventName = keyof typeof EventPayloadSchemas;

@@ -1,4 +1,10 @@
-import { AcornError, isReservedEnvKey, type ConfigVariable, type Variable } from "@neotamia/ntacorn-contracts";
+import {
+  AcornError,
+  isReservedEnvKey,
+  type ConfigVariable,
+  type Variable,
+  type VariableProfile,
+} from "@neotamia/ntacorn-contracts";
 import { and, asc, eq, isNull, or } from "drizzle-orm";
 import type { Database } from "../client";
 import { variables } from "../schema";
@@ -9,20 +15,23 @@ import { guarded } from "./support";
 type VariableRow = typeof variables.$inferSelect;
 
 /** Associated data of a secret: the ciphertext only decrypts for this scope and key. */
-const secretContext = (row: Pick<VariableRow, "environmentId" | "resourceId" | "key">) =>
-  `variables/${row.environmentId}/${row.resourceId ?? "-"}/${row.key}`;
+const secretContext = (row: Pick<VariableRow, "environmentId" | "resourceId" | "key" | "profile">) =>
+  // `default` keeps the M1 form, so the secrets stored before profiles still decrypt.
+  `variables/${row.environmentId}/${row.resourceId ?? "-"}/${row.key}${row.profile === "default" ? "" : `#${row.profile}`}`;
 
 const scopeFilter = (scope: VariableScope) =>
   and(
     eq(variables.environmentId, scope.environmentId),
-    scope.resourceId ? eq(variables.resourceId, scope.resourceId) : isNull(variables.resourceId)
+    scope.resourceId ? eq(variables.resourceId, scope.resourceId) : isNull(variables.resourceId),
+    eq(variables.profile, scope.profile ?? "default")
   );
 
 /** Secret values never leave the repository through the API view (Q8). */
 function toVariable(row: VariableRow): Variable {
+  const profile = row.profile as VariableProfile;
   return row.isSecret
-    ? { key: row.key, isSecret: true, updatedAt: row.updatedAt }
-    : { key: row.key, value: row.value, isSecret: false, updatedAt: row.updatedAt };
+    ? { key: row.key, isSecret: true, profile, updatedAt: row.updatedAt }
+    : { key: row.key, value: row.value, isSecret: false, profile, updatedAt: row.updatedAt };
 }
 
 export function createVariableRepository(db: Database, cipher: SecretCipher | undefined): VariableRepository {
@@ -62,6 +71,7 @@ export function createVariableRepository(db: Database, cipher: SecretCipher | un
                 id: Bun.randomUUIDv7(),
                 environmentId: scope.environmentId,
                 resourceId: scope.resourceId ?? null,
+                profile: scope.profile ?? "default",
                 key: variable.key,
                 isSecret: variable.isSecret ?? false,
               };
@@ -94,7 +104,9 @@ export function createVariableRepository(db: Database, cipher: SecretCipher | un
         .where(
           and(
             eq(variables.environmentId, scope.environmentId),
-            or(isNull(variables.resourceId), eq(variables.resourceId, scope.resourceId))
+            or(isNull(variables.resourceId), eq(variables.resourceId, scope.resourceId)),
+            // The `preview` profile over `default` in preview environments is lot Q's (NTA-25).
+            eq(variables.profile, "default")
           )
         )
         .orderBy(asc(variables.key));

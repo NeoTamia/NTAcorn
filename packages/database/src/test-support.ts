@@ -16,7 +16,7 @@ export async function createTestDatabase() {
 /** Empties every table, children included, and keeps only the local server, as the migration inserted it. */
 export async function resetTestDatabase(db: ReturnType<typeof createDatabase>["db"]): Promise<void> {
   await db.execute(
-    sql`truncate table deployment_events, deployments, domain_attachments, variables, resources, environments, projects, instance_settings, server_join_tokens restart identity cascade`
+    sql`truncate table webhook_deliveries, external_deployments, pending_triggers, deploy_triggers, preview_policies, repository_links, git_installations, git_apps, deployment_events, deployments, domain_attachments, variables, resources, environments, projects, instance_settings, server_join_tokens restart identity cascade`
   );
   await db.execute(sql`delete from servers where kind <> 'local'`);
   await db.execute(sql`update servers set status = 'online', name = 'Local', base_domain = null where kind = 'local'`);

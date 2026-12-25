@@ -260,4 +260,35 @@ describe("credentials", () => {
       /invalid/
     );
   });
+
+  test("use the credential of a repository link given by the pipeline (M3), out of the log", async () => {
+    const log = memoryLog();
+    const error = await expectFailure(
+      createGitCliFetcher().fetch(
+        { url: "https://127.0.0.1:1/acme/api.git", repositoryLinkId: "0194f5a0-0000-7000-8000-0000000000aa" },
+        {
+          signal: new AbortController().signal,
+          workdir: workdir(),
+          log,
+          credential: { username: "x-access-token", token },
+        }
+      ),
+      "SOURCE_FETCH_FAILED",
+      /could not be reached/
+    );
+    expect(JSON.stringify({ message: error.message, details: error.details, log: log.lines })).not.toContain(token);
+    await expectFailure(
+      createGitCliFetcher().fetch(
+        { url: "https://127.0.0.1:1/acme/api.git" },
+        {
+          signal: new AbortController().signal,
+          workdir: workdir(),
+          log: memoryLog(),
+          credential: { username: "x\nhost=evil", token },
+        }
+      ),
+      "SOURCE_FETCH_FAILED",
+      /invalid/
+    );
+  });
 });

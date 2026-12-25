@@ -47,6 +47,7 @@ Instance (singleton: instanceId, baseDomain, defaults)
 | `api.ts`             | API v1 bodies                                                                                                                                          |
 | `servers.ts`         | M2 servers: `ServerSchema`, `SERVER_TRANSITIONS`, `LOCAL_SERVER_ID`, server API bodies, transport defaults                                             |
 | `agent.ts`           | M2 control plane to agent protocol: join, operations and their SSE journal, resource commands, certificate probes and renewal                          |
+| `git.ts`             | M3 Git integration: App, installations, repository links, triggers and their globs, previews, normalized webhook events, `GitProvider`, M3 API bodies  |
 
 ## Rules
 

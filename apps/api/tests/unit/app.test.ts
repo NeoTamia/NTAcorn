@@ -4,6 +4,7 @@ import { createFakeAgentRegistry, createFakeCertificateAuthority } from "@neotam
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import type { ControlPlane } from "@/control-plane";
+import { createGitService } from "@/control-plane/git";
 import { createServerService } from "@/control-plane/servers";
 import { ERROR_STATUSES } from "@/problem";
 
@@ -17,6 +18,9 @@ const PROJECT = {
   createdAt: new Date("2026-12-25T10:00:00.000Z"),
   updatedAt: new Date("2026-12-25T10:00:00.000Z"),
 } as const;
+
+/** Webhook requests the Git service received, raw. */
+const webhooks: { event: string | null; body: string }[] = [];
 
 /** Only what these tests reach; anything else fails loudly. */
 const controlPlane = {
@@ -36,6 +40,14 @@ const controlPlane = {
     certificateAuthority: createFakeCertificateAuthority(),
     log: () => undefined,
   } as never),
+  // The 501 skeleton of the M3 foundation, except the webhook, which records what it receives.
+  git: {
+    ...createGitService({} as never),
+    async receiveWebhook(request: { headers: Headers; body: Uint8Array }) {
+      webhooks.push({ event: request.headers.get("x-github-event"), body: new TextDecoder().decode(request.body) });
+      return { status: "accepted" as const };
+    },
+  },
 } as unknown as ControlPlane;
 
 const app = (ready = true) =>
@@ -124,7 +136,24 @@ describe("API v1", () => {
     expect(paths).toContain("/api/v1/servers/{serverId}/join-token");
     expect(paths).toContain("/api/v1/agents/join");
     expect(paths).toContain("/api/v1/servers/{serverId}/environments");
-    expect(paths).toHaveLength(26);
+    // M3 (spec M3 4).
+    for (const path of [
+      "/api/v1/webhooks/github",
+      "/api/v1/git/github/app/manifest",
+      "/api/v1/git/github/app/callback",
+      "/api/v1/git/github/app",
+      "/api/v1/git/installations",
+      "/api/v1/git/installations/{installationId}/repositories",
+      "/api/v1/resources/{resourceId}/repository",
+      "/api/v1/resources/{resourceId}/triggers",
+      "/api/v1/triggers/{triggerId}",
+      "/api/v1/projects/{projectId}/preview-policy",
+      "/api/v1/projects/{projectId}/previews",
+      "/api/v1/projects/{projectId}/previews/{pr}/approve",
+      "/api/v1/projects/{projectId}/previews/{pr}",
+    ])
+      expect(paths).toContain(path);
+    expect(paths).toHaveLength(39);
   });
 
   test("server routes are guarded", async () => {
@@ -157,6 +186,44 @@ describe("API v1", () => {
       agentVersion: "0.1.0",
     };
     expect(await problemFor(join(valid))).toMatchObject({ status: 401, body: { code: "JOIN_TOKEN_INVALID" } });
+  });
+
+  test("the GitHub webhook needs no administrator token and receives the raw body", async () => {
+    const body = '{"zen":"Keep it logically awesome.",  "hook_id": 1}';
+    const response = await app().handle(
+      new Request("http://localhost/api/v1/webhooks/github", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-github-event": "ping", "x-hub-signature-256": "sha256=00" },
+        body,
+      })
+    );
+    expect(response.status).toBe(202);
+    // The exact bytes reach the service: the HMAC covers them, whitespace included.
+    expect(webhooks.at(-1)).toEqual({ event: "ping", body });
+  });
+
+  test("the M3 routes are guarded, validated, and answer 501 until lot Q", async () => {
+    const project = "0194d2f0-0000-7000-8000-000000000001";
+    expect(await problemFor(new Request(`http://localhost/api/v1/projects/${project}/previews`))).toMatchObject({
+      status: 401,
+    });
+    expect(
+      await problemFor(new Request(`http://localhost/api/v1/projects/${project}/previews`, { headers: authorized }))
+    ).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
+    const trigger = (body: unknown) =>
+      new Request(`http://localhost/api/v1/resources/${project}/triggers`, {
+        method: "POST",
+        headers: { ...authorized, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect(await problemFor(trigger({ kind: "commit", pattern: "main" }))).toMatchObject({ status: 422 });
+    expect(await problemFor(trigger({ kind: "branch", pattern: "main" }))).toMatchObject({ status: 501 });
+    // The manifest callback is reached by a browser, without the admin token.
+    expect(
+      await problemFor(new Request("http://localhost/api/v1/git/github/app/callback?code=c&state=s"))
+    ).toMatchObject({ status: 501 });
+    const variables = `http://localhost/api/v1/environments/${project}/variables?profile=preview`;
+    expect(await problemFor(new Request(variables, { headers: authorized }))).toMatchObject({ status: 501 });
   });
 
   test("an authenticator without a configured token refuses everything", async () => {

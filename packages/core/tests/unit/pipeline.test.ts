@@ -5,6 +5,7 @@ import {
   type DeploymentRecord,
   type DeploymentStatus,
   type ErrorCode,
+  type GitSource,
   type ResourceSpec,
 } from "@neotamia/ntacorn-contracts";
 import {
@@ -154,6 +155,62 @@ describe("successful deployments", () => {
     const stored = await t.store.get(rollback.id);
     expect(stored?.artifact).toEqual(original?.artifact);
     expect(stored?.effectiveConfig).toEqual(original?.effectiveConfig);
+  });
+
+  test("a linked repository is fetched and built with a short-lived credential (M3)", async () => {
+    const LINKED: ResourceSpec = {
+      type: "application",
+      source: {
+        kind: "git",
+        repository: {
+          url: "https://github.com/acme/api.git",
+          repositoryLinkId: "0194f5a0-0000-7000-8000-0000000000aa",
+        },
+      },
+    };
+    const asked: GitSource[] = [];
+    const t = setup(LINKED, {
+      credentials: {
+        async forSource(source) {
+          asked.push(source);
+          return { username: "x-access-token", token: "ghs_test", expiresAt: new Date(Date.now() + 3_600_000) };
+        },
+      },
+    });
+    const { result } = await t.run();
+    expect(result.outcome).toBe("active");
+    expect(asked.map(source => source.repositoryLinkId)).toEqual(["0194f5a0-0000-7000-8000-0000000000aa"]);
+    expect(t.fetcher.credentials).toEqual([{ username: "x-access-token", token: "ghs_test" }]);
+    expect(t.agent.builds[0]?.credential).toBe("ghs_test");
+    // An unlinked repository asks for nothing.
+    const unlinked = setup(GIT_APP, { credentials: { forSource: async () => Promise.reject(new Error("unused")) } });
+    expect((await unlinked.run()).result.outcome).toBe("active");
+    expect(unlinked.fetcher.credentials).toEqual([undefined]);
+  });
+
+  test("an inaccessible repository fails the fetch step with its code", async () => {
+    const LINKED: ResourceSpec = {
+      type: "application",
+      source: {
+        kind: "git",
+        repository: {
+          url: "https://github.com/acme/api.git",
+          repositoryLinkId: "0194f5a0-0000-7000-8000-0000000000aa",
+        },
+      },
+    };
+    const t = setup(LINKED, {
+      credentials: {
+        forSource: async () => Promise.reject(new AcornError("REPOSITORY_NOT_ACCESSIBLE", "The App lost access")),
+      },
+    });
+    const { deployment, result } = await t.run();
+    expect(result.outcome).toBe("failed");
+    expect((await t.store.get(deployment.id))?.error).toMatchObject({
+      code: "REPOSITORY_NOT_ACCESSIBLE",
+      step: "fetch",
+    });
+    expect(t.fetcher.fetched).toEqual([]);
   });
 });
 

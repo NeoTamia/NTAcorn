@@ -12,6 +12,7 @@ export * from "./edge";
 export * from "./errors";
 export * from "./events";
 export { isHostname } from "./formats";
+export * from "./git";
 export * from "./naming";
 export * from "./network";
 export * from "./paas";

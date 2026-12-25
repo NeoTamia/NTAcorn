@@ -234,6 +234,8 @@ export function createFakeBuilder(kind: Builder["kind"], behaviour: Behaviour<Ar
 
 export interface FakeFetcher extends SourceFetcher {
   fetched: GitSource[];
+  /** The credential of each fetch, in order (M3). */
+  credentials: ({ username: string; token: string } | undefined)[];
   behaviour: Behaviour<FetchedSource>;
 }
 
@@ -245,9 +247,11 @@ export function createFakeFetcher(
 ): FakeFetcher {
   const fetcher: FakeFetcher = {
     fetched: [],
+    credentials: [],
     behaviour,
     async fetch(source, ctx) {
       fetcher.fetched.push(source);
+      fetcher.credentials.push(ctx.credential);
       return play(fetcher.behaviour, ctx.signal);
     },
   };

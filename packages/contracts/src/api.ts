@@ -55,6 +55,8 @@ export const API_TIMESTAMP_KEYS = [
   // M2: servers.
   "certificateExpiresAt",
   "lastSeenAt",
+  // M3: Git installations.
+  "suspendedAt",
 ] as const;
 
 // Path parameters.
@@ -181,6 +183,19 @@ export const UpdateResourceSchema = Type.Object(
 );
 
 // Variables.
+/**
+ * Profile of an environment variable (M3, NTA-25): `preview` variables apply over the `default`
+ * ones in the preview environments created from a template environment.
+ */
+export const VariableProfileSchema = Type.Enum(["default", "preview"]);
+export type VariableProfile = Static<typeof VariableProfileSchema>;
+/**
+ * `?profile=` of GET and PUT /environments/:environmentId/variables. Absent: `default`. `preview`
+ * is accepted on the template environment of the project's preview policy only.
+ */
+export const VariablesQuerySchema = Type.Object({ profile: Type.Optional(VariableProfileSchema) }, strict);
+export type VariablesQuery = Static<typeof VariablesQuerySchema>;
+
 export const VariableInputSchema = Type.Object(
   {
     key: EnvKeySchema,
@@ -200,7 +215,14 @@ export const PutVariablesSchema = Type.Object(
 );
 /** `value` is absent for secret variables: they are never returned. */
 export const VariableSchema = Type.Object(
-  { key: EnvKeySchema, value: Type.Optional(Type.String()), isSecret: Type.Boolean(), updatedAt: DateTimeSchema },
+  {
+    key: EnvKeySchema,
+    value: Type.Optional(Type.String()),
+    isSecret: Type.Boolean(),
+    /** M3: always set by the API; absent for M2 clients means `default`. */
+    profile: Type.Optional(VariableProfileSchema),
+    updatedAt: DateTimeSchema,
+  },
   strict
 );
 export const VariableListSchema = list(VariableSchema);

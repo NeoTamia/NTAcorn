@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./github": "./src/github/index.ts"
   },
   "scripts": {
+    "test:integration": "bun test --pass-with-no-tests tests/integration",
     "test:unit": "bun test --pass-with-no-tests tests/unit",
     "typecheck": "bun check"
   },
@@ -16,6 +18,8 @@
     "typescript": "catalog:"
   },
   "dependencies": {
-    "@neotamia/ntacorn-contracts": "workspace:*"
+    "@neotamia/ntacorn-contracts": "workspace:*",
+    "elysia": "catalog:",
+    "typebox": "catalog:"
   }
 }

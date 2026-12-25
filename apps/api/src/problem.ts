@@ -29,14 +29,19 @@ export function createRequestTracker() {
       requestId: requests.get(request)?.requestId,
     });
 
-  /** Problem for a stable contract error code, with its title and HTTP status. */
-  const problemFor = <const Code extends ErrorCode>(request: Request, code: Code, extension?: object) =>
+  /**
+   * Problem for a stable contract error code, with its title and HTTP status. `code` is typed as a
+   * string: every v1 route already declares ApiProblemSchema, whose `code` is a string, and the
+   * union of every ErrorCode literal, repeated in the error type of each route, made the App
+   * declarations exceed what TypeScript serializes (TS7056).
+   */
+  const problemFor = (request: Request, code: ErrorCode, extension?: object) =>
     problemOf(
       request,
       // ERROR_DETAILS types its statuses as `number`; a plain number would let Eden read every
       // problem as a possible 2xx body. These are the statuses it holds (checked by a unit test).
       ERROR_DETAILS[code].status as ErrorStatus,
-      { code, title: ERROR_DETAILS[code].title },
+      { code: code as string, title: ERROR_DETAILS[code].title },
       extension
     );
 
