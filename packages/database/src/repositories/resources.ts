@@ -295,5 +295,9 @@ export function createDomainRepository(db: Database): DomainRepository {
         return true;
       });
     },
+    // Skeleton of M2 (lot M): persists the certificate probes of the agents.
+    async updateCertificate() {
+      throw new Error("not implemented");
+    },
   };
 }

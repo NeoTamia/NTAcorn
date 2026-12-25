@@ -4,6 +4,7 @@ import type {
   CreateEnvironment,
   CreateProject,
   CreateResource,
+  CreateServer,
   DeploymentEvent,
   DeploymentRecord,
   Domain,
@@ -12,11 +13,15 @@ import type {
   Project,
   Resource,
   ResourceStatus,
+  Server,
+  ServerJoinToken,
+  ServerStatus,
   UpdateDomain,
   UpdateEnvironment,
   UpdateInstanceSettings,
   UpdateProject,
   UpdateResource,
+  UpdateServer,
   Variable,
   VariableInput,
 } from "@neotamia/ntacorn-contracts";
@@ -25,6 +30,7 @@ import type { SecretCipher } from "./cipher";
 import { createDeploymentHistoryRepository } from "./history";
 import { createEnvironmentRepository, createInstanceRepository, createProjectRepository } from "./projects";
 import { createDomainRepository, createResourceRepository } from "./resources";
+import { createJoinTokenRepository, createServerRepository } from "./servers";
 import { createVariableRepository } from "./variables";
 
 // Repositories of the API (lot F). Each repository validates JSONB with the contract schemas on write
@@ -57,6 +63,12 @@ export interface EnvironmentRepository {
   markDeleting(environmentId: string): Promise<Environment | null>;
   /** Fails while resources remain. Variables of the environment cascade. */
   remove(environmentId: string): Promise<boolean>;
+  /**
+   * Moves the environment to another server (M2, lot M). Refused with ENVIRONMENT_HAS_DEPLOYMENTS
+   * while it has an active or in-flight deployment (I20), with NETWORK_SCOPE_SPANS_SERVERS when
+   * its project is in `project` network scope and has environments on another server (I21).
+   */
+  assignServer(environmentId: string, serverId: string): Promise<Environment | null>;
 }
 
 export interface PlatformDomainOption {
@@ -92,6 +104,64 @@ export interface DomainRepository {
   update(domainId: string, input: UpdateDomain): Promise<Domain | null>;
   /** Refused while another domain redirects to this one (I9). */
   detach(domainId: string): Promise<boolean>;
+  /** Certificate state seen by the agent probe (NTA-84, lot M). Null when the host is not attached. */
+  updateCertificate(
+    host: string,
+    certificate: {
+      status: Domain["certificate"]["status"];
+      issuer?: string | undefined;
+      notBefore?: Date | undefined;
+      notAfter?: Date | undefined;
+      error?: string | undefined;
+    }
+  ): Promise<Domain | null>;
+}
+
+/** Health facts stored by the heartbeat. */
+export interface ServerSeen {
+  agentVersion?: string | undefined;
+  dockerVersion?: string | undefined;
+  certificateExpiresAt?: Date | undefined;
+}
+
+/** Fields set together with a status change (join, certificate renewal). */
+export interface ServerTransitionPatch {
+  endpoint?: string | undefined;
+  certificateFingerprint?: string | undefined;
+  certificateExpiresAt?: Date | undefined;
+}
+
+/** Servers (spec M2 2.1, 5). Lot M implements it. */
+export interface ServerRepository {
+  /** A `pending` remote server. SLUG_TAKEN when the slug is used. */
+  create(input: CreateServer): Promise<Server>;
+  get(serverId: string): Promise<Server | null>;
+  getBySlug(slug: string): Promise<Server | null>;
+  /** Local server first, then by slug. */
+  list(): Promise<Server[]>;
+  update(serverId: string, input: UpdateServer): Promise<Server | null>;
+  /** A successful health check: lastSeenAt is now, with what the agent reported. */
+  markSeen(serverId: string, seen?: ServerSeen): Promise<Server | null>;
+  /**
+   * Moves along SERVER_TRANSITIONS when the current status is `from`; null when it is no longer
+   * (a concurrent heartbeat moved it). Throws on a refused transition.
+   */
+  transition(
+    serverId: string,
+    from: ServerStatus,
+    to: ServerStatus,
+    patch?: ServerTransitionPatch
+  ): Promise<Server | null>;
+  /** Deletes the server: SERVER_IN_USE while environments use it; the local server is refused. */
+  remove(serverId: string): Promise<boolean>;
+}
+
+/** Join tokens (I22): only the SHA-256 of a token is stored. */
+export interface JoinTokenRepository {
+  /** A new token for the server, valid `ttlMs` (JOIN_TOKEN_TTL_MS), revoking its unused ones. */
+  issue(serverId: string, options: { ttlMs: number }): Promise<{ token: string; record: ServerJoinToken }>;
+  /** Marks the token used and returns it, atomically; null when unknown, already used or expired. */
+  consume(token: string): Promise<ServerJoinToken | null>;
 }
 
 /** An environment-level scope when `resourceId` is absent. */
@@ -128,6 +198,8 @@ export interface Repositories {
   domains: DomainRepository;
   variables: VariableRepository;
   deployments: DeploymentHistoryRepository;
+  servers: ServerRepository;
+  joinTokens: JoinTokenRepository;
 }
 
 export interface RepositoryOptions {
@@ -144,5 +216,7 @@ export function createRepositories(db: Database, options: RepositoryOptions = {}
     domains: createDomainRepository(db),
     variables: createVariableRepository(db, options.cipher),
     deployments: createDeploymentHistoryRepository(db),
+    servers: createServerRepository(db),
+    joinTokens: createJoinTokenRepository(db),
   };
 }
