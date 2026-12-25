@@ -437,9 +437,14 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       assertInstance(instanceId, desired.instanceId, "desired state");
       const report = emptyReport();
       await ping(ctx.signal);
+      // An incomplete desired state only repairs: what looks orphan may belong to a deployment the
+      // control plane could not read, so nothing is removed or detached.
+      const partial = desired.partial === true;
+      if (partial)
+        ctx.emit({ type: "warning", message: "Partial desired state: nothing is removed", data: { step: "orphans" } });
 
       // 1. Compose projects of this instance that no active deployment wants any more, and probe
-      // containers left behind by an interrupted verification.
+      // containers left behind by an interrupted verification (removed even from a partial state).
       step(ctx, "orphans", "Removing orphan projects");
       const wanted = new Set(desired.deployments.map(spec => spec.runtimeProject));
       try {
@@ -451,7 +456,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
           if (!isManagedBy(container.Labels ?? undefined, instanceId)) continue;
           const project = container.Labels?.[COMPOSE_PROJECT_LABEL];
           const key = project ?? (container.Labels?.[PROBE_LABEL] ? "" : undefined);
-          if (key === undefined || wanted.has(key)) continue;
+          if (key === undefined || wanted.has(key) || (partial && key !== "")) continue;
           orphans.set(key, [...(orphans.get(key) ?? []), container.Id]);
         }
         for (const [project, ids] of orphans) {
@@ -492,13 +497,14 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
             specs.get(name)?.labels ?? acornLabels({ instanceId, kind: "network", networkScope: scopeFromName(name) });
           if ((await networks.ensure({ name, labels })).created) report.networksCreated.push(name);
           if (wantsEdge && edgeReady && (await networks.attach(name, edgeName))) report.edgeAttached.push(name);
-          if (!wantsEdge && (await networks.detach(name, edgeName))) report.edgeDetached.push(name);
+          if (!wantsEdge && !partial && (await networks.detach(name, edgeName))) report.edgeDetached.push(name);
         } catch (error) {
           reportError(report, error);
         }
       }
 
       // 3. Managed networks nobody wants: released once unused (completes interrupted migrations).
+      if (partial) return report;
       try {
         for (const network of await networks.listManaged()) {
           if (edgeWanted.has(network.Name)) continue;

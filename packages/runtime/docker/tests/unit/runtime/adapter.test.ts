@@ -256,6 +256,34 @@ describe("reconcile", () => {
     expect(again.networksCreated).toEqual([network]);
   });
 
+  test("a partial desired state repairs but removes and detaches nothing", async () => {
+    const { ctx, events } = recordingContext();
+    const spec = whoamiSpec({ ids });
+    const network = spec.networks[0]?.name ?? "";
+    await runtime.apply(spec, ctx);
+    const unread = whoamiSpec({ ids: { ...ids, resourceId: Bun.randomUUIDv7() }, resourceSlug: "unread" });
+    await runtime.apply(unread, ctx);
+    await engine.disconnectNetwork(network, EDGE);
+    const leftover = acornLabels({ instanceId: ids.instanceId, kind: "network", networkScope: "environment" });
+    engine.networks.set("acorn-e-stale", { Id: "s", Name: "acorn-e-stale", Labels: leftover });
+
+    const report = await runtime.reconcile(
+      { instanceId: ids.instanceId, deployments: [spec], networks: [{ name: network, edge: false }], partial: true },
+      ctx
+    );
+    expect(report).toEqual({
+      networksCreated: [],
+      networksRemoved: [],
+      edgeAttached: [network],
+      edgeDetached: [],
+      orphanProjectsRemoved: [],
+      errors: [],
+    });
+    expect(engine.networks.has("acorn-e-stale")).toBe(true);
+    expect((await runtime.status(refOf(unread))).state).not.toBe("missing");
+    expect(events.some(event => event.type === "warning")).toBe(true);
+  });
+
   test("reports an unavailable edge without stopping", async () => {
     engine.containers.clear();
     const spec = whoamiSpec({ ids });
