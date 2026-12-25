@@ -1,6 +1,10 @@
 import { ERROR_DETAILS, type ErrorCode } from "@neotamia/ntacorn-contracts";
 import { problem } from "elysia";
 
+/** Every HTTP status of ERROR_DETAILS. */
+export const ERROR_STATUSES = [401, 403, 404, 409, 412, 422, 500, 501, 503] as const;
+export type ErrorStatus = (typeof ERROR_STATUSES)[number];
+
 export interface RequestContext {
   requestId: string;
   startedAt: number;
@@ -27,7 +31,14 @@ export function createRequestTracker() {
 
   /** Problem for a stable contract error code, with its title and HTTP status. */
   const problemFor = <const Code extends ErrorCode>(request: Request, code: Code, extension?: object) =>
-    problemOf(request, ERROR_DETAILS[code].status, { code, title: ERROR_DETAILS[code].title }, extension);
+    problemOf(
+      request,
+      // ERROR_DETAILS types its statuses as `number`; a plain number would let Eden read every
+      // problem as a possible 2xx body. These are the statuses it holds (checked by a unit test).
+      ERROR_DETAILS[code].status as ErrorStatus,
+      { code, title: ERROR_DETAILS[code].title },
+      extension
+    );
 
   return { requests, problemOf, problemFor };
 }

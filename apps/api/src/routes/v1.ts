@@ -36,29 +36,50 @@ import {
   ValidateConfigResultSchema,
   ValidateConfigSchema,
   VariableListSchema,
+  AcornError,
   type Authenticator,
+  type Principal,
 } from "@neotamia/ntacorn-contracts";
 import { Elysia } from "elysia";
+import type { ControlPlane } from "../control-plane";
 import type { ProblemOf } from "../problem";
 
-// API v1 skeleton (lot F): every route declares its params, body and response schemas, so the CLI
-// and the web app code against the Eden types now. Handlers answer 501 until lot F implements them.
+// API v1 (lot F): every route declares its params, body and response schemas, which drive validation,
+// the OpenAPI document and the Eden types. Handlers delegate to the control plane services; their
+// AcornError is turned into a problem document by the app's error handler.
 
-const NOT_IMPLEMENTED = { code: "NOT_IMPLEMENTED", title: "Not implemented yet" } as const;
 const UNAUTHORIZED = { code: "UNAUTHORIZED", title: "Authentication required" } as const;
+
+/** The guard below answers 401 first; this only narrows the type. */
+function subject(principal: Principal | null): Principal {
+  if (!principal) throw new AcornError("UNAUTHORIZED", "Authentication required");
+  return principal;
+}
 
 /** Success schema plus the problems every v1 route can answer. */
 const responses = <const Success extends Record<number, unknown>>(success: Success) => ({
   ...success,
   401: ApiProblemSchema,
   404: ApiProblemSchema,
+  403: ApiProblemSchema,
   409: ApiProblemSchema,
   412: ApiProblemSchema,
+  422: ApiProblemSchema,
+  500: ApiProblemSchema,
   501: ApiProblemSchema,
+  503: ApiProblemSchema,
 });
 
-export function v1Routes({ authenticator, problemOf }: { authenticator: Authenticator; problemOf: ProblemOf }) {
-  const todo = ({ request }: { request: Request }) => problemOf(request, 501, NOT_IMPLEMENTED);
+export function v1Routes({
+  authenticator,
+  problemOf,
+  controlPlane,
+}: {
+  authenticator: Authenticator;
+  problemOf: ProblemOf;
+  controlPlane: ControlPlane;
+}) {
+  const { catalog, deployments, deletion } = controlPlane;
 
   return (
     new Elysia({ name: "api-v1", prefix: "/api/v1" })
@@ -68,20 +89,30 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
       )
 
       // Instance
-      .get("/instance/settings", { response: responses({ 200: InstanceSettingsViewSchema }) }, todo)
+      .get("/instance/settings", { response: responses({ 200: InstanceSettingsViewSchema }) }, async () =>
+        catalog.instance()
+      )
       .patch(
         "/instance/settings",
         {
           body: UpdateInstanceSettingsSchema,
           response: responses({ 200: InstanceSettingsViewSchema }),
         },
-        todo
+        ({ body }) => catalog.updateInstance(body)
       )
 
       // Projects (creating one also creates its production environment)
-      .get("/projects", { response: responses({ 200: ProjectListSchema }) }, todo)
-      .post("/projects", { body: CreateProjectSchema, response: responses({ 201: ProjectSchema }) }, todo)
-      .get("/projects/:projectId", { params: ProjectParamsSchema, response: responses({ 200: ProjectSchema }) }, todo)
+      .get("/projects", { response: responses({ 200: ProjectListSchema }) }, () => catalog.listProjects())
+      .post(
+        "/projects",
+        { body: CreateProjectSchema, response: responses({ 201: ProjectSchema }) },
+        async ({ body, status }) => status(201, await catalog.createProject(body))
+      )
+      .get(
+        "/projects/:projectId",
+        { params: ProjectParamsSchema, response: responses({ 200: ProjectSchema }) },
+        ({ params }) => catalog.project(params.projectId)
+      )
       .patch(
         "/projects/:projectId",
         {
@@ -89,12 +120,12 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: UpdateProjectSchema,
           response: responses({ 200: ProjectSchema }),
         },
-        todo
+        ({ params, body }) => catalog.updateProject(params.projectId, body)
       )
       .delete(
         "/projects/:projectId",
         { params: ProjectParamsSchema, response: responses({ 202: AcceptedSchema }) },
-        todo
+        async ({ params, status }) => status(202, await deletion.deleteProject(params.projectId))
       )
 
       // Environments
@@ -104,7 +135,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: ProjectParamsSchema,
           response: responses({ 200: EnvironmentListSchema }),
         },
-        todo
+        ({ params }) => catalog.listEnvironments(params.projectId)
       )
       .post(
         "/projects/:projectId/environments",
@@ -113,7 +144,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: CreateEnvironmentSchema,
           response: responses({ 201: EnvironmentSchema }),
         },
-        todo
+        async ({ params, body, status }) => status(201, await catalog.createEnvironment(params.projectId, body))
       )
       .get(
         "/environments/:environmentId",
@@ -121,7 +152,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: EnvironmentParamsSchema,
           response: responses({ 200: EnvironmentSchema }),
         },
-        todo
+        ({ params }) => catalog.environment(params.environmentId)
       )
       .patch(
         "/environments/:environmentId",
@@ -130,7 +161,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: UpdateEnvironmentSchema,
           response: responses({ 200: EnvironmentSchema }),
         },
-        todo
+        ({ params, body }) => catalog.updateEnvironment(params.environmentId, body)
       )
       .delete(
         "/environments/:environmentId",
@@ -138,7 +169,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: EnvironmentParamsSchema,
           response: responses({ 202: AcceptedSchema }),
         },
-        todo
+        async ({ params, status }) => status(202, await deletion.deleteEnvironment(params.environmentId))
       )
 
       // Resources (PATCH requires If-Match: <specVersion>)
@@ -148,7 +179,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: EnvironmentParamsSchema,
           response: responses({ 200: ResourceListSchema }),
         },
-        todo
+        ({ params }) => catalog.listResources(params.environmentId)
       )
       .post(
         "/environments/:environmentId/resources",
@@ -157,12 +188,12 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: CreateResourceSchema,
           response: responses({ 201: ResourceSchema }),
         },
-        todo
+        async ({ params, body, status }) => status(201, await catalog.createResource(params.environmentId, body))
       )
       .get(
         "/resources/:resourceId",
         { params: ResourceParamsSchema, response: responses({ 200: ResourceSchema }) },
-        todo
+        ({ params }) => catalog.resource(params.resourceId)
       )
       .patch(
         "/resources/:resourceId",
@@ -172,12 +203,12 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: UpdateResourceSchema,
           response: responses({ 200: ResourceSchema }),
         },
-        todo
+        ({ params, body, headers }) => catalog.updateResource(params.resourceId, body, headers["if-match"])
       )
       .delete(
         "/resources/:resourceId",
         { params: ResourceParamsSchema, response: responses({ 202: AcceptedSchema }) },
-        todo
+        async ({ params, status }) => status(202, await deletion.deleteResource(params.resourceId))
       )
       .post(
         "/resources/:resourceId/restart",
@@ -185,12 +216,12 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: ResourceParamsSchema,
           response: responses({ 202: AcceptedSchema }),
         },
-        todo
+        async ({ params, status }) => status(202, await deployments.restart(params.resourceId))
       )
       .post(
         "/resources/:resourceId/stop",
         { params: ResourceParamsSchema, response: responses({ 202: AcceptedSchema }) },
-        todo
+        async ({ params, status }) => status(202, await deployments.stop(params.resourceId))
       )
       .get(
         "/resources/:resourceId/effective-config",
@@ -198,7 +229,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: ResourceParamsSchema,
           response: responses({ 200: EffectiveConfigViewSchema }),
         },
-        todo
+        ({ params }) => catalog.effectiveConfig(params.resourceId)
       )
 
       // Variables (secret values are never returned)
@@ -208,7 +239,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: EnvironmentParamsSchema,
           response: responses({ 200: VariableListSchema }),
         },
-        todo
+        ({ params }) => catalog.listVariables({ environmentId: params.environmentId })
       )
       .put(
         "/environments/:environmentId/variables",
@@ -217,7 +248,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: PutVariablesSchema,
           response: responses({ 200: VariableListSchema }),
         },
-        todo
+        ({ params, body }) => catalog.replaceVariables({ environmentId: params.environmentId }, body.variables)
       )
       .get(
         "/resources/:resourceId/variables",
@@ -225,7 +256,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: ResourceParamsSchema,
           response: responses({ 200: VariableListSchema }),
         },
-        todo
+        ({ params }) => catalog.listVariables({ resourceId: params.resourceId })
       )
       .put(
         "/resources/:resourceId/variables",
@@ -234,14 +265,14 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: PutVariablesSchema,
           response: responses({ 200: VariableListSchema }),
         },
-        todo
+        ({ params, body }) => catalog.replaceVariables({ resourceId: params.resourceId }, body.variables)
       )
 
       // Domains
       .get(
         "/resources/:resourceId/domains",
         { params: ResourceParamsSchema, response: responses({ 200: DomainListSchema }) },
-        todo
+        ({ params }) => catalog.listDomains(params.resourceId)
       )
       .post(
         "/resources/:resourceId/domains",
@@ -250,7 +281,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: CreateDomainSchema,
           response: responses({ 201: DomainSchema }),
         },
-        todo
+        async ({ params, body, status }) => status(201, await catalog.attachDomain(params.resourceId, body))
       )
       .patch(
         "/domains/:domainId",
@@ -259,9 +290,13 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: UpdateDomainSchema,
           response: responses({ 200: DomainSchema }),
         },
-        todo
+        ({ params, body }) => catalog.updateDomain(params.domainId, body)
       )
-      .delete("/domains/:domainId", { params: DomainParamsSchema, response: responses({ 202: AcceptedSchema }) }, todo)
+      .delete(
+        "/domains/:domainId",
+        { params: DomainParamsSchema, response: responses({ 202: AcceptedSchema }) },
+        async ({ params, status }) => status(202, await catalog.detachDomain(params.domainId))
+      )
 
       // Deployments
       .post(
@@ -271,7 +306,8 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           body: CreateDeploymentSchema,
           response: responses({ 202: DeploymentSchema }),
         },
-        todo
+        async ({ params, body, principal, status }) =>
+          status(202, await deployments.create(params.resourceId, body, subject(principal)))
       )
       .get(
         "/resources/:resourceId/deployments",
@@ -279,7 +315,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: ResourceParamsSchema,
           response: responses({ 200: DeploymentListSchema }),
         },
-        todo
+        ({ params }) => deployments.list(params.resourceId)
       )
       .get(
         "/deployments/:deploymentId",
@@ -287,7 +323,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: DeploymentParamsSchema,
           response: responses({ 200: DeploymentDetailSchema }),
         },
-        todo
+        ({ params }) => deployments.get(params.deploymentId)
       )
       .post(
         "/deployments/:deploymentId/cancel",
@@ -295,7 +331,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: DeploymentParamsSchema,
           response: responses({ 202: DeploymentSchema }),
         },
-        todo
+        async ({ params, status }) => status(202, await deployments.cancel(params.deploymentId))
       )
       .post(
         "/deployments/:deploymentId/rollback",
@@ -303,7 +339,8 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: DeploymentParamsSchema,
           response: responses({ 202: DeploymentSchema }),
         },
-        todo
+        async ({ params, principal, status }) =>
+          status(202, await deployments.rollback(params.deploymentId, subject(principal)))
       )
       .get(
         "/deployments/:deploymentId/events",
@@ -311,7 +348,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           params: DeploymentParamsSchema,
           response: responses({ 200: DeploymentEventListSchema }),
         },
-        todo
+        ({ params }) => deployments.events(params.deploymentId)
       )
       // Server-sent events (`stream=build|runtime`, `follow=true`).
       .get(
@@ -321,14 +358,17 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
           query: DeploymentLogsQuerySchema,
           response: responses({}),
         },
-        todo
+        ({ params, query, set }) =>
+          deployments.logs(params.deploymentId, query, {
+            "x-request-id": String(set.headers["x-request-id"] ?? ""),
+          })
       )
 
       // paas.yaml validation (acorn validate)
       .post(
         "/config/validate",
         { body: ValidateConfigSchema, response: responses({ 200: ValidateConfigResultSchema }) },
-        todo
+        ({ body }) => catalog.validateConfig(body)
       )
   );
 }

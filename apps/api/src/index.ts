@@ -1,19 +1,70 @@
-export type { App } from "./app";
-import { createDatabase, runMigrations } from "@neotamia/ntacorn-database";
+import { projectConfigEngine } from "@neotamia/ntacorn-core";
+import {
+  createDatabase,
+  createDeploymentStore,
+  createRepositories,
+  createSecretCipher,
+  runMigrations,
+} from "@neotamia/ntacorn-database";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { createStaticTokenAuthenticator } from "./auth/static-token";
+import { bootstrap } from "./bootstrap";
+import { createControlPlane, createDeploymentContextPort } from "./control-plane";
 import { loadApiEnv } from "./env";
-import { log } from "./logger";
+import { errorFields, log } from "./logger";
+import { createLocalCancellationChannel, createRedisCancellationChannel } from "./worker/cancellation";
+import { createRedisDeploymentQueue } from "./worker/redis-queue";
+import { createDeploymentWorker, type DeploymentWorker } from "./worker/worker";
+
+export type { App } from "./app";
 
 const env = await loadApiEnv();
 const { client, db } = createDatabase(env.databaseUrl);
 if (!env.adminToken) log("warn", "auth.no_admin_token");
-// The worker and the composition root (bootstrap.ts) are started by lot F once the instance settings
-// repository provides the instanceId.
+if (!env.secretKey) log("warn", "secrets.no_instance_key");
+
+try {
+  log("info", "migrations.started");
+  await runMigrations(env.databaseUrl);
+  log("info", "migrations.completed");
+} catch (error) {
+  log("error", "startup.failed", errorFields(error));
+  await client.end();
+  process.exit(1);
+}
+
+const repositories = createRepositories(db, {
+  cipher: env.secretKey ? createSecretCipher(env.secretKey) : undefined,
+});
+const instance = await repositories.instance.ensure({ baseDomain: env.baseDomain });
+const store = createDeploymentStore(db);
+const context = createDeploymentContextPort(repositories);
+const platform = bootstrap({ instanceId: instance.instanceId, stateDir: env.stateDir, store, context });
+
+// Redis dispatches deployment ids (Q2). Without it the API still serves the catalog, but refuses
+// new deployments until REDIS_URL is set.
+const queue = env.redisUrl ? createRedisDeploymentQueue(env.redisUrl) : undefined;
+const cancellations = env.redisUrl ? createRedisCancellationChannel(env.redisUrl) : createLocalCancellationChannel();
+if (!queue) log("warn", "queue.disabled");
+
+const controlPlane = createControlPlane({
+  repositories,
+  store,
+  context,
+  agent: platform.agent,
+  queue,
+  cancellations,
+  config: projectConfigEngine,
+  stateDir: env.stateDir,
+  bus: platform.bus,
+  log,
+});
+
 const app = createApp({
   corsOrigins: env.corsOrigins,
   authenticator: createStaticTokenAuthenticator(env.adminToken),
+  controlPlane,
   isDatabaseReady: async () => {
     try {
       await db.execute(sql`select 1`);
@@ -24,18 +75,24 @@ const app = createApp({
   },
 });
 
+let worker: DeploymentWorker | undefined;
 try {
-  log("info", "migrations.started");
-  await runMigrations(env.databaseUrl);
-  log("info", "migrations.completed");
   // Elysia 2 compiles routes asynchronously and calls back only once the server is listening.
   app.listen({ hostname: env.host, port: env.port }, () =>
-    log("info", "server.started", { host: env.host, port: env.port })
+    log("info", "server.started", { host: env.host, port: env.port, instanceId: instance.instanceId })
   );
+  if (queue) {
+    worker = createDeploymentWorker({
+      pipeline: platform.pipeline,
+      store,
+      queue,
+      cancellations,
+      concurrency: env.deployConcurrency,
+    });
+    await worker.start();
+  }
 } catch (error) {
-  log("error", "startup.failed", {
-    errorType: error instanceof Error ? error.name : "UnknownError",
-  });
+  log("error", "startup.failed", errorFields(error));
   await client.end();
   process.exit(1);
 }
@@ -48,6 +105,9 @@ async function shutdown(): Promise<void> {
   deadline.unref();
   try {
     await app.stop();
+    await worker?.stop({ timeoutMs: 15_000 });
+    queue?.close();
+    cancellations.close();
     await client.end({ timeout: 5 });
     log("info", "server.stopped");
   } catch {

@@ -1,13 +1,37 @@
 import { describe, expect, test } from "bun:test";
+import { AcornError, ERROR_DETAILS } from "@neotamia/ntacorn-contracts";
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
+import type { ControlPlane } from "@/control-plane";
+import { ERROR_STATUSES } from "@/problem";
 
 const TOKEN = "t".repeat(40);
+const PROJECT = {
+  id: "0194d2f0-0000-7000-8000-000000000001",
+  slug: "shop",
+  name: "Shop",
+  status: "active",
+  defaults: {},
+  createdAt: new Date("2026-12-25T10:00:00.000Z"),
+  updatedAt: new Date("2026-12-25T10:00:00.000Z"),
+} as const;
+
+/** Only what these tests reach; anything else fails loudly. */
+const controlPlane = {
+  catalog: {
+    async createProject(input: { slug: string }) {
+      if (input.slug === "taken") throw new AcornError("SLUG_TAKEN", 'The project slug "taken" is already used');
+      return PROJECT;
+    },
+  },
+} as unknown as ControlPlane;
+
 const app = (ready = true) =>
   createApp({
     corsOrigins: [],
     isDatabaseReady: async () => ready,
     authenticator: createStaticTokenAuthenticator(TOKEN),
+    controlPlane,
   });
 const authorized = { authorization: `Bearer ${TOKEN}` };
 
@@ -38,7 +62,7 @@ describe("API", () => {
   });
 });
 
-describe("API v1 skeleton", () => {
+describe("API v1", () => {
   test("refuses requests without the administrator token", async () => {
     const attempts: Record<string, string>[] = [{}, { authorization: "Bearer wrong" }, { authorization: TOKEN }];
     for (const headers of attempts)
@@ -48,24 +72,35 @@ describe("API v1 skeleton", () => {
       });
   });
 
-  test("validates requests before answering 501", async () => {
-    const invalid = await problemFor(
+  test("validates requests, then answers with the service result or its problem", async () => {
+    const post = (body: unknown) =>
       new Request("http://localhost/api/v1/projects", {
         method: "POST",
         headers: { ...authorized, "content-type": "application/json" },
-        body: JSON.stringify({ slug: "Not A Slug", name: "Shop" }),
-      })
-    );
-    expect(invalid).toMatchObject({ status: 422, body: { code: "VALIDATION_ERROR", on: "body" } });
+        body: JSON.stringify(body),
+      });
+    expect(await problemFor(post({ slug: "Not A Slug", name: "Shop" }))).toMatchObject({
+      status: 422,
+      body: { code: "VALIDATION_ERROR", on: "body" },
+    });
 
-    const valid = await problemFor(
-      new Request("http://localhost/api/v1/projects", {
-        method: "POST",
-        headers: { ...authorized, "content-type": "application/json" },
-        body: JSON.stringify({ slug: "shop", name: "Shop" }),
-      })
-    );
-    expect(valid).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED", type: "not-implemented" } });
+    const created = await app().handle(post({ slug: "shop", name: "Shop" }));
+    expect(created.status).toBe(201);
+    expect(await created.json()).toEqual({
+      ...PROJECT,
+      createdAt: PROJECT.createdAt.toISOString(),
+      updatedAt: PROJECT.updatedAt.toISOString(),
+    });
+
+    expect(await problemFor(post({ slug: "taken", name: "Shop" }))).toMatchObject({
+      status: 409,
+      body: {
+        code: "SLUG_TAKEN",
+        type: "slug-taken",
+        title: "Slug already used",
+        detail: 'The project slug "taken" is already used',
+      },
+    });
   });
 
   test("declares every v1 route in the OpenAPI document", async () => {
@@ -82,5 +117,12 @@ describe("API v1 skeleton", () => {
     expect(
       await authenticator.authenticate(new Request("http://x", { headers: { authorization: "Bearer " } }))
     ).toBeNull();
+  });
+});
+
+describe("problem statuses", () => {
+  test("ERROR_STATUSES lists every status of the contract error codes", () => {
+    const statuses = new Set(Object.values(ERROR_DETAILS).map(detail => detail.status));
+    expect([...statuses].toSorted()).toEqual([...ERROR_STATUSES].toSorted());
   });
 });
