@@ -1,15 +1,21 @@
 import {
   AcornError,
+  LOCAL_SERVER_ID,
+  type AgentBuildContext,
   type AgentClient,
+  type AgentRegistry,
   type AgentHealth,
   type ApplyResult,
   type Artifact,
   type BuildRequest,
   type Builder,
+  type CertificateAuthority,
+  type CertificateProbeResult,
   type DeploymentContext,
   type DeploymentQueue,
   type DeploymentSpec,
   type DeriveInput,
+  type DesiredRuntimeState,
   type EdgeProvider,
   type FetchedSource,
   type GitSource,
@@ -17,6 +23,7 @@ import {
   type LogLine,
   type PaasConfigV1,
   type QueuedDeployment,
+  type ReconcileReport,
   type ResolveInput,
   type ResolveResult,
   type ResourceStatus,
@@ -53,13 +60,45 @@ const HEALTHY: ApplyResult & VerifyResult = {
   services: [],
 };
 
+/** A report where nothing changed. */
+export function emptyReconcileReport(): ReconcileReport {
+  return {
+    networksCreated: [],
+    networksRemoved: [],
+    edgeAttached: [],
+    edgeDetached: [],
+    orphanProjectsRemoved: [],
+    errors: [],
+  };
+}
+
+export interface FakeAgentOptions {
+  /**
+   * Builders the fake agent builds with, by build type, like the LocalAgent. A type without a
+   * builder answers TEST_ARTIFACT.
+   */
+  builders?: Partial<Record<Builder["kind"], Builder>> | undefined;
+}
+
 export interface FakeAgent extends AgentClient {
   deployed: DeploymentSpec[];
   /** What the next deploy calls do. Emits the verify step before answering. */
   behaviour: Behaviour<ApplyResult & VerifyResult>;
+  /** Desired states received by reconcile. */
+  reconciled: DesiredRuntimeState[];
+  reconcileBehaviour: Behaviour<ReconcileReport>;
+  /** Build requests received, with the credential the caller passed (tests only). */
+  builds: { request: BuildRequest; credential?: string | undefined }[];
+  /** Hosts of every probeCertificates call. */
+  probed: string[][];
+  /** Answers of probeCertificates by host. A host without an entry is `pending`. */
+  certificates: Map<string, Omit<CertificateProbeResult, "host" | "checkedAt">>;
 }
 
-export function createFakeAgent(behaviour: Behaviour<ApplyResult & VerifyResult> = HEALTHY): FakeAgent {
+export function createFakeAgent(
+  behaviour: Behaviour<ApplyResult & VerifyResult> = HEALTHY,
+  options: FakeAgentOptions = {}
+): FakeAgent {
   const agent: FakeAgent = {
     deployed: [],
     behaviour,
@@ -75,8 +114,102 @@ export function createFakeAgent(behaviour: Behaviour<ApplyResult & VerifyResult>
     async health(): Promise<AgentHealth> {
       return { ok: true, runtime: "docker" };
     },
+    reconciled: [],
+    reconcileBehaviour: emptyReconcileReport(),
+    async reconcile(desired, ctx) {
+      agent.reconciled.push(desired);
+      return play(agent.reconcileBehaviour, ctx.signal);
+    },
+    builds: [],
+    async build(request: BuildRequest, ctx: AgentBuildContext): Promise<Artifact> {
+      agent.builds.push({ request, credential: ctx.credential });
+      const builder = options.builders?.[request.build.type as Builder["kind"]];
+      if (builder) return builder.build(request, { signal: ctx.signal, log: ctx.log });
+      ctx.log.write(`build ${request.deploymentId}`);
+      return play(TEST_ARTIFACT, ctx.signal);
+    },
+    probed: [],
+    certificates: new Map(),
+    async probeCertificates(hosts) {
+      agent.probed.push(hosts);
+      const checkedAt = new Date().toISOString();
+      return hosts.map(host => ({ state: "pending", ...agent.certificates.get(host), host, checkedAt }));
+    },
   };
   return agent;
+}
+
+export interface FakeAgentRegistry extends AgentRegistry {
+  /** Agents by server id. The local server has the agent given at creation. */
+  agents: Map<string, AgentClient>;
+  /** Server of each environment; an environment without an entry is on the local server. */
+  environments: Map<string, string>;
+  /** Servers whose agent throws AGENT_UNREACHABLE (I24). */
+  offline: Set<string>;
+  /** Server ids resolved by forServer and forEnvironment, in order. */
+  resolved: string[];
+}
+
+/** Every environment on the local server by default, served by `local`. */
+export function createFakeAgentRegistry(local: AgentClient = createFakeAgent()): FakeAgentRegistry {
+  const registry: FakeAgentRegistry = {
+    agents: new Map([[LOCAL_SERVER_ID, local]]),
+    environments: new Map(),
+    offline: new Set(),
+    resolved: [],
+    forServer(serverId) {
+      registry.resolved.push(serverId);
+      const agent = registry.agents.get(serverId);
+      if (!agent) throw new AcornError("SERVER_NOT_FOUND", `Server ${serverId} not found`);
+      if (registry.offline.has(serverId)) throw new AcornError("AGENT_UNREACHABLE", `Server ${serverId} is offline`);
+      return agent;
+    },
+    async forEnvironment(environmentId) {
+      return registry.forServer(registry.environments.get(environmentId) ?? LOCAL_SERVER_ID);
+    },
+  };
+  return registry;
+}
+
+export interface FakeCertificateAuthority extends CertificateAuthority {
+  /** Subjects of issueClient and signCsr calls, in order. */
+  issued: { subject: string; sans: string[]; days?: number | undefined }[];
+}
+
+const fakePem = (label: string, body: string) => `-----BEGIN ${label}-----\n${btoa(body)}\n-----END ${label}-----\n`;
+
+/** A CSR the fake CA accepts. */
+export const fakeCsrPem = (subject: string): string => fakePem("CERTIFICATE REQUEST", subject);
+
+/**
+ * Deterministic CA without cryptography: PEMs wrap a readable body and the fingerprint is the
+ * SHA-256 of the PEM text. For tests of the join and renewal flows only, never for TLS.
+ */
+export function createFakeCertificateAuthority(): FakeCertificateAuthority {
+  let serial = 0;
+  const ca: FakeCertificateAuthority = {
+    issued: [],
+    async ensure() {
+      return { caCertificatePem: fakePem("CERTIFICATE", "fake-ca") };
+    },
+    async issueClient(subject) {
+      ca.issued.push({ subject, sans: [] });
+      serial += 1;
+      return {
+        certificatePem: fakePem("CERTIFICATE", `client:${subject}:${serial}`),
+        keyPem: fakePem("PRIVATE KEY", `key:${subject}:${serial}`),
+      };
+    },
+    async signCsr(csrPem, { subject, sans, days }) {
+      if (!csrPem.includes("CERTIFICATE REQUEST"))
+        throw new AcornError("VALIDATION_ERROR", "The CSR is not a PEM certificate request");
+      ca.issued.push({ subject, sans, days });
+      serial += 1;
+      return fakePem("CERTIFICATE", `server:${subject}:${sans.join(",")}:${days}:${serial}`);
+    },
+    fingerprint: certificatePem => new Bun.CryptoHasher("sha256").update(certificatePem).digest("hex"),
+  };
+  return ca;
 }
 
 export interface FakeBuilder extends Builder {
@@ -136,6 +269,7 @@ export function createFakeEdge(containerName = "acorn-caddy"): EdgeProvider {
 export interface FakeRuntime extends RuntimeAdapter {
   applied: DeploymentSpec[];
   removed: RuntimeResourceRef[];
+  reconciled: DesiredRuntimeState[];
 }
 
 export function createFakeRuntime(): FakeRuntime {
@@ -143,6 +277,7 @@ export function createFakeRuntime(): FakeRuntime {
     kind: "docker",
     applied: [],
     removed: [],
+    reconciled: [],
     capabilities: () => ({ strategies: ["recreate"], resourceTypes: ["application", "container"], secrets: false }),
     async apply(spec) {
       runtime.applied.push(spec);
@@ -160,15 +295,9 @@ export function createFakeRuntime(): FakeRuntime {
       runtime.removed.push(ref);
     },
     async *logs(): AsyncIterable<LogLine> {},
-    async reconcile() {
-      return {
-        networksCreated: [],
-        networksRemoved: [],
-        edgeAttached: [],
-        edgeDetached: [],
-        orphanProjectsRemoved: [],
-        errors: [],
-      };
+    async reconcile(desired) {
+      runtime.reconciled.push(desired);
+      return emptyReconcileReport();
     },
   };
   return runtime;
