@@ -1,0 +1,109 @@
+# @neotamia/ntacorn-edge-caddy
+
+`createCaddyEdge(options): CaddyEdge`, the M1 `EdgeProvider` (lot C). It turns an `EdgeRouteSpec`
+into [caddy-docker-proxy](https://github.com/lucaslorentz/caddy-docker-proxy) labels. Pure: it
+never calls Docker. The emitter puts the labels on the service, the runtime attaches `acorn-caddy`
+to the service network, and caddy-docker-proxy reloads Caddy from the labels without a restart.
+
+```ts
+const edge = createCaddyEdge({ dnsProvider: "cloudflare", wildcardZones: ["client.neotamia.re"] });
+edge.labelsFor({ service, route, networkName, multiNetwork, tlsContext }); // Result<labels, Issue[]>
+edge.explainLabels(input); // same labels, with the provenance of each one
+edge.validateRoute(route); // Issue[] against what acorn-caddy supports
+edge.containerLabels(); // labels of acorn-caddy itself: the wildcard sites
+```
+
+| Option            | Default          | Meaning                                                           |
+| ----------------- | ---------------- | ----------------------------------------------------------------- |
+| `containerName`   | `acorn-caddy`    | Edge container the runtime attaches to exposed networks           |
+| `dnsProvider`     | `none`           | DNS module and token acorn-caddy has; required by the DNS-01 ones |
+| `wildcardZones`   | `[]`             | Zones whose `*.<zone>` site is declared on acorn-caddy            |
+| `platformNetwork` | `acorn-platform` | Network shared by acorn-caddy and the API                         |
+
+## Labels per TLS strategy (spec 3.7)
+
+| Strategy         | Labels                                                                                                               |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `auto_http01`    | `caddy=<host>`, `caddy.reverse_proxy={{upstreams <port>}}`. On `*.localhost` Caddy issues from its internal CA (M1). |
+| `auto_dns01`     | the same, plus `caddy.tls.dns=cloudflare {env.CLOUDFLARE_API_TOKEN}`                                                 |
+| `wildcard_dns01` | `caddy=*.<zone>`, `caddy.@acorn_<hash>.host=<hosts>`, `caddy.handle=@acorn_<hash>`, `caddy.handle.reverse_proxy=...` |
+| `manual`         | refused with `UNSUPPORTED` until M5                                                                                  |
+| `off`            | `caddy=http://<host>`, `caddy.reverse_proxy=...`                                                                     |
+| `platform_only`  | like `off`; with `redirectTo`, a redirect to that host                                                               |
+
+- Hosts of one strategy without redirect share a site: `caddy=a.com, b.com`. As soon as a route
+  has more than one site, every site is indexed (`caddy_0`, `caddy_1`) in the order of its domains.
+- A redirect is its own site: `caddy_N=<host>`, `caddy_N.redir=https://<target>{uri} permanent`
+  (`302` when `redirectPermanent` is false). The scheme follows the target's strategy.
+- Basic auth: `caddy_N.basic_auth.<user>=<bcrypt hash>` on proxied sites only. The user must be
+  usable as a label key segment and the hash must be bcrypt.
+- `caddy_ingress_network=<network>` when the service is on several networks (`multiNetwork`).
+- Labels come sorted by key: the same route always gives the same labels.
+
+Values hold `{{upstreams}}` and bcrypt hashes with `$`: the Compose serializer must escape `$` as
+`$$`.
+
+## User labels (`customLabels`, owner decision Q11)
+
+- **Reserved**, `EDGE_LABEL_CONFLICT`: site addresses (`caddy`, `caddy_N`), `caddy_ingress_network`,
+  and any key going through `reverse_proxy`, `redir` or `tls*` (`caddy.tls.dns`,
+  `caddy_1.reverse_proxy.lb_policy`, `caddy.reverse_proxy_1`...).
+- **Refused as well**, because they would reach other tenants:
+  - a prefix the route does not generate (`caddy_7.email`): caddy-docker-proxy renders a block
+    without address as Caddy's global options (checked with caddy-docker-proxy 2.13.1);
+  - the shared wildcard site (`EDGE_LABEL_CONFLICT`);
+  - values with Go templates, `{env.*}`, `{$*}`, `{file.*}` or control characters
+    (`VALIDATION_ERROR`): caddy-docker-proxy renders values as templates with Sprig's `env`, so a
+    header could leak the Cloudflare token;
+  - keys outside `caddy` and `caddy_N` (`VALIDATION_ERROR`).
+- **Any other caddy key belongs to the user**: it is added, or replaces the generated value.
+  `explainLabels` traces it as `user` or `user-override`; generated labels are `generated`.
+
+## Wildcard spike (`wildcard_dns01`)
+
+Retained: the site `*.<zone>` and its `tls.dns` are labels of `acorn-caddy`
+(`deploy/edge/compose.cloudflare.yaml`, `edge.containerLabels()`). Each resource repeats the site
+address with its own host matcher and `handle`; caddy-docker-proxy merges sites with the same
+address across containers. The integration test checks the merge for two resources and a redirect,
+with `tls internal` standing in for `tls.dns` (Caddy 2.11.9, caddy-docker-proxy 2.13.1):
+
+```caddyfile
+*.client.neotamia.re {
+	@acorn_1a2b3c4d {
+		host web.client.neotamia.re
+	}
+	handle @acorn_1a2b3c4d {
+		reverse_proxy 10.0.3.4:80
+	}
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+	}
+}
+```
+
+Matcher names derive from a host, unique on the edge. The alternative, `auto_https prefer_wildcard`,
+is not retained: it is a global option, so it would change how every site of the edge gets its
+certificate.
+
+## acorn-caddy
+
+- Image: `deploy/caddy/Dockerfile`, xcaddy build of Caddy 2.11.9 with caddy-docker-proxy 2.13.1
+  and `caddy-dns/cloudflare` 0.2.4. Basic auth is built into Caddy. Extra modules (Tailscale) go
+  through `--build-arg EXTRA_MODULES="--with <module>@<version>"`. Published to GHCR by
+  `.github/workflows/caddy-image.yaml`; Docker Hub needs an account and a CI secret (owner).
+- Compose: `docker compose -f deploy/edge/compose.yaml up -d --build` starts the project
+  `ntacorn-edge` with the `acorn-platform` network, ports `127.0.0.1:${ACORN_EDGE_HTTP_PORT:-18481}`
+  and `127.0.0.1:${ACORN_EDGE_HTTPS_PORT:-18444}` (Nook owns 80 and 443), the Docker socket read-only
+  and the `caddy_data` and `caddy_config` volumes. `CADDY_INGRESS_NETWORKS` stays unset (NTA-80).
+- DNS-01: add `-f deploy/edge/compose.cloudflare.yaml` with `ACORN_EDGE_WILDCARD_ZONE` and
+  `ACORN_EDGE_CLOUDFLARE_TOKEN_FILE`; the entrypoint exports the token from the secret file.
+- Local test: `curl --resolve web-production-shop.ntacorn.localhost:18444:127.0.0.1 -k https://web-production-shop.ntacorn.localhost:18444/`.
+
+## Tests
+
+`bun run test:unit` covers every strategy, site grouping, redirects, basic auth, user labels and
+`caddy_ingress_network`. `bun run test:integration` builds the image (or uses
+`ACORN_CADDY_TEST_IMAGE`), starts a test `acorn-caddy` on random loopback ports and whoami
+containers, then removes everything carrying its random instance label. It is skipped without
+Docker or curl. Like the real edge, the test Caddy reads the labels of every container of the
+daemon; its hosts are unique to the run.

@@ -1,0 +1,47 @@
+# Standalone POC (NTA-17): acorn-caddy in front of sample apps, without NTAcorn. The labels are
+# those createCaddyEdge generates for auto_http01, a shared site, a redirect and plain HTTP.
+#   docker compose -f poc/caddy-edge/compose.yaml up -d --build
+name: ntacorn-poc-caddy-edge
+
+services:
+  caddy:
+    build:
+      context: ../../deploy/caddy
+    image: acorn-caddy:local
+    ports:
+      - "127.0.0.1:${POC_EDGE_HTTP_PORT:-18482}:80"
+      - "127.0.0.1:${POC_EDGE_HTTPS_PORT:-18445}:443"
+    environment:
+      # Only this POC's network: the edge then ignores the containers of other projects.
+      CADDY_INGRESS_NETWORKS: ntacorn-poc-caddy-edge
+    networks: [apps]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - caddy_data:/data
+
+  web:
+    image: traefik/whoami:v1.11.0@sha256:200689790a0a0ea48ca45992e0450bc26ccab5307375b41c84dfc4f2475937ab
+    command: ["--name", "web"]
+    networks: [apps]
+    labels:
+      caddy_0: web.poc.localhost, www.poc.localhost
+      caddy_0.reverse_proxy: "{{upstreams 80}}"
+      caddy_1: old.poc.localhost
+      caddy_1.redir: "https://web.poc.localhost{uri} permanent"
+
+  api:
+    image: traefik/whoami:v1.11.0@sha256:200689790a0a0ea48ca45992e0450bc26ccab5307375b41c84dfc4f2475937ab
+    command: ["--name", "api"]
+    networks: [apps]
+    labels:
+      caddy_0: api.poc.localhost
+      caddy_0.reverse_proxy: "{{upstreams 80}}"
+      caddy_1: http://plain.poc.localhost
+      caddy_1.reverse_proxy: "{{upstreams 80}}"
+
+networks:
+  apps:
+    name: ntacorn-poc-caddy-edge
+
+volumes:
+  caddy_data:

@@ -1,0 +1,18 @@
+# Overlay for the DNS-01 strategies (auto_dns01, wildcard_dns01) with Cloudflare:
+#   docker compose -f deploy/edge/compose.yaml -f deploy/edge/compose.cloudflare.yaml up -d
+# The token stays in a file outside the repository; the entrypoint exports it to Caddy only.
+# The wildcard site is declared here, on acorn-caddy; each resource adds a host matcher and a
+# `handle` to it, and caddy-docker-proxy merges both (see packages/edge/caddy/README.md).
+services:
+  acorn-caddy:
+    environment:
+      CLOUDFLARE_API_TOKEN_FILE: /run/secrets/cloudflare_api_token
+    secrets:
+      - cloudflare_api_token
+    labels:
+      caddy_0: "*.${ACORN_EDGE_WILDCARD_ZONE:?set the zone covered by wildcard_dns01}"
+      caddy_0.tls.dns: "cloudflare {env.CLOUDFLARE_API_TOKEN}"
+
+secrets:
+  cloudflare_api_token:
+    file: ${ACORN_EDGE_CLOUDFLARE_TOKEN_FILE:?set the path of the Cloudflare API token file}

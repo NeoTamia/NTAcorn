@@ -1,0 +1,89 @@
+name: acorn-caddy image
+
+# NTA-12: build, scan and publish acorn-caddy to GHCR. Docker Hub (neotamia/acorn-caddy) needs an
+# account and a CI secret, left to the owner.
+on:
+  pull_request:
+    branches: [dev, main]
+    paths: ["deploy/caddy/**", ".github/workflows/caddy-image.yaml"]
+  push:
+    branches: [main]
+    paths: ["deploy/caddy/**", ".github/workflows/caddy-image.yaml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: caddy-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    name: Build, scan and publish acorn-caddy
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - name: Compute image name and version
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          echo "name=ghcr.io/${REPOSITORY,,}-acorn-caddy" >> "$GITHUB_OUTPUT"
+          echo "caddy=$(sed -n 's/^ARG CADDY_VERSION=v//p' deploy/caddy/Dockerfile)" >> "$GITHUB_OUTPUT"
+      - name: Build scan candidate
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          cache-from: type=gha,scope=acorn-caddy
+          cache-to: type=gha,mode=max,scope=acorn-caddy
+          context: deploy/caddy
+          load: true
+          push: false
+          tags: ${{ steps.image.outputs.name }}:scan
+      - name: Check the modules
+        run: |
+          modules="$(docker run --rm --entrypoint caddy "${{ steps.image.outputs.name }}:scan" list-modules)"
+          grep -qx docker_proxy <<<"$modules"
+          grep -qx dns.providers.cloudflare <<<"$modules"
+      - name: Reject high or critical vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          exit-code: "1"
+          format: table
+          ignore-unfixed: true
+          image-ref: ${{ steps.image.outputs.name }}:scan
+          scanners: vuln,secret
+          severity: CRITICAL,HIGH
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish with SBOM and provenance
+        if: github.event_name != 'pull_request'
+        id: publish
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          cache-from: type=gha,scope=acorn-caddy
+          context: deploy/caddy
+          labels: |
+            org.opencontainers.image.version=${{ steps.image.outputs.caddy }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          platforms: linux/amd64
+          provenance: mode=max
+          push: true
+          sbom: true
+          tags: |
+            ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+            ${{ steps.image.outputs.name }}:${{ steps.image.outputs.caddy }}
+      - if: github.event_name != 'pull_request'
+        run: echo 'acorn-caddy=${{ steps.publish.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"

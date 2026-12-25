@@ -1,0 +1,215 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import {
+  acornLabels,
+  environmentNetworkName,
+  hex,
+  type DomainAttachment,
+  type EdgeLabelInput,
+  type EdgeRouteSpec,
+  type ResolvedTlsContext,
+} from "@neotamia/ntacorn-contracts";
+import { testIds, type TestIds } from "@neotamia/ntacorn-test-utils";
+import { createCaddyEdge, type CaddyEdge } from "@/index";
+import { labelInput } from "../fixtures";
+import { curl, docker, dockerAvailable, labelArgs, removeInstance, scratchDirectory, waitFor } from "./docker";
+
+// acorn-caddy in front of whoami containers, in `tls internal` on *.localhost (owner decision Q5).
+// Covers NTA-17 and NTA-63: routes change without restarting Caddy. Set ACORN_CADDY_TEST_IMAGE to
+// skip the image build.
+
+const WHOAMI = "traefik/whoami:v1.11.0@sha256:200689790a0a0ea48ca45992e0450bc26ccab5307375b41c84dfc4f2475937ab";
+const CADDY_IMAGE = process.env["ACORN_CADDY_TEST_IMAGE"] ?? "acorn-caddy:integration";
+const CADDY_CONTEXT = join(import.meta.dir, "../../../../../deploy/caddy");
+
+const ids: TestIds = testIds();
+const run = hex(ids.instanceId).slice(0, 8);
+const host = (name: string): string => `${name}-${run}.localhost`;
+const wildcardZone = `wild-${run}.localhost`;
+const caddyName = `acorn-it-${run}-caddy`;
+const network = environmentNetworkName(ids.environmentId);
+const scratch = scratchDirectory();
+let ports = { http: "", https: "" };
+let caFile = "";
+
+const networkLabels = acornLabels({ instanceId: ids.instanceId, kind: "network", projectId: ids.projectId });
+
+async function createNetwork(name: string): Promise<void> {
+  await docker("network", "create", ...labelArgs(networkLabels), name);
+}
+
+function routeLabels(
+  edge: CaddyEdge,
+  route: Partial<EdgeRouteSpec> & { domains: DomainAttachment[] },
+  tls: Partial<ResolvedTlsContext> = {},
+  multiNetwork = false
+): EdgeLabelInput & { labels: Record<string, string> } {
+  const input = { ...labelInput(route, tls, ids), multiNetwork };
+  const result = edge.labelsFor(input);
+  if (!result.ok) throw new Error(JSON.stringify(result.error));
+  return { ...input, labels: result.value };
+}
+
+/** Starts whoami with the service labels (acorn labels included) and the generated edge labels. */
+async function startWhoami(name: string, networks: string[], input: ReturnType<typeof routeLabels>): Promise<void> {
+  const [first, ...others] = networks;
+  if (!first) throw new Error("whoami needs a network");
+  await docker(
+    "create",
+    "--name",
+    `acorn-it-${run}-${name}`,
+    "--network",
+    first,
+    ...labelArgs({ ...input.service.labels, ...input.labels }),
+    WHOAMI,
+    "--name",
+    name
+  );
+  await Promise.all(others.map(other => docker("network", "connect", other, `acorn-it-${run}-${name}`)));
+  await docker("start", `acorn-it-${run}-${name}`);
+}
+
+const https = (name: string, path = "/") => curl(`https://${name}${path}`, ports.https, caFile);
+const http = (name: string, path = "/") => curl(`http://${name}${path}`, ports.http, caFile);
+const answersAs = (name: string) => (answer: { status: number; body: string }) =>
+  answer.status === 200 && answer.body.includes(`Name: ${name}`);
+
+async function caddyState(): Promise<string> {
+  return docker("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.RestartCount}}", caddyName);
+}
+
+describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () => {
+  const edge = createCaddyEdge();
+
+  beforeAll(async () => {
+    if (!process.env["ACORN_CADDY_TEST_IMAGE"]) await docker("build", "--quiet", "--tag", CADDY_IMAGE, CADDY_CONTEXT);
+    await createNetwork(network);
+    await docker(
+      "run",
+      "--detach",
+      "--name",
+      caddyName,
+      "--network",
+      network,
+      "--publish",
+      "127.0.0.1::80",
+      "--publish",
+      "127.0.0.1::443",
+      "--volume",
+      "/var/run/docker.sock:/var/run/docker.sock:ro",
+      ...labelArgs({
+        ...acornLabels({ instanceId: ids.instanceId, kind: "edge" }),
+        // Stand-in for the DNS-01 wildcard site of compose.cloudflare.yaml: same merge, internal CA.
+        caddy_0: `*.${wildcardZone}`,
+        "caddy_0.tls": "internal",
+      }),
+      CADDY_IMAGE
+    );
+    const port = async (inner: string) =>
+      (await docker("port", caddyName, inner)).split("\n")[0]?.split(":").at(-1) ?? "";
+    ports = { http: await port("80/tcp"), https: await port("443/tcp") };
+    // Caddy creates its internal root once a site uses `tls internal`: the wildcard site does.
+    const root = await waitFor(
+      () => docker("exec", caddyName, "cat", "/data/caddy/pki/authorities/local/root.crt").catch(() => ""),
+      value => value.includes("BEGIN CERTIFICATE")
+    );
+    caFile = scratch.write("root.crt", root);
+  }, 600_000);
+
+  afterAll(async () => {
+    await removeInstance(ids.instanceId);
+    scratch.remove();
+  }, 60_000);
+
+  test("routes two whoami over HTTPS with Caddy's internal CA", async () => {
+    await startWhoami("one", [network], routeLabels(edge, { domains: [{ host: host("one"), origin: "platform" }] }));
+    await startWhoami("two", [network], routeLabels(edge, { domains: [{ host: host("two"), origin: "platform" }] }));
+    expect((await waitFor(() => https(host("one")), answersAs("one"))).status).toBe(200);
+    expect((await waitFor(() => https(host("two")), answersAs("two"))).status).toBe(200);
+  }, 60_000);
+
+  test("adds and removes a container on a new network without restarting Caddy", async () => {
+    const before = await caddyState();
+    const other = environmentNetworkName(Bun.randomUUIDv7());
+    await createNetwork(other);
+    // What the runtime does for a new exposed environment: attach the edge, then start the service.
+    await docker("network", "connect", other, caddyName);
+    await startWhoami("three", [other], routeLabels(edge, { domains: [{ host: host("three"), origin: "platform" }] }));
+    await waitFor(() => https(host("three")), answersAs("three"));
+    await docker("rm", "--force", `acorn-it-${run}-three`);
+    await waitFor(
+      () => https(host("three")),
+      answer => answer.status !== 200
+    );
+    await docker("network", "disconnect", other, caddyName);
+    expect(await caddyState()).toBe(before);
+    expect((await https(host("one"))).status).toBe(200);
+  }, 60_000);
+
+  test("routes several hosts, a plain HTTP host and a redirect to the same container", async () => {
+    const isolated = environmentNetworkName(Bun.randomUUIDv7());
+    await createNetwork(isolated);
+    const input = routeLabels(
+      edge,
+      {
+        domains: [
+          { host: host("multi"), origin: "platform", primary: true },
+          { host: host("alias"), origin: "custom" },
+          { host: host("plain"), origin: "custom", tls: "off" },
+          { host: host("old"), origin: "custom", redirectTo: host("multi"), redirectPermanent: false },
+        ],
+      },
+      {},
+      true
+    );
+    expect(input.labels["caddy_0"]).toBe(`${host("multi")}, ${host("alias")}`);
+    expect(input.labels["caddy_ingress_network"]).toBe(network);
+    // Two networks, only one of them shared with Caddy: caddy_ingress_network picks it.
+    await startWhoami("multi", [network, isolated], input);
+    await waitFor(() => https(host("multi")), answersAs("multi"));
+    await waitFor(() => https(host("alias")), answersAs("multi"));
+    await waitFor(() => http(host("plain")), answersAs("multi"));
+    const redirect = await waitFor(
+      () => https(host("old"), "/path?q=1"),
+      answer => answer.status === 302
+    );
+    expect(redirect.location).toBe(`https://${host("multi")}/path?q=1`);
+  }, 60_000);
+
+  test("wildcard_dns01 resources join the wildcard site declared on acorn-caddy (spike)", async () => {
+    const wildcard = createCaddyEdge({ dnsProvider: "cloudflare", wildcardZones: [wildcardZone] });
+    const tls = { dnsProvider: "cloudflare" as const, wildcardZone };
+    const app = `app.${wildcardZone}`;
+    await startWhoami(
+      "app",
+      [network],
+      routeLabels(
+        wildcard,
+        {
+          tlsDefault: "wildcard_dns01",
+          domains: [
+            { host: app, origin: "platform" },
+            { host: `old.${wildcardZone}`, origin: "platform", redirectTo: app },
+          ],
+        },
+        tls
+      )
+    );
+    await startWhoami(
+      "api",
+      [network],
+      routeLabels(
+        wildcard,
+        { tlsDefault: "wildcard_dns01", domains: [{ host: `api.${wildcardZone}`, origin: "platform" }] },
+        tls
+      )
+    );
+    await waitFor(() => https(app), answersAs("app"));
+    await waitFor(() => https(`api.${wildcardZone}`), answersAs("api"));
+    const redirect = await waitFor(
+      () => https(`old.${wildcardZone}`),
+      answer => answer.status === 301
+    );
+    expect(redirect.location).toBe(`https://${app}/`);
+  }, 60_000);
+});
