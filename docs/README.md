@@ -525,3 +525,13 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     (`provider.request(events)`), and answers `success` for a commit without a CI state.
 74. **Repositories left to Q** are typed proxies that throw `NOT_IMPLEMENTED`, so `createRepositories`
     keeps its shape.
+
+### Found while merging lot P (GitHub provider)
+
+75. **App JWT**: `exp` is 9 min from now (10 min after the `iat` backdated by 60 s); `iss` is the App id as a string.
+76. **Clone token** (lot P): scoped to the linked repository only, read-only (`contents`, `metadata`), cached apart from the installation token.
+77. **GitHub error mapping**: 401 on the App JWT gives `GIT_APP_NOT_CONFIGURED`; 403, 404 or 422 on an installation call give `REPOSITORY_NOT_ACCESSIBLE`; 5xx, 429 after retries and network errors give `INTERNAL_ERROR` with `retryable: true` (the contract code `GIT_PROVIDER_UNAVAILABLE` now exists for it); a `Retry-After` above the cap (60 s) fails at once.
+78. **CI rule** (`src/ci.ts`): failure wins over pending, otherwise success; no CI at all is a success; `neutral` and `skipped` count as success, `stale`, `action_required` and a missing conclusion as failure; above 1000 check runs the state stays `pending`.
+79. **`readFile` paths** are relative to the repository root (the caller adds `link.path`); a 404 checks the repository to tell an absent file from an unreachable repository; a file above 1 MB is `UNSUPPORTED`. A pull request whose `head.repo` is null (deleted fork) counts as a fork.
+80. **Reporter**: `started` is idempotent and records `pending`; an update to the recorded state is skipped; `auto_inactive` keeps GitHub's default, so a success makes older deployments of the environment inactive.
+81. **Fake GitHub gaps** (lot P): scoped token requests, the `auto_merge`, `required_contexts` and `task` fields of deployments, request headers, rate-limit headers in `failNext` and check-run pagination are not modelled; those cases are covered by unit tests only.

@@ -50,6 +50,7 @@ export const ERROR_CODES = [
   "WEBHOOK_SIGNATURE_INVALID",
   "GIT_APP_NOT_CONFIGURED",
   "REPOSITORY_NOT_ACCESSIBLE",
+  "GIT_PROVIDER_UNAVAILABLE",
   "PREVIEW_LIMIT_REACHED",
   "PREVIEW_FORK_NOT_APPROVED",
   "TRIGGER_PATTERN_INVALID",
@@ -108,6 +109,7 @@ export const ERROR_DETAILS: Readonly<Record<ErrorCode, { title: string; status: 
   GIT_APP_NOT_CONFIGURED: { title: "No Git App is configured", status: 409 },
   /** No installation of the App gives access to the repository, or it was revoked. */
   REPOSITORY_NOT_ACCESSIBLE: { title: "Repository not accessible", status: 403 },
+  GIT_PROVIDER_UNAVAILABLE: { title: "Git provider unavailable", status: 503 },
   PREVIEW_LIMIT_REACHED: { title: "Too many preview environments", status: 409 },
   /** A pull request from a fork waits for `acorn preview approve` (I34). */
   PREVIEW_FORK_NOT_APPROVED: { title: "Preview of a fork not approved", status: 403 },
