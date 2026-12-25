@@ -46,6 +46,7 @@ Checks and tests:
 bun run check              # format, lint, deps, types, unit tests, builds
 bun run test:integration   # PostgreSQL, needs `docker compose up -d postgres`
 bun run test:e2e           # Playwright, needs Chromium (bunx playwright install chromium)
+bun run test:acceptance    # M1 acceptance on the local Docker engine, see docs/poc.md
 docker compose down        # stop the services (add --volumes to drop the data)
 ```
 
@@ -72,17 +73,17 @@ A lot only changes the files it owns. Root files (`package.json`, `bun.lock`, `t
 `docker/*`, `compose.yaml`, `compose.production.yaml`, `release-please-*`, existing workflows, the
 root `tsconfig.json`) belong to the integrator.
 
-| Lot                    | Owns                                                                                                                     | Provides                                                                                                    | Ready        | First step                                                                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A Compose emitter      | `packages/runtime/docker/src/emitter/**`, its `tests/unit/emitter/**` and `tests/fixtures/compose/**`                    | `createComposeEmitter()`, `serializeCompose()`, `ComposeFile` (already typed in `emitter/types.ts`)         | Yes          | Emit the exposed single-domain whoami spec from `makeDeploymentSpec` with `createFakeEdge`, as the first golden fixture                                      |
-| B Docker runtime       | `packages/runtime/docker/src/{engine,network,compose,probe,adapter}/**`, `tests/{unit,integration}/runtime/**`           | `createDockerRuntime(options)`                                                                              | Yes          | Engine API client over the Unix socket (`fetch` with `unix`), then idempotent labelled networks; hand-written Compose fixtures until A merges                |
-| C Caddy edge           | `packages/edge/caddy/**`, `deploy/caddy/**`, `deploy/edge/**`, `poc/caddy-edge/**`, `.github/workflows/caddy-image.yaml` | `createCaddyEdge(options)`, the `acorn-caddy` image and its Compose file                                    | Yes          | `deploy/edge/compose.yaml` (Compose project `ntacorn-edge`, ports from `ACORN_EDGE_*` on 127.0.0.1, network `acorn-platform`), then labels for `auto_http01` |
-| D Builders and Git     | `packages/build/image/**`, `packages/build/dockerfile/**`, `packages/git/cli/**`, `tests/fixtures/sample-app/**`         | `createImageBuilder()`, `createDockerfileBuilder()`, `createGitCliFetcher()`                                | Yes          | The `sample-app` fixture, then the git fetcher on a local `file://` repository                                                                               |
-| E Configuration engine | `packages/project-config/**`                                                                                             | `parsePaasYaml`, `configFieldMeta`, `mergeConfig`, `resolveInheritance`, `deriveDeploymentSpec`, `specHash` | Yes          | `parsePaasYaml` on `Bun.YAML` and `parseWith(PaasConfigV1Schema, validatePaasConfig, ...)`, with line numbers                                                |
-| F API control plane    | `apps/api/**`, `packages/database/src/repositories/**` (and the schema and migrations), `.env.example`                   | Repositories, route handlers, `DeploymentContextPort`, Redis `DeploymentQueue`, worker                      | Yes          | Implement `createRepositories` (`projects.create` with its `production` environment, I2), then the project and environment routes                            |
-| G CLI `acorn`          | `apps/cli/**`                                                                                                            | `acorn` commands                                                                                            | Yes          | `acorn login` and `~/.acorn/config` (mode 0600), then `acorn project create\|list` on `createApiClient(url, { token })`                                      |
-| H Web (optional)       | `apps/web/**`                                                                                                            | Read-only UI                                                                                                | Yes          | Token entry (sessionStorage) and the project list through `useApi()`                                                                                         |
-| I Acceptance           | `tests/poc/**`, `compose.production.yaml`, `deploy/production.env.example`, `docs/poc.md`                                | M1 acceptance script                                                                                        | After A to G | Wire the real implementations in `bootstrap.ts` with F                                                                                                       |
+| Lot                    | Owns                                                                                                                     | Provides                                                                                                    | Ready | First step                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A Compose emitter      | `packages/runtime/docker/src/emitter/**`, its `tests/unit/emitter/**` and `tests/fixtures/compose/**`                    | `createComposeEmitter()`, `serializeCompose()`, `ComposeFile` (already typed in `emitter/types.ts`)         | Yes   | Emit the exposed single-domain whoami spec from `makeDeploymentSpec` with `createFakeEdge`, as the first golden fixture                                      |
+| B Docker runtime       | `packages/runtime/docker/src/{engine,network,compose,probe,adapter}/**`, `tests/{unit,integration}/runtime/**`           | `createDockerRuntime(options)`                                                                              | Yes   | Engine API client over the Unix socket (`fetch` with `unix`), then idempotent labelled networks; hand-written Compose fixtures until A merges                |
+| C Caddy edge           | `packages/edge/caddy/**`, `deploy/caddy/**`, `deploy/edge/**`, `poc/caddy-edge/**`, `.github/workflows/caddy-image.yaml` | `createCaddyEdge(options)`, the `acorn-caddy` image and its Compose file                                    | Yes   | `deploy/edge/compose.yaml` (Compose project `ntacorn-edge`, ports from `ACORN_EDGE_*` on 127.0.0.1, network `acorn-platform`), then labels for `auto_http01` |
+| D Builders and Git     | `packages/build/image/**`, `packages/build/dockerfile/**`, `packages/git/cli/**`, `tests/fixtures/sample-app/**`         | `createImageBuilder()`, `createDockerfileBuilder()`, `createGitCliFetcher()`                                | Yes   | The `sample-app` fixture, then the git fetcher on a local `file://` repository                                                                               |
+| E Configuration engine | `packages/project-config/**`                                                                                             | `parsePaasYaml`, `configFieldMeta`, `mergeConfig`, `resolveInheritance`, `deriveDeploymentSpec`, `specHash` | Yes   | `parsePaasYaml` on `Bun.YAML` and `parseWith(PaasConfigV1Schema, validatePaasConfig, ...)`, with line numbers                                                |
+| F API control plane    | `apps/api/**`, `packages/database/src/repositories/**` (and the schema and migrations), `.env.example`                   | Repositories, route handlers, `DeploymentContextPort`, Redis `DeploymentQueue`, worker                      | Yes   | Implement `createRepositories` (`projects.create` with its `production` environment, I2), then the project and environment routes                            |
+| G CLI `acorn`          | `apps/cli/**`                                                                                                            | `acorn` commands                                                                                            | Yes   | `acorn login` and `~/.acorn/config` (mode 0600), then `acorn project create\|list` on `createApiClient(url, { token })`                                      |
+| H Web (optional)       | `apps/web/**`                                                                                                            | Read-only UI                                                                                                | Yes   | Token entry (sessionStorage) and the project list through `useApi()`                                                                                         |
+| I Acceptance           | `tests/poc/**`, `compose.production.yaml`, `deploy/production.env.example`, `docs/poc.md`                                | M1 acceptance script (`bun run test:acceptance`, [docs/poc.md](poc.md))                                     | Done  | Run `bun run test:acceptance`                                                                                                                                |
 
 Suggested merge order: E, A, C, D, then B, F, G, H.
 
@@ -158,8 +159,8 @@ Suggested merge order: E, A, C, D, then B, F, G, H.
 6. **`parseWith` fills defaults with its own `applyDefaults`**: `Value.Default` of TypeBox 1.4.12
    skips the values of a `Record` and throws on a `Record` with `additionalProperties: false`.
 7. **Hostnames** need at least two labels (`localhost` alone is refused).
-8. **`bootstrap()` is not called by `index.ts` yet**: it needs the `instanceId` from the instance
-   settings repository, which lot F implements. A unit test covers it meanwhile.
+8. **`bootstrap()` is called by `index.ts`** once the instance settings give the `instanceId`
+   (lot F); lot I passes it `ACORN_EDGE_CONTAINER` and the test-only `ACORN_GIT_ALLOW_FILE_URLS`.
 9. **`StaticTokenAuthenticator` is already implemented** (listed under lot F): a token of at least
    32 characters from `ACORN_ADMIN_TOKEN` or `ACORN_ADMIN_TOKEN_FILE`, compared in constant time; no
    token means every `/api/v1` request is refused.
@@ -168,8 +169,41 @@ Suggested merge order: E, A, C, D, then B, F, G, H.
     environment is listed under it).
 11. **Caddy is not a service of the root `compose.yaml`**: `acorn-caddy` is a custom image owned by
     lot C in `deploy/edge/compose.yaml`; the socle only reserves its port variables.
-12. **The API image** installs Debian's `docker-cli`, `docker-compose` and `git` (Docker 26.1,
-    Compose 2.26) for the in-process `LocalAgent`.
+12. **The API image** installs Debian's `docker-cli`, `docker-compose`, `docker-buildx` and `git`
+    (Docker 26.1, Compose 2.26, Buildx 0.13) for the in-process `LocalAgent`, and creates
+    `/var/lib/acorn` for the worker state volume of `compose.production.yaml`.
 13. **Release Please** lists every M1 package as a component, libraries included, so no lot edits it.
 14. **The template todo UI is gone**: `apps/web` shows a placeholder home page and its e2e test only
     checks it.
+
+### Found during the M1 integration (lot I)
+
+Fixed in `lot/i-integration-m1`, see [docs/poc.md](poc.md) for the acceptance run:
+
+15. **The Compose wrapper sent JSON**: `$` reached Compose interpolation unescaped. It now applies
+    the YAML of `serializeCompose`, which doubles every `$`.
+16. **Pending changes were always reported for a resource with a `paas.yaml`**: the effective
+    configuration view resolved without the file. It now rebuilds the file fields from the active
+    deployment's effective configuration (`paasFromEffectiveConfig`).
+17. **`sourceRef.commitSha` is never written** by the pipeline: the view and a rollback (which skips
+    the fetch step and so lost `ACORN_GIT_SHA`) now read the commit from the spec (`gitShaOf`).
+18. **CLI commands added for the acceptance**: `project update --network-scope`, `resource create
+--volume`, `resource delete` and `config <resource>` (effective configuration and pending changes).
+19. **CI**: the integration job gets the Redis service the API integration tests require
+    (`TEST_REDIS_URL`), and a `M1 acceptance` job runs `bun run test:acceptance --skip-checks`.
+
+Left open, to turn into tickets:
+
+20. **`process.ts` is duplicated** in `build/image`, `build/dockerfile` and `git/cli` (identical
+    files). Sharing it needs a new workspace (Dockerfiles, Compose volumes, Release Please) or an
+    import between implementation packages, which the dependency graph of spec 4.3 forbids.
+21. **`RuntimeAdapter.reconcile` is never called** (spec 4.4, lot B: at start). The API has no
+    repository method listing every active deployment to build the `DesiredRuntimeState`, and an
+    incomplete state would remove Compose projects that should run.
+22. **`DeploymentContext` has no linked resources** (`ResourceSpec.bindings`, reported by lot E):
+    none of the M1 criteria needs them; the schema stays declared only.
+23. **Certificate status stays `pending`**: nothing updates `DomainAttachment` certificate metadata
+    from Caddy, so `acorn domain list` never shows `active`.
+24. **`activeSpecHash` disappears during a `recreate` deployment**: the previous deployment is
+    superseded when the runtime starts, so `pendingChanges` is true until the new one is active.
+25. **The ACME run on a public host is not automated** (Q5): `docs/poc.md` describes the manual run.

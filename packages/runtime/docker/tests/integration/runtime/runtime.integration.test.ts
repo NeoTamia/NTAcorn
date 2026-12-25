@@ -15,7 +15,7 @@ import { createEngineClient, type EngineClient } from "@/engine";
 import { PROBE_IMAGE, createProbeRunner, probeCommand, probeOutcome } from "@/probe";
 import { fixtureEmitter } from "../../unit/runtime/support/compose";
 import { recordingContext, refOf, whoamiSpec } from "../../unit/runtime/support/specs";
-import { createFakeEdge, testIds } from "../../unit/runtime/support/test-utils";
+import { createFakeEdge, testIds } from "@neotamia/ntacorn-test-utils";
 
 // Real Docker daemon, shared with the other lots: a random instanceId, a private edge container,
 // nothing published on the host, and everything carrying the instance label removed in afterAll.

@@ -34,6 +34,8 @@ export interface PlatformOptions {
   stateDir: string;
   dockerSocket?: string | undefined;
   edgeContainer?: string | undefined;
+  /** Test only: lets the git fetcher clone file:// repositories (ACORN_GIT_ALLOW_FILE_URLS). */
+  allowFileGitUrls?: boolean | undefined;
   store: DeploymentStore;
   context: DeploymentContextPort;
   workspace?: WorkspacePort | undefined;
@@ -74,7 +76,7 @@ export function bootstrap(options: PlatformOptions): Platform {
   builders.register("dockerfile", createDockerfileBuilder({ stateDir: options.stateDir }));
 
   const fetchers = createRegistry<SourceFetcher>("fetchers");
-  fetchers.register("git", createGitCliFetcher());
+  fetchers.register("git", createGitCliFetcher({ allowFileUrls: options.allowFileGitUrls }));
 
   const agent = createLocalAgent(runtimes.get("docker"));
   const pipeline = createDeploymentPipeline({

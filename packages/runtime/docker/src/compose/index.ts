@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { AcornError } from "@neotamia/ntacorn-contracts";
 import { DEFAULT_DOCKER_SOCKET } from "../engine";
+import { serializeCompose } from "../emitter/serialize";
 import type { ComposeFile } from "../emitter/types";
 
 // `docker compose` wrapper (Q4): the runtime applies a project with
@@ -31,11 +32,11 @@ const PULL_FAILURE =
   /pull access denied|manifest unknown|manifest for .* not found|repository does not exist|failed to resolve reference|no matching manifest/i;
 
 /**
- * The file is sent as JSON, which is valid YAML: the Compose CLI reads it as is and the bytes stay
- * those of the emitted object.
+ * The file goes through `serializeCompose` (lot A): sorted keys, and every `$` written `$$` so that
+ * Compose interpolation gives back the emitted values (bcrypt hashes, variables with a `$`).
  */
 export function composeDocument(file: ComposeFile): string {
-  return `${JSON.stringify(file, null, 2)}\n`;
+  return serializeCompose(file);
 }
 
 async function pipeLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {

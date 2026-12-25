@@ -2,8 +2,16 @@ import { version } from "../package.json";
 import { parseCommandArgs, splitCommand } from "./args";
 import { deploy, logs, rollback, status } from "./commands/deployments";
 import { login } from "./commands/login";
-import { envCreate, envList, projectCreate, projectList } from "./commands/projects";
-import { domainAdd, domainList, resourceCreate, varList, varSet } from "./commands/resources";
+import { envCreate, envList, projectCreate, projectList, projectUpdate } from "./commands/projects";
+import {
+  domainAdd,
+  domainList,
+  resourceConfig,
+  resourceCreate,
+  resourceDelete,
+  varList,
+  varSet,
+} from "./commands/resources";
 import { validate } from "./commands/validate";
 import { createContext, type Command, type Io } from "./context";
 import { describeError } from "./errors";
@@ -12,9 +20,12 @@ export const COMMANDS: readonly Command[] = [
   login,
   projectCreate,
   projectList,
+  projectUpdate,
   envCreate,
   envList,
   resourceCreate,
+  resourceDelete,
+  resourceConfig,
   domainAdd,
   domainList,
   varSet,

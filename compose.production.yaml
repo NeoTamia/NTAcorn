@@ -1,5 +1,9 @@
 name: ntacorn-production
 
+# Single-host NTAcorn (M1, NTA-35 preview): the API with its deployment worker, PostgreSQL and
+# Redis, behind acorn-caddy. Start the edge first: it creates the acorn-platform network this file
+# joins (docker compose -f deploy/edge/compose.yaml up -d). See deploy/README.md and docs/poc.md.
+
 x-runtime: &runtime
   init: true
   restart: unless-stopped
@@ -36,6 +40,22 @@ services:
     mem_limit: 1g
     cpus: 1.5
 
+  # Deployment queue (Q2). Only the API reaches it, on the internal data network; PostgreSQL stays
+  # the source of truth, so the queue keeps no data on disk.
+  redis:
+    image: redis:8.12.2-trixie@sha256:1a83f8503a70bf0197c8a1dbf96a12ade5954714e9170955cc6e9159431b7a71
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+
   api:
     <<: *runtime
     image: ${IMAGE_REGISTRY:-ghcr.io/neotamia}/ntacorn-api@${API_IMAGE_DIGEST:?set API_IMAGE_DIGEST}
@@ -44,16 +64,41 @@ services:
       API_PORT: 8080
       CORS_ORIGINS: ${CORS_ORIGINS:?set CORS_ORIGINS}
       DATABASE_URL_FILE: /run/secrets/database_url
+      REDIS_URL: redis://redis:6379
+      ACORN_ADMIN_TOKEN_FILE: /run/secrets/admin_token
+      ACORN_SECRET_KEY_FILE: /run/secrets/secret_key
+      ACORN_BASE_DOMAIN: ${ACORN_BASE_DOMAIN:?set ACORN_BASE_DOMAIN}
+      ACORN_EDGE_CONTAINER: ${ACORN_EDGE_CONTAINER:-acorn-caddy}
+      ACORN_DEPLOY_CONCURRENCY: ${ACORN_DEPLOY_CONCURRENCY:-2}
+      ACORN_STATE_DIR: /var/lib/acorn
+      # The Docker CLI (compose, buildx) keeps its configuration under the writable state volume.
+      DOCKER_CONFIG: /var/lib/acorn/docker
       NODE_ENV: production
     secrets:
       - database_url
+      - admin_token
+      - secret_key
+    # The LocalAgent (M1) drives the host's Docker engine: the socket is root-equivalent access,
+    # accepted for the single-host POC and moved to the agent in M2. The bun user joins the group
+    # that owns the socket on the host (stat -c %g /var/run/docker.sock).
+    group_add:
+      - ${DOCKER_GID:?set DOCKER_GID}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - acorn-state:/var/lib/acorn
+    labels:
+      # Routed by acorn-caddy over acorn-platform, like any exposed resource.
+      caddy: ${ACORN_API_HOST:?set ACORN_API_HOST}
+      caddy.reverse_proxy: "{{upstreams 8080}}"
     expose:
       - "8080"
     networks:
       - data
-      - edge
+      - acorn-platform
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://localhost:8080/ready"]
@@ -61,7 +106,7 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
-    mem_limit: 512m
+    mem_limit: 1g
     cpus: 1
 
   web:
@@ -72,10 +117,13 @@ services:
       NITRO_PORT: 3000
       NUXT_API_BASE_URL: http://api:8080
       NUXT_PUBLIC_API_BASE_URL: ${NUXT_PUBLIC_API_BASE_URL:?set NUXT_PUBLIC_API_BASE_URL}
+    labels:
+      caddy: ${ACORN_WEB_HOST:?set ACORN_WEB_HOST}
+      caddy.reverse_proxy: "{{upstreams 3000}}"
     expose:
       - "3000"
     networks:
-      - edge
+      - acorn-platform
     depends_on:
       api:
         condition: service_healthy
@@ -91,13 +139,22 @@ services:
 networks:
   data:
     internal: true
-  edge:
+  # Created by deploy/edge/compose.yaml with acorn-caddy.
+  acorn-platform:
+    name: acorn-platform
+    external: true
 
 volumes:
   postgres-data:
+  # Clones, build logs and Compose working directories of the worker.
+  acorn-state:
 
 secrets:
   database_url:
     file: ./deploy/secrets/database_url
   postgres_password:
     file: ./deploy/secrets/postgres_password
+  admin_token:
+    file: ./deploy/secrets/admin_token
+  secret_key:
+    file: ./deploy/secrets/secret_key
