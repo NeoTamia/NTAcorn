@@ -12,6 +12,7 @@ ARG EXTRA_MODULES=""
 # Dependencies raised above what the modules require, to clear fixed HIGH vulnerabilities that the
 # image scan rejects. Drop an entry once the modules require that version themselves.
 ARG KLAUSPOST_COMPRESS_VERSION=v1.20.2
+ARG GOLANG_X_NET_VERSION=v0.64.0
 
 # basic_auth is built into Caddy: no extra security module is needed.
 # EXTRA_MODULES is split on purpose: it holds zero or more `--with <module>` pairs.
@@ -21,11 +22,12 @@ RUN xcaddy build "${CADDY_VERSION}" \
       --with "github.com/lucaslorentz/caddy-docker-proxy/v2@${CADDY_DOCKER_PROXY_VERSION}" \
       --with "github.com/caddy-dns/cloudflare@${CADDY_DNS_CLOUDFLARE_VERSION}" \
       --replace "github.com/klauspost/compress=github.com/klauspost/compress@${KLAUSPOST_COMPRESS_VERSION}" \
+      --replace "golang.org/x/net=golang.org/x/net@${GOLANG_X_NET_VERSION}" \
       ${EXTRA_MODULES} \
   && /usr/bin/caddy list-modules | grep -q '^docker_proxy$' \
   && /usr/bin/caddy list-modules | grep -q '^dns.providers.cloudflare$'
 
-FROM caddy:2.11.9-alpine@sha256:0bbb055bda6793c999bde78b1b5ce3e89f829fb031af2cf50056ea1246559fee
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
 # Alpine fixes (busybox and others) land before the next caddy image: take them at build time.
 RUN apk upgrade --no-cache

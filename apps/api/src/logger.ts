@@ -18,6 +18,17 @@ interface LogFields {
   task?: string;
   count?: number;
   concurrency?: number;
+  /** Reconcile at start (NTA-82): names derive from ids, counts summarize the report. */
+  runtimeProject?: string;
+  network?: string;
+  reason?: string;
+  partial?: boolean;
+  networksCreated?: number;
+  networksRemoved?: number;
+  edgeAttached?: number;
+  edgeDetached?: number;
+  orphanProjectsRemoved?: number;
+  errors?: number;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.

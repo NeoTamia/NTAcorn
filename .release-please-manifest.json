@@ -10,6 +10,7 @@
   "packages/database": "0.0.0",
   "packages/edge/caddy": "0.0.0",
   "packages/git/cli": "0.0.0",
+  "packages/process": "0.0.0",
   "packages/project-config": "0.0.0",
   "packages/runtime/docker": "0.0.0"
 }

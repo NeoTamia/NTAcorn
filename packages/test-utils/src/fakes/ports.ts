@@ -86,6 +86,7 @@ export interface FakeAgent extends AgentClient {
   behaviour: Behaviour<ApplyResult & VerifyResult>;
   /** Desired states received by reconcile. */
   reconciled: DesiredRuntimeState[];
+  /** What the next reconcile calls do. */
   reconcileBehaviour: Behaviour<ReconcileReport>;
   /** Build requests received, with the credential the caller passed (tests only). */
   builds: { request: BuildRequest; credential?: string | undefined }[];

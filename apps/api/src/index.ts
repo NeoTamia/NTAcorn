@@ -8,6 +8,7 @@ import {
 } from "@neotamia/ntacorn-database";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
+import { reconcileAtStart } from "./agent/reconcile";
 import { createStaticTokenAuthenticator } from "./auth/static-token";
 import { bootstrap } from "./bootstrap";
 import { createControlPlane, createDeploymentContextPort } from "./control-plane";
@@ -84,12 +85,26 @@ const app = createApp({
 });
 
 let worker: DeploymentWorker | undefined;
+const starting = new AbortController();
+let stopping = false;
+// Registered before the start-up reconcile, which may take a while: a signal stops it too.
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
 try {
   // Elysia 2 compiles routes asynchronously and calls back only once the server is listening.
   app.listen({ hostname: env.host, port: env.port }, () =>
     log("info", "server.started", { host: env.host, port: env.port, instanceId: instance.instanceId })
   );
-  if (queue) {
+  // Before the worker takes deployments: a project it starts applying would look orphan to a
+  // reconcile that read the desired state earlier. A reconcile failure is logged, never fatal.
+  await reconcileAtStart({
+    pipeline: platform.pipeline,
+    repositories,
+    agent: platform.agent,
+    instanceId: instance.instanceId,
+    signal: starting.signal,
+  });
+  if (queue && !stopping) {
     worker = createDeploymentWorker({
       pipeline: platform.pipeline,
       store,
@@ -105,10 +120,10 @@ try {
   process.exit(1);
 }
 
-let stopping = false;
 async function shutdown(): Promise<void> {
   if (stopping) return;
   stopping = true;
+  starting.abort();
   const deadline = setTimeout(() => process.exit(1), 25_000);
   deadline.unref();
   try {
@@ -127,6 +142,3 @@ async function shutdown(): Promise<void> {
   // `bun --watch` keeps the process alive after its event loop drains.
   process.exit();
 }
-
-process.once("SIGINT", shutdown);
-process.once("SIGTERM", shutdown);

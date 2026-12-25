@@ -147,6 +147,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@neotamia/ntacorn-contracts": "workspace:*",
+        "@neotamia/ntacorn-process": "workspace:*",
       },
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
@@ -159,6 +160,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@neotamia/ntacorn-contracts": "workspace:*",
+        "@neotamia/ntacorn-process": "workspace:*",
       },
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
@@ -231,7 +233,17 @@
       "version": "0.0.0",
       "dependencies": {
         "@neotamia/ntacorn-contracts": "workspace:*",
+        "@neotamia/ntacorn-process": "workspace:*",
       },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/process": {
+      "name": "@neotamia/ntacorn-process",
+      "version": "0.0.0",
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
         "@types/bun": "catalog:",
@@ -560,6 +572,8 @@
     "@neotamia/ntacorn-edge-caddy": ["@neotamia/ntacorn-edge-caddy@workspace:packages/edge/caddy"],
 
     "@neotamia/ntacorn-git-cli": ["@neotamia/ntacorn-git-cli@workspace:packages/git/cli"],
+
+    "@neotamia/ntacorn-process": ["@neotamia/ntacorn-process@workspace:packages/process"],
 
     "@neotamia/ntacorn-project-config": ["@neotamia/ntacorn-project-config@workspace:packages/project-config"],
 

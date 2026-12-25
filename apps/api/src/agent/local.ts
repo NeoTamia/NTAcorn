@@ -2,7 +2,6 @@ import {
   AcornError,
   LOCAL_SERVER_ID,
   withServerLabels,
-  withServerState,
   type AgentClient,
   type Builder,
   type RuntimeAdapter,
@@ -17,7 +16,8 @@ export interface LocalAgentOptions {
 /**
  * In-process agent of the `local` server (Q3, M2-E): the control plane drives the local Docker engine
  * through the RuntimeAdapter. Remote servers get a RemoteAgent speaking the same AgentClient protocol
- * over mTLS (M2). Every object it creates carries the label of the local server (I25).
+ * over mTLS (M2). What it deploys carries the label of the local server (I25); objects without the
+ * label, such as networks a reconcile recreates, belong to the local server too (isOnServer).
  */
 export function createLocalAgent(runtime: RuntimeAdapter, { builders }: LocalAgentOptions = {}): AgentClient {
   return {
@@ -32,7 +32,7 @@ export function createLocalAgent(runtime: RuntimeAdapter, { builders }: LocalAge
     stop: ref => runtime.stop(ref),
     remove: (ref, options) => runtime.remove(ref, options),
     logs: (ref, options) => runtime.logs(ref, options),
-    reconcile: (desired, ctx) => runtime.reconcile(withServerState(desired, LOCAL_SERVER_ID), ctx),
+    reconcile: (desired, ctx) => runtime.reconcile(desired, ctx),
     async health() {
       return { ok: true, runtime: runtime.kind, serverId: LOCAL_SERVER_ID };
     },

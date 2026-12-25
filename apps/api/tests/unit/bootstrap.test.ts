@@ -62,6 +62,17 @@ describe("LocalAgent", () => {
     expect(await agent.health()).toEqual({ ok: true, runtime: "docker", serverId: LOCAL_SERVER_ID });
   });
 
+  test("passes reconcile to the runtime", async () => {
+    const runtime = createFakeRuntime();
+    const desired = { instanceId: testIds().instanceId, deployments: [], networks: [], partial: true };
+    const report = await createLocalAgent(runtime).reconcile(desired, {
+      signal: new AbortController().signal,
+      emit: () => undefined,
+    });
+    expect(report.errors).toEqual([]);
+    expect(runtime.reconciled).toEqual([desired]);
+  });
+
   test("labels what it applies with the local server, without changing the stored spec (I25)", async () => {
     const runtime = createFakeRuntime();
     const agent = createLocalAgent(runtime);
@@ -71,12 +82,6 @@ describe("LocalAgent", () => {
     expect(applied?.services[0]?.labels[LABELS.server]).toBe(LOCAL_SERVER_ID);
     expect(applied?.networks[0]?.labels[LABELS.server]).toBe(LOCAL_SERVER_ID);
     expect(spec.services[0]?.labels[LABELS.server]).toBeUndefined();
-    await agent.reconcile(
-      { instanceId: spec.instanceId, deployments: [spec], networks: [] },
-      { signal: new AbortController().signal, emit: () => undefined }
-    );
-    expect(runtime.reconciled[0]?.serverId).toBe(LOCAL_SERVER_ID);
-    expect(runtime.reconciled[0]?.deployments[0]?.services[0]?.labels[LABELS.server]).toBe(LOCAL_SERVER_ID);
   });
 
   test("builds with the local builders and refuses a type without one", async () => {

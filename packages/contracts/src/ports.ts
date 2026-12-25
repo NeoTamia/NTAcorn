@@ -122,6 +122,12 @@ export const DesiredRuntimeStateSchema = Type.Object(
     deployments: Type.Array(DeploymentSpecSchema),
     /** Network names that must exist, with the edge attached when `edge` is true. */
     networks: Type.Array(Type.Object({ name: Type.String(), edge: Type.Boolean() }, { additionalProperties: false })),
+    /**
+     * True when the control plane could not read every deployment it wants (invalid snapshot):
+     * reconcile then only repairs (networks, edge attachments) and removes nothing, since what
+     * looks orphan may be wanted.
+     */
+    partial: Type.Optional(Type.Boolean()),
     /** Server the state is for (M2): required by a remote agent, absent means the local server. */
     serverId: Type.Optional(IdSchema),
   },

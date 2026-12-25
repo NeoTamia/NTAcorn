@@ -21,6 +21,7 @@ import {
   type VolumeRetention,
   type VolumeSpec,
 } from "@neotamia/ntacorn-contracts";
+import { bindingVariables } from "./bindings";
 import { canonicalize } from "./hash";
 import { PREVIEW_URL_VARIABLE, isEdgeLabel, isReservedLabel } from "./resolve";
 import { clone, compareStrings } from "./tree";
@@ -88,7 +89,8 @@ function platformVariables(input: DeriveInput, url: string | undefined): EnvEntr
  * The only producer of DeploymentSpec (I16). Deterministic (I17): the same inputs give the same
  * spec, keys sorted, so the same specHash. One service named after the resource, on the network of
  * its scope; platform variables (ACORN_*, PREVIEW_URL in previews) override user variables of the
- * same name; edge present only for an exposed resource with domains (I10).
+ * same name; each binding adds `<PREFIX>_HOST` and `<PREFIX>_PORT` (NTA-83); edge present only
+ * for an exposed resource with domains (I10).
  */
 export function deriveDeploymentSpec(input: DeriveInput): DeploymentSpec {
   const { config, project, environment } = input;
@@ -110,8 +112,10 @@ export function deriveDeploymentSpec(input: DeriveInput): DeploymentSpec {
 
   const platform = platformVariables(input, primaryUrl(edge));
   const platformNames = new Set(platform.map(entry => entry.name));
+  // Binding variables never collide with user or platform ones: the resolve step refuses that.
   const env = [
     ...config.variables.filter(entry => !isReservedEnvKey(entry.name) && !platformNames.has(entry.name)),
+    ...(config.bindings ?? []).flatMap(bindingVariables),
     ...platform,
   ].toSorted((a, b) => compareStrings(a.name, b.name));
 

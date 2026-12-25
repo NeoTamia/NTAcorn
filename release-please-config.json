@@ -95,6 +95,10 @@
       "component": "git-cli",
       "release-type": "node"
     },
+    "packages/process": {
+      "component": "process",
+      "release-type": "node"
+    },
     "packages/project-config": {
       "component": "project-config",
       "release-type": "node"
