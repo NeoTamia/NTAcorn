@@ -166,6 +166,14 @@ export const gitAppRemove: Command = {
 
 type RepositoryRow = GitRepository & { installationId: number; account: string };
 
+/** Repositories of an installation, each with the installation it is reached through. */
+function rowsOf(installation: GitInstallation, repositories: readonly GitRepository[]): RepositoryRow[] {
+  const rows: RepositoryRow[] = [];
+  for (const repository of repositories)
+    rows.push({ ...repository, installationId: installation.installationId, account: installation.accountLogin });
+  return rows;
+}
+
 export const gitRepos: Command = {
   name: "git repos",
   usage: "acorn git repos [--installation <installation id|account>]",
@@ -178,28 +186,20 @@ export const gitRepos: Command = {
     const { items: installations } = await unwrap(client.api.v1.git.installations.get());
     let rows: RepositoryRow[];
     if (wanted === undefined) {
-      rows = installations.flatMap(installation =>
-        installation.repositories.map(repository => ({
-          ...repository,
-          installationId: installation.installationId,
-          account: installation.accountLogin,
-        }))
-      );
+      rows = installations.flatMap(installation => rowsOf(installation, installation.repositories));
     } else {
       const installation = installations.find(
         item => String(item.installationId) === wanted || item.accountLogin.toLowerCase() === wanted.toLowerCase()
       );
-      if (!installation)
+      if (!installation) {
+        const known = installations.map(item => `${item.accountLogin} (${item.installationId})`).join(", ");
         throw new CliError(
-          `No installation "${wanted}". ${installations.length > 0 ? `Known: ${installations.map(item => `${item.accountLogin} (${item.installationId})`).join(", ")}.` : "Install the App on GitHub first."}`
+          `No installation "${wanted}". ${known ? `Known: ${known}.` : "Install the App on GitHub first."}`
         );
+      }
       const installationId = String(installation.installationId);
       const { items } = await unwrap(client.api.v1.git.installations({ installationId }).repositories.get());
-      rows = items.map(repository => ({
-        ...repository,
-        installationId: installation.installationId,
-        account: installation.accountLogin,
-      }));
+      rows = rowsOf(installation, items);
     }
     rows.sort((a, b) => a.fullName.localeCompare(b.fullName));
     emit(context, rows, () =>
