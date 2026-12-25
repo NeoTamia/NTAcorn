@@ -1,0 +1,175 @@
+# NTAcorn developer guide
+
+NTAcorn is a self-hosted PaaS that deploys projects as Docker containers behind a Caddy edge. This
+guide covers the foundation (the "socle", steps S0 to S3 of the start-up spec) and how the parallel
+lots A to H build on it. The start-up spec (`ntacorn-spec.md`, kept outside the repository) remains
+the source of truth; the owner decisions at its top take precedence over the rest of it.
+
+## Running the project
+
+Prerequisites: Bun 1.5.0 (`mise install`), Docker with the Compose plugin, Git, and Nook for the
+local HTTPS URLs.
+
+```bash
+cp .env.example .env                 # loopback ports, no secret
+bun install --frozen-lockfile
+docker compose up -d postgres redis  # Compose project "ntacorn"
+bun run db:migrate
+bun run dev                          # https://api.ntacorn.localhost, https://web.ntacorn.localhost
+```
+
+Every container port is published on `127.0.0.1` only, on ports chosen away from the usual
+defaults because other local projects already use them. Override them in `.env`:
+
+| Service                                         | Variable                                        | Default      |
+| ----------------------------------------------- | ----------------------------------------------- | ------------ |
+| PostgreSQL (also its port inside the container) | `POSTGRES_HOST_PORT`                            | 55460        |
+| Redis                                           | `REDIS_HOST_PORT`                               | 56380        |
+| API in `docker compose up`                      | `API_HOST_PORT`                                 | 18480        |
+| Web in `docker compose up`                      | `WEB_HOST_PORT`                                 | 18430        |
+| `acorn-caddy`, HTTP and HTTPS (lot C)           | `ACORN_EDGE_HTTP_PORT`, `ACORN_EDGE_HTTPS_PORT` | 18481, 18444 |
+| Playwright servers                              | `E2E_API_PORT`, `E2E_WEB_PORT`                  | 18490, 18491 |
+
+Under Nook, the apps get `https://<app>.ntacorn.localhost` (`api`, `web`) whatever their port.
+
+The API refuses every `/api/v1` request until it has an administrator token. Generate one outside
+the repository and point the API at it:
+
+```bash
+mkdir -p ~/.config/ntacorn && openssl rand -hex 32 > ~/.config/ntacorn/admin-token
+echo "ACORN_ADMIN_TOKEN_FILE=$HOME/.config/ntacorn/admin-token" >> .env
+```
+
+Checks and tests:
+
+```bash
+bun run check              # format, lint, deps, types, unit tests, builds
+bun run test:integration   # PostgreSQL, needs `docker compose up -d postgres`
+bun run test:e2e           # Playwright, needs Chromium (bunx playwright install chromium)
+docker compose down        # stop the services (add --volumes to drop the data)
+```
+
+## What the socle provides
+
+| Step | Result                                                                                                                                                                                                                                                                          |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S0   | Nested workspaces (`packages/*/*`) and every M1 workspace with its scripts. Dockerfiles, Compose volumes, Release Please and the API image (Docker CLI, Compose plugin, git) are updated once for all of them, so the lots never touch these files. Redis is in `compose.yaml`. |
+| S1   | `packages/contracts`: domain model (NTA-79), `DeploymentSpec` and ports (NTA-60), TLS and domains (NTA-78), `paas.yaml` v1 (NTA-11), Docker naming and labels, events, error codes, API v1 bodies. See its [README](../packages/contracts/README.md).                           |
+| S2   | `packages/database`: schema of spec section 5, migration `20261224235712_initial_schema` with the snapshot immutability trigger (I6), `DeploymentStore` on PostgreSQL, repository signatures.                                                                                   |
+| S3   | `packages/core`: registries, typed event bus, deployment pipeline. `packages/test-utils`: fakes of every port. Typed stubs of every lot package. `apps/api`: `bootstrap.ts`, `LocalAgent`, admin token guard and every v1 route with its schemas, answering 501.                |
+
+The deployment pipeline (`packages/core/src/pipeline.ts`) is complete and tested with fakes. What is
+missing are the implementations behind its ports, which is exactly the work of the lots.
+
+```text
+claim (store) -> fetch (SourceFetcher, git only) -> resolve (project-config) -> build (Builder)
+  -> snapshot (project-config, store) -> apply + verify (AgentClient -> RuntimeAdapter) -> activate (store)
+```
+
+## Lots and file ownership
+
+A lot only changes the files it owns. Root files (`package.json`, `bun.lock`, `turbo.json`,
+`docker/*`, `compose.yaml`, `compose.production.yaml`, `release-please-*`, existing workflows, the
+root `tsconfig.json`) belong to the integrator.
+
+| Lot                    | Owns                                                                                                                     | Provides                                                                                                    | Ready        | First step                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A Compose emitter      | `packages/runtime/docker/src/emitter/**`, its `tests/unit/emitter/**` and `tests/fixtures/compose/**`                    | `createComposeEmitter()`, `serializeCompose()`, `ComposeFile` (already typed in `emitter/types.ts`)         | Yes          | Emit the exposed single-domain whoami spec from `makeDeploymentSpec` with `createFakeEdge`, as the first golden fixture                                      |
+| B Docker runtime       | `packages/runtime/docker/src/{engine,network,compose,probe,adapter}/**`, `tests/{unit,integration}/runtime/**`           | `createDockerRuntime(options)`                                                                              | Yes          | Engine API client over the Unix socket (`fetch` with `unix`), then idempotent labelled networks; hand-written Compose fixtures until A merges                |
+| C Caddy edge           | `packages/edge/caddy/**`, `deploy/caddy/**`, `deploy/edge/**`, `poc/caddy-edge/**`, `.github/workflows/caddy-image.yaml` | `createCaddyEdge(options)`, the `acorn-caddy` image and its Compose file                                    | Yes          | `deploy/edge/compose.yaml` (Compose project `ntacorn-edge`, ports from `ACORN_EDGE_*` on 127.0.0.1, network `acorn-platform`), then labels for `auto_http01` |
+| D Builders and Git     | `packages/build/image/**`, `packages/build/dockerfile/**`, `packages/git/cli/**`, `tests/fixtures/sample-app/**`         | `createImageBuilder()`, `createDockerfileBuilder()`, `createGitCliFetcher()`                                | Yes          | The `sample-app` fixture, then the git fetcher on a local `file://` repository                                                                               |
+| E Configuration engine | `packages/project-config/**`                                                                                             | `parsePaasYaml`, `configFieldMeta`, `mergeConfig`, `resolveInheritance`, `deriveDeploymentSpec`, `specHash` | Yes          | `parsePaasYaml` on `Bun.YAML` and `parseWith(PaasConfigV1Schema, validatePaasConfig, ...)`, with line numbers                                                |
+| F API control plane    | `apps/api/**`, `packages/database/src/repositories/**` (and the schema and migrations), `.env.example`                   | Repositories, route handlers, `DeploymentContextPort`, Redis `DeploymentQueue`, worker                      | Yes          | Implement `createRepositories` (`projects.create` with its `production` environment, I2), then the project and environment routes                            |
+| G CLI `acorn`          | `apps/cli/**`                                                                                                            | `acorn` commands                                                                                            | Yes          | `acorn login` and `~/.acorn/config` (mode 0600), then `acorn project create\|list` on `createApiClient(url, { token })`                                      |
+| H Web (optional)       | `apps/web/**`                                                                                                            | Read-only UI                                                                                                | Yes          | Token entry (sessionStorage) and the project list through `useApi()`                                                                                         |
+| I Acceptance           | `tests/poc/**`, `compose.production.yaml`, `deploy/production.env.example`, `docs/poc.md`                                | M1 acceptance script                                                                                        | After A to G | Wire the real implementations in `bootstrap.ts` with F                                                                                                       |
+
+Suggested merge order: E, A, C, D, then B, F, G, H.
+
+## How the lots work together
+
+- Branch `feature/<lot>-<topic>` from `dev`, open the pull request against `dev`, Conventional
+  Commits with the package as scope (`feat(runtime-docker): ...`). Before a pull request run
+  `bun run check` and, when the lot has some, `bun run test:integration`.
+- **Contracts are frozen.** A lot that needs a change opens a small additive `contracts:` pull
+  request (optional field, new union member, new code), merged before the lot's own pull request.
+  No rename or removal during the parallel phase.
+- **No new external dependency** without the owner's approval; the integrator then adds it to the
+  root catalog in a separate pull request (this avoids `bun.lock` conflicts). Everything M1 needs is
+  native to Bun: YAML (`Bun.YAML`), hashing (`Bun.CryptoHasher`), Redis (`Bun.RedisClient`), HTTP
+  over a Unix socket (`fetch` with `unix`), spawning (`Bun.spawn`), argument parsing (`util.parseArgs`).
+- Code against the ports in `packages/contracts/src/ports.ts`, never against another lot's package.
+  Only `apps/api/src/bootstrap.ts` imports implementations.
+- Test with `@neotamia/ntacorn-test-utils`: `makeContext`, `makeDeploymentSpec`, `createFakeEdge`,
+  `createFakeRuntime`, `createFakeAgent`, `createFakeBuilder`, `createFakeFetcher`,
+  `createMemoryDeploymentStore`, `createMemoryQueue`, `createFakeConfigEngine`. Add a fake there
+  rather than in a lot when two lots need it.
+- Docker integration tests use a random `instanceId`, remove everything carrying their label in
+  `afterAll`, and skip with `test.skipIf` when `docker info` fails, so lots A, B, C, D and I can run
+  them at the same time on one daemon.
+- Errors that cross a port are `AcornError` with a stable code; their message must be safe to show
+  (no token, no raw tool output). The pipeline stores any other error with a generic message.
+- Lots A and B share `packages/runtime/docker`: neither edits `src/index.ts` or `package.json`, and
+  a change to `src/emitter/types.ts` (owned by A) is announced to B.
+- Lot F may split into F1 (CRUD, domains, variables) and F2 (queue, worker, logs), F2 owning
+  `apps/api/src/worker/**` only.
+
+### Contracts between lots worth knowing
+
+- **Queue (Q2, Redis).** PostgreSQL stays the source of truth: `DeploymentStore.enqueue` allocates
+  the revision and inserts the `queued` row, then the API pushes `{ deploymentId, resourceId }` on
+  the Redis `DeploymentQueue`. A worker takes an entry, calls `pipeline.run(deploymentId, { owner })`
+  and requeues it with a delay on `not_claimed` while it is still `queued`. `store.listQueued` lets
+  the worker recover entries Redis lost. At start the worker calls `pipeline.recoverInterrupted()`.
+  Cancelling a `queued` deployment is a plain `store.transition`; cancelling a running one aborts
+  the `signal` given to `run` (through Redis pub/sub, for instance).
+- **Resource status.** The pipeline sets `deploying` when the runtime starts changing (`starting`),
+  then `running` or `failed`. A failure or a cancellation before that leaves the resource as it was,
+  since the previous deployment still runs.
+- **Verifying.** `AgentClient.deploy` applies then verifies; it emits the runtime event
+  `{ type: "step", data: { step: "verify" } }` between both so that the deployment shows `verifying`
+  during health checks (see `apps/api/src/agent/local.ts`).
+- **Rollback.** `store.enqueue({ trigger: "rollback", rollbackOf, artifact })`: the pipeline then
+  skips fetch and build and reuses the effective configuration of the deployment it rolls back to.
+- **Local TLS.** No dedicated strategy: Caddy issues certificates from its internal CA for
+  `*.localhost` hosts, so `auto_http01` behaves like `tls internal` in development.
+- **Dates on the wire.** The API client converts only `API_TIMESTAMP_KEYS` (contracts) to `Date`;
+  any new timestamp field of an API body must be added to that list.
+
+## Deviations from the spec (Écarts avec la spec)
+
+1. **Queue on Redis (owner decision Q2)**: the spec body describes a PostgreSQL queue. Redis only
+   dispatches ids (`DeploymentQueue` port); leases and statuses stay in PostgreSQL. `claim` is a
+   conditional `UPDATE` by id guarded by the partial unique index (I4) and by revision order, so
+   there is no `FOR UPDATE SKIP LOCKED`.
+2. **`packages/api-client` instead of `packages/sdk`** (owner decision Q10). It now depends on the
+   contracts and disables Eden's `parseDate` in favour of the `API_TIMESTAMP_KEYS` list.
+3. **Local ports**: see the table above (the spec suggests 8080 and 8443 for the edge). PostgreSQL
+   listens on 55460 inside its container too (`PGPORT`) so the devcontainer keeps working.
+4. **S0 stubs** got their typed public API in S3: their types come from the contracts written in S1.
+5. **Contract additions** beyond spec section 3: `Issue.severity` and `Issue.line`; codes
+   `DOMAIN_NOT_FOUND`, `UNSUPPORTED`, `DEPLOYMENT_STATE_CONFLICT`, `NOT_IMPLEMENTED`,
+   `INTERNAL_ERROR`; `AcornError`; `DeploymentStore`, `DeploymentQueue` and `DeploymentRecord`;
+   `RESOURCE_TRANSITIONS`; shapes of `SecretRef`, `GitSource`, `PreviewInfo` and `ResourceBinding`
+   (unspecified); data schemas of the port payloads for the M2 transport. The configuration engine
+   types (`DeploymentContext`, `ResolveInput`, `DeriveInput`...) live in `contracts/config.ts`, not in
+   project-config, so that `test-utils` depends on the contracts only (no workspace cycle). Shared
+   enumerations sit in `common.ts` to avoid import cycles between contract files.
+6. **`parseWith` fills defaults with its own `applyDefaults`**: `Value.Default` of TypeBox 1.4.12
+   skips the values of a `Record` and throws on a `Record` with `additionalProperties: false`.
+7. **Hostnames** need at least two labels (`localhost` alone is refused).
+8. **`bootstrap()` is not called by `index.ts` yet**: it needs the `instanceId` from the instance
+   settings repository, which lot F implements. A unit test covers it meanwhile.
+9. **`StaticTokenAuthenticator` is already implemented** (listed under lot F): a token of at least
+   32 characters from `ACORN_ADMIN_TOKEN` or `ACORN_ADMIN_TOKEN_FILE`, compared in constant time; no
+   token means every `/api/v1` request is refused.
+10. **API conventions chosen for the skeleton**: lists are `{ items: [...] }`; `DELETE` answers 202
+    (cleanup goes through the runtime); `POST /projects` returns the project (its `production`
+    environment is listed under it).
+11. **Caddy is not a service of the root `compose.yaml`**: `acorn-caddy` is a custom image owned by
+    lot C in `deploy/edge/compose.yaml`; the socle only reserves its port variables.
+12. **The API image** installs Debian's `docker-cli`, `docker-compose` and `git` (Docker 26.1,
+    Compose 2.26) for the in-process `LocalAgent`.
+13. **Release Please** lists every M1 package as a component, libraries included, so no lot edits it.
+14. **The template todo UI is gone**: `apps/web` shows a placeholder home page and its e2e test only
+    checks it.
