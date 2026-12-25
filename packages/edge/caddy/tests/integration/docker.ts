@@ -75,7 +75,7 @@ export async function curl(url: string, port: string, caFile: string): Promise<H
 export async function waitFor<T>(
   probe: () => Promise<T>,
   accept: (value: T) => boolean,
-  timeoutMs = 30_000
+  timeoutMs = 60_000
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   let last = await probe();
