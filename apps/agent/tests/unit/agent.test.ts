@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { stat, mkdtemp, rm } from "node:fs/promises";
+import { stat, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
@@ -161,7 +161,9 @@ describe.skipIf(!opensslAvailable)("agent", () => {
       code: "JOIN_TOKEN_INVALID",
     });
     expect(logLines.join("\n")).not.toContain(plane.token);
-    await expect(start({ ACORN_JOIN_TOKEN: undefined })).rejects.toThrow("ACORN_JOIN_TOKEN is required");
+    await expect(start({ ACORN_JOIN_TOKEN: undefined })).rejects.toThrow(
+      "ACORN_JOIN_TOKEN_FILE or ACORN_JOIN_TOKEN is required"
+    );
 
     plane.failWith = 503;
     setTimeout(() => (plane.failWith = undefined), 500);
@@ -323,5 +325,38 @@ describe("configuration", () => {
     await expect(loadAgentEnv({ ...base, ACORN_CONTROL_PLANE_URL: "ftp://api" })).rejects.toThrow(
       "ACORN_CONTROL_PLANE_URL"
     );
+  });
+
+  test("reads the join token from ACORN_JOIN_TOKEN_FILE first, without ever repeating it", async () => {
+    const base = { ACORN_AGENT_ENDPOINT: "https://node-2.example.test:7443" };
+    const dir = await mkdtemp(join(tmpdir(), "acorn-agent-token-"));
+    try {
+      const fromFile = "f".repeat(40);
+      const file = join(dir, "join-token");
+      await writeFile(file, `${fromFile}\n`, { mode: 0o600 });
+      // The file wins over the variable, and its trailing newline is dropped.
+      expect(
+        (await loadAgentEnv({ ...base, ACORN_JOIN_TOKEN: "e".repeat(40), ACORN_JOIN_TOKEN_FILE: file })).joinToken
+      ).toBe(fromFile);
+      expect((await loadAgentEnv({ ...base, ACORN_JOIN_TOKEN: "e".repeat(40) })).joinToken).toBe("e".repeat(40));
+      // An empty file (Compose mounts /dev/null without a token file) gives no token at all.
+      expect(
+        (await loadAgentEnv({ ...base, ACORN_JOIN_TOKEN: "e".repeat(40), ACORN_JOIN_TOKEN_FILE: "/dev/null" }))
+          .joinToken
+      ).toBeUndefined();
+      // An empty variable is unset, as Compose passes it.
+      expect((await loadAgentEnv({ ...base, ACORN_JOIN_TOKEN_FILE: "" })).joinToken).toBeUndefined();
+
+      const short = join(dir, "short");
+      await writeFile(short, "tiny-secret-value", { mode: 0o600 });
+      const refusal = loadAgentEnv({ ...base, ACORN_JOIN_TOKEN_FILE: short });
+      await expect(refusal).rejects.toThrow("32 to 256");
+      await expect(refusal).rejects.not.toThrow("tiny-secret-value");
+      await expect(loadAgentEnv({ ...base, ACORN_JOIN_TOKEN_FILE: join(dir, "missing") })).rejects.toThrow(
+        "ACORN_JOIN_TOKEN_FILE cannot be read"
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

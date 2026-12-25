@@ -12,7 +12,10 @@ export interface HostPort {
 export interface AgentEnv {
   /** ACORN_CONTROL_PLANE_URL: the API the agent joins. Needed on the first start only. */
   controlPlaneUrl: string | undefined;
-  /** ACORN_JOIN_TOKEN (or _FILE): first start only; the saved state makes it unnecessary afterwards. */
+  /**
+   * ACORN_JOIN_TOKEN_FILE, else ACORN_JOIN_TOKEN: first start only; the saved state makes it
+   * unnecessary afterwards.
+   */
   joinToken: string | undefined;
   /** ACORN_AGENT_ENDPOINT: public https URL of this agent, declared at join. */
   endpoint: string;
@@ -47,12 +50,20 @@ export function parseHostPort(value: string, name: string, defaultPort?: number,
   return { hostname, port };
 }
 
+/**
+ * A secret from `<name>_FILE`, which wins over `<name>`. The file is read once, here, and trimmed;
+ * an empty file gives no value. Errors name the variable, never the value.
+ */
 async function readSecret(source: EnvSource, name: string): Promise<string | undefined> {
-  const direct = source[name];
-  if (direct) return direct;
   const file = source[`${name}_FILE`];
-  if (!file) return undefined;
-  return (await Bun.file(file).text()).trim() || undefined;
+  if (!file) return source[name] || undefined;
+  let text: string;
+  try {
+    text = await Bun.file(file).text();
+  } catch {
+    throw new Error(`${name}_FILE cannot be read`);
+  }
+  return text.trim() || undefined;
 }
 
 /** Reads and validates the agent configuration. Error messages never repeat a secret value. */
@@ -70,7 +81,7 @@ export async function loadAgentEnv(source: EnvSource = process.env): Promise<Age
 
   const joinToken = await readSecret(source, "ACORN_JOIN_TOKEN");
   if (joinToken !== undefined && (joinToken.length < 32 || joinToken.length > 256))
-    throw new Error("ACORN_JOIN_TOKEN must hold 32 to 256 characters");
+    throw new Error("The join token (ACORN_JOIN_TOKEN or ACORN_JOIN_TOKEN_FILE) must hold 32 to 256 characters");
 
   const edgeContainer = source.ACORN_EDGE_CONTAINER || DEFAULT_EDGE_CONTAINER;
   // Port 0 picks a free port (tests).

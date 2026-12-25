@@ -24,17 +24,23 @@ ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=203.0.11
 docker compose -f deploy/agent/compose.yaml up -d
 ```
 
-| Variable                     | Default                      | Meaning                                                          |
-| ---------------------------- | ---------------------------- | ---------------------------------------------------------------- |
-| `ACORN_AGENT_ENDPOINT`       | required                     | `https://host:port` the control plane calls; its host is the SAN |
-| `ACORN_CONTROL_PLANE_URL`    | first start only             | API the agent joins (`http` or `https`)                          |
-| `ACORN_JOIN_TOKEN` (`_FILE`) | first start only             | One-time join token (I22); never logged nor stored               |
-| `ACORN_AGENT_LISTEN`         | `0.0.0.0:7443`               | mTLS listener, `host:port` or `[ipv6]:port`                      |
-| `ACORN_AGENT_STATE_DIR`      | `/var/lib/acorn`             | Identity, Compose projects, build clones                         |
-| `ACORN_DOCKER_SOCKET`        | `/var/run/docker.sock`       | Docker engine of the node                                        |
-| `ACORN_EDGE_CONTAINER`       | `acorn-caddy`                | Edge the runtime attaches to exposed networks                    |
-| `ACORN_EDGE_PROBE_ADDRESS`   | `<ACORN_EDGE_CONTAINER>:443` | HTTPS listener the certificate probes reach (M2-G)               |
-| `ACORN_GIT_ALLOW_FILE_URLS`  | `false`                      | Test only: lets builds clone `file://` repositories              |
+| Variable                    | Default                      | Meaning                                                          |
+| --------------------------- | ---------------------------- | ---------------------------------------------------------------- |
+| `ACORN_AGENT_ENDPOINT`      | required                     | `https://host:port` the control plane calls; its host is the SAN |
+| `ACORN_CONTROL_PLANE_URL`   | first start only             | API the agent joins (`http` or `https`)                          |
+| `ACORN_JOIN_TOKEN`          | first start only             | One-time join token (I22); never logged nor stored               |
+| `ACORN_JOIN_TOKEN_FILE`     | unset                        | File holding the token, read once at start; wins over the above  |
+| `ACORN_AGENT_LISTEN`        | `0.0.0.0:7443`               | mTLS listener, `host:port` or `[ipv6]:port`                      |
+| `ACORN_AGENT_STATE_DIR`     | `/var/lib/acorn`             | Identity, Compose projects, build clones                         |
+| `ACORN_DOCKER_SOCKET`       | `/var/run/docker.sock`       | Docker engine of the node                                        |
+| `ACORN_EDGE_CONTAINER`      | `acorn-caddy`                | Edge the runtime attaches to exposed networks                    |
+| `ACORN_EDGE_PROBE_ADDRESS`  | `<ACORN_EDGE_CONTAINER>:443` | HTTPS listener the certificate probes reach (M2-G)               |
+| `ACORN_GIT_ALLOW_FILE_URLS` | `false`                      | Test only: lets builds clone `file://` repositories              |
+
+With `ACORN_JOIN_TOKEN_FILE=<path on the node>`, `deploy/agent/compose.yaml` mounts that file as the
+secret `/run/secrets/acorn_join_token` and points the agent at it, so the token never shows in
+`docker inspect`. The mount keeps the file's owner and mode: make it readable by uid 1000, the
+image's `bun` user (`chown 1000`, mode 0600 or 0400). An empty file means no token.
 
 Compose only: `ACORN_AGENT_IMAGE`, `ACORN_AGENT_CONTAINER`, `ACORN_AGENT_PORT` (7443),
 `ACORN_CADDY_IMAGE`, `ACORN_EDGE_HTTP_PORT` (80), `ACORN_EDGE_HTTPS_PORT` (443),
