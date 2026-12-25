@@ -200,6 +200,79 @@ serverId)` stamps a spec as an agent applies it; the stored spec and its `specHa
 - **Timestamps.** `certificateExpiresAt` and `lastSeenAt` are in `API_TIMESTAMP_KEYS`. Port payloads
   (probes, health, operation events) carry ISO strings, like the M1 port payloads.
 
+## M3: Git and previews (foundation S5)
+
+The M3 spec (`ntacorn-m3-spec.md`, kept outside the repository) connects GitHub: one GitHub App per
+instance created through the manifest flow, repository links, branch and tag triggers behind a CI
+gate, pull request previews and the GitHub Deployments API. The foundation S5 (`lot/s5-m3-foundation`)
+froze its contracts and set up every file the parallel lots P, Q and R would otherwise all touch.
+
+| Area             | What S5 provides                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contracts        | `git.ts`: the entities of spec M3 2, `NormalizedGitEvent`, the `GitProvider`, `DeploymentStatusReporter` and `ExternalDeploymentStore` ports, `matchTriggerPattern` and `validateTriggerPattern`, the API bodies of spec M3 4. `GitSource.repositoryLinkId`, the `git_tag` trigger, `VariableProfileSchema`, `SourceFetchContext.credential`, the M3 bus events and error codes.         |
+| Database         | Migration `20261225191220_git_and_previews`: `git_apps`, `git_installations`, `repository_links`, `deploy_triggers`, `preview_policies`, `pending_triggers`, `external_deployments`, `webhook_deliveries`, `variables.profile`, the `git_tag` trigger. Repository signatures (`src/repositories/git.ts`); `webhookDeliveries` (I31) is implemented, the others answer `NOT_IMPLEMENTED`. |
+| Core             | `GitCredentialPort`: the pipeline asks it for the credential of a linked repository and passes it to the fetcher and to `agent.build`; the git-cli fetcher prefers it over a `credentialRef`.                                                                                                                                                                                            |
+| `apps/api`       | 501 routes of spec M3 4 (`control-plane/git.ts`), `POST /webhooks/github` (raw body, `parse: "arrayBuffer"`) and `GET /git/github/app/callback` outside the admin guard, `?profile=` on environment variables (`preview` answers 501).                                                                                                                                                   |
+| Workspaces       | `packages/git/github` (`@neotamia/ntacorn-git-github`): typed stubs of the client, App JWT, webhook signature and normalization, manifest flow, CI state, provider and reporter.                                                                                                                                                                                                         |
+| `test-utils`     | `createFakeGitProvider`, `createFakeStatusReporter`, `signWebhookBody`; the fake GitHub `createFakeGitHub({ port })` on the `@neotamia/ntacorn-test-utils/github` entry (see below).                                                                                                                                                                                                     |
+| Integrator files | Manifest of `packages/git/github` in both Dockerfiles, its `node_modules` volume in `compose.yaml`, its Release Please component (`git-github`). No new image.                                                                                                                                                                                                                           |
+
+### M3 lots and file ownership
+
+The root and integrator files stay the integrator's, and `packages/contracts` is frozen again:
+additions go through a small `contracts:` change. Ports and Compose projects follow spec M3 6.4 (P:
+fake GitHub on 18580 to 18584; Q: `ntacorn-lotq`, PostgreSQL 55530, Redis 56450, API 18590, fake
+GitHub 18591; R: E2E on 18600 and 18601).
+
+| Lot                     | Owns                                                                                              | Provides                                                                                                                                                                                                                                             | Ready                                                                           | First step                                                                                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P `packages/git/github` | `packages/git/github/**` (its recorded payload fixtures included)                                 | `createGitHubClient` (retries, token cache), `createAppJwt`, `verifyWebhookSignature`, `normalizeWebhook`, `buildAppManifest`, `manifestCreationUrl`, `convertManifestCode`, `combineCiStates`, `createGitHubProvider`, `createGitHubStatusReporter` | Yes, against `createFakeGitHub`                                                 | `createAppJwt` and `verifyWebhookSignature` with unit tests, then `GET /app` and `POST /app/installations/:id/access_tokens` on the fake GitHub                            |
+| Q API                   | `apps/api/**`, `packages/database/src/repositories/**`, the schema and migrations, `.env.example` | The routes of spec M3 4, the webhook queue, the trigger engine, the CI gate (events and 60 s poll), the preview lifecycle (template copy, TTL sweeper, limit), the reporter subscriber, `PREVIEW_URL`, the `preview` profile                         | Yes, with `createFakeGitProvider` and `createFakeStatusReporter` until P merges | `gitApps`, `gitInstallations`, `repositoryLinks` and `deployTriggers` repositories, then `POST /webhooks/github` on `webhookDeliveries.record` and `createFakeGitProvider` |
+| R CLI and web           | `apps/cli/**`, `apps/web/**`                                                                      | `acorn git app setup\|show\|remove`, `acorn git repos`, `acorn resource link`, `acorn trigger add\|list\|remove`, `acorn preview policy\|list\|approve\|destroy`, `acorn var set --profile preview`, read views                                      | Yes against the route types; the routes answer 501 until Q merges               | `acorn trigger add\|list\|remove` against `createApp` with a fake `git` service (see `apps/api/tests/unit/app.test.ts`)                                                    |
+
+Lot S (M3 acceptance) starts once P, Q and R are merged.
+
+### M3 contracts worth knowing
+
+- **Ids.** GitHub ids (App, installation, repository) are integers, stored as `bigint`.
+  `RepositoryLink.installationId` is the GitHub installation id, so a link alone mints its tokens;
+  path parameters carrying a GitHub id (`:installationId`, `:pr`) are digit strings.
+- **Secrets (M3-C).** The App private key, webhook secret and client secret, and the preview basic auth,
+  are encrypted with the existing `SecretCipher` (AES-256-GCM, `ACORN_SECRET_KEY_FILE`) and
+  `gitSecretContext(table, id, column)` as associated data. A check constraint refuses any value that
+  is not an `enc:v1:` ciphertext. `GitAppCredentials` is the decrypted form, for the provider only.
+- **Webhooks (I31).** Verify the HMAC of the raw bytes, then `webhookDeliveries.record`: true once per
+  delivery id within 7 days (an older id is new again), in one statement. `release` forgets a delivery
+  that could not be queued; `purge` deletes the old ones. A missing or bad signature answers 401
+  `WEBHOOK_SIGNATURE_INVALID`. `ping` and the ignored actions normalize to no event.
+- **Manifest callback.** GitHub redirects the browser to `GET /git/github/app/callback`, which carries no
+  admin token: the single-use `state` returned by `POST /git/github/app/manifest` authenticates it.
+- **Triggers.** `matchTriggerPattern(pattern, shortRefName(ref).name)`: `*` stops at `/`, `**` does not,
+  `?` is one character. A trigger deploys its resource's own environment (`environmentId`).
+- **Pending triggers.** Refs are full (`refs/heads/main`, `refs/tags/v1`, `refs/pull/3/head`); one row
+  per resource and ref, upserted (I35). `waitingFor` is `ci` or `approval` (a fork's pull request,
+  I34); `environmentId` for a branch or tag, `prNumber` for a preview.
+- **Previews.** `previewEnvironmentSlug(n)` is `pr-<n>`, the GitHub environment
+  `previewEnvironmentName(n)` is `preview/pr-<n>`; `platformHostname({ resource, environment: "pr-<n>",
+project, baseDomain })` already gives the M3-G host `<resource>-pr-<n>-<project>.<domain>`, with the
+  instance `previewDomain` as the preview base domain.
+- **Clone credential.** Give the pipeline a `GitCredentialPort` (`credentials`) backed by
+  `GitProvider.cloneCredential`; it is used only for a `GitSource` with a `repositoryLinkId`, kept in
+  memory and passed to the fetcher (`SourceFetchContext.credential`) and to `agent.build`.
+- **Reporter.** `createGitHubStatusReporter` persists through `ExternalDeploymentStore`, which
+  `externalDeployments` implements; its errors never fail a deployment.
+- **Variables.** `variables.profile` is `default` or `preview`, part of the scope key; a secret of the
+  `preview` profile has the suffix `#preview` in its associated data. The repository keeps to one
+  profile per scope and `resolve` reads `default` only until Q adds the overlay.
+- **Fake GitHub.** `createFakeGitHub({ port })` serves the REST API and the web pages on one origin
+  (`url`): manifest form and conversion, `GET /app` with an RS256 JWT, installations and their tokens
+  (`expireTokens`, `suspend`), `GET /installation/repositories`, repositories and `contents`, check runs
+  and combined status (`setCheckRun`, `setStatus`), Deployments and their statuses (`deployments()`,
+  `auto_inactive`), `failNext` (429 with Retry-After, 5xx), git repositories (`addRepository`,
+  `commit`, `tag`) cloned over `file://` (the git-cli fetcher needs `allowFileUrls`), `deliver` and
+  `redeliver` signed with the App webhook secret, and `payloads` builders.
+- **Timestamps.** `suspendedAt` joins `API_TIMESTAMP_KEYS`.
+
 ## Deviations from the spec (Écarts avec la spec)
 
 1. **Queue on Redis (owner decision Q2)**: the spec body describes a PostgreSQL queue. Redis only
@@ -370,3 +443,44 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     (`apps/web/playwright.config.ts`, run in the Browser E2E job).
 53. **`database/errors.ts`** maps `ON DELETE RESTRICT` violations (`23001`) to a conflict, so
     `projects.remove` and `servers.remove` no longer answer 500.
+
+### Found during the M3 foundation (S5)
+
+54. **API bodies live in `git.ts`**, like the servers' in `servers.ts`, and follow the `api.ts` names
+    (`PutRepositoryLinkSchema`, `CreateDeployTriggerSchema`, `PutPreviewPolicySchema`...).
+55. **Contract additions beyond spec M3 3**: `CommitShaSchema`, `GitRepository`, `GitAppCredentials`,
+    `GitApp.ownerLogin`, `GitCloneCredential`, `GitWebhookRequest`, `ExternalDeploymentStore`,
+    `ExternalDeploymentState` (the GitHub states) and `ReportedDeploymentState`, `Preview` and
+    `PreviewState`, `PendingTrigger.triggerId`, the defaults (`DEFAULT_PREVIEW_TTL`,
+    `PENDING_TRIGGER_TTL_MS`, `CI_POLL_INTERVAL_MS`, `WEBHOOK_DELIVERY_RETENTION_MS`, `PREVIEW_URL_ENV`),
+    `GITHUB_APP_PERMISSIONS` and `GITHUB_APP_EVENTS`, `shortRefName`, `previewEnvironmentSlug` and
+    `previewEnvironmentName`, `GitHubAppManifestSchema`, `GitAppManifestResult` (with `state`),
+    `GitHubWebhookHeadersSchema`, `VariablesQuery`, `SourceFetchContext`, and a `cause` on
+    `trigger.dropped` and `preview.destroyed`.
+56. **Fork approval is a pending trigger** waiting for `approval` (I34), not a new table: approving moves
+    it to the CI gate. The CI event of `NormalizedGitEvent` also carries its `source` and `name`.
+57. **`RepositoryLink.installationId` is the GitHub installation id**, a foreign key on
+    `git_installations.installation_id`. Links cascade when the installation or the App goes; the
+    resource keeps its `GitSource`, whose `repositoryLinkId` then fails with `REPOSITORY_NOT_ACCESSIBLE`.
+58. **`DeployTrigger.environmentId` is the resource's environment**: a resource lives in one environment,
+    so the API defaults to it and refuses another. Triggers are unique by resource, kind and pattern.
+59. **The manifest callback is outside the admin guard** (the spec lists it with the admin routes): a
+    browser redirect carries no bearer token. Where Q keeps the single-use state (Redis, one hour) is
+    its choice.
+60. **No per-server preview domain**: the preview base domain of M3-G is the existing
+    `InstanceSettings.previewDomain`; a server override would need an additive `servers.preview_domain`.
+61. **Core and git-cli changed** (no M3 lot owns them): `GitCredentialPort` in the pipeline and
+    `SourceFetchContext.credential` in the git-cli fetcher, so Q only wires the provider.
+62. **Variables**: the scope key now includes the profile and the repository filters on it;
+    `?profile=preview` answers 501 until Q checks the template environment.
+63. **Problem codes are typed as `string`** in the API's error handler: the union of every error code,
+    repeated in each route's error type, pushed the App declarations past TS7056 once the M3 routes
+    joined. Routes already declared `ApiProblemSchema`, whose `code` is a string.
+64. **The fake GitHub** is on its own entry (`./github`) so the in-memory fakes never load Elysia; it
+    serves clones over `file://` rather than HTTP, files only in `contents` (no directory listing),
+    check runs and the combined status but no check suites, and accepts a JWT whose `iss` is the App id
+    or its client id. Its private key is PKCS#1, as GitHub's.
+65. **The fake provider** reads the normalized events themselves from a signed body
+    (`provider.request(events)`), and answers `success` for a commit without a CI state.
+66. **Repositories left to Q** are typed proxies that throw `NOT_IMPLEMENTED`, so `createRepositories`
+    keeps its shape.
