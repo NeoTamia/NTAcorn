@@ -1,0 +1,110 @@
+{
+  "deploymentId": "01940000-0000-7000-8000-000000000005",
+  "environment": {
+    "id": "01940000-0000-7000-8000-000000000003",
+    "kind": "permanent",
+    "slug": "production"
+  },
+  "instanceId": "01940000-0000-7000-8000-000000000001",
+  "networks": [
+    {
+      "key": "app",
+      "labels": {
+        "re.neotamia.acorn.environment": "01940000-0000-7000-8000-000000000003",
+        "re.neotamia.acorn.instance": "01940000-0000-7000-8000-000000000001",
+        "re.neotamia.acorn.kind": "network",
+        "re.neotamia.acorn.managed": "true",
+        "re.neotamia.acorn.network-scope": "environment",
+        "re.neotamia.acorn.project": "01940000-0000-7000-8000-000000000002"
+      },
+      "name": "acorn-e-01940000000070008000000000000003",
+      "scope": "environment"
+    }
+  ],
+  "project": {
+    "id": "01940000-0000-7000-8000-000000000002",
+    "slug": "shop"
+  },
+  "resource": {
+    "id": "01940000-0000-7000-8000-000000000004",
+    "slug": "jobs",
+    "type": "worker"
+  },
+  "revision": 1,
+  "runtimeProject": "acorn-r-01940000000070008000000000000004",
+  "schemaVersion": 1,
+  "secrets": [],
+  "services": [
+    {
+      "env": [
+        {
+          "name": "ACORN_DEPLOYMENT_ID",
+          "value": "01940000-0000-7000-8000-000000000005"
+        },
+        {
+          "name": "ACORN_ENVIRONMENT",
+          "value": "production"
+        },
+        {
+          "name": "ACORN_REVISION",
+          "value": "1"
+        }
+      ],
+      "healthCheck": {
+        "command": ["/bin/healthcheck"],
+        "interval": "10s",
+        "retries": 3,
+        "startPeriod": "10s",
+        "timeout": "5s",
+        "type": "command"
+      },
+      "image": {
+        "ref": "ghcr.io/shop/worker:1.4.0"
+      },
+      "key": "jobs",
+      "labels": {
+        "re.neotamia.acorn.deployment": "01940000-0000-7000-8000-000000000005",
+        "re.neotamia.acorn.environment": "01940000-0000-7000-8000-000000000003",
+        "re.neotamia.acorn.instance": "01940000-0000-7000-8000-000000000001",
+        "re.neotamia.acorn.kind": "service",
+        "re.neotamia.acorn.managed": "true",
+        "re.neotamia.acorn.network-scope": "environment",
+        "re.neotamia.acorn.project": "01940000-0000-7000-8000-000000000002",
+        "re.neotamia.acorn.resource": "01940000-0000-7000-8000-000000000004",
+        "re.neotamia.acorn.revision": "1"
+      },
+      "networks": [
+        {
+          "aliases": ["jobs.production", "jobs"],
+          "key": "app"
+        }
+      ],
+      "ports": [],
+      "restart": "unless-stopped",
+      "secrets": [],
+      "volumes": [
+        {
+          "key": "queue",
+          "mountPath": "/var/lib/queue"
+        }
+      ]
+    }
+  ],
+  "strategy": "recreate",
+  "volumes": [
+    {
+      "key": "queue",
+      "labels": {
+        "re.neotamia.acorn.environment": "01940000-0000-7000-8000-000000000003",
+        "re.neotamia.acorn.instance": "01940000-0000-7000-8000-000000000001",
+        "re.neotamia.acorn.kind": "volume",
+        "re.neotamia.acorn.managed": "true",
+        "re.neotamia.acorn.project": "01940000-0000-7000-8000-000000000002",
+        "re.neotamia.acorn.resource": "01940000-0000-7000-8000-000000000004",
+        "re.neotamia.acorn.retention": "retain"
+      },
+      "name": "acorn-v-01940000000070008000000000000004-queue",
+      "retention": "retain"
+    }
+  ]
+}
