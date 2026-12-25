@@ -8,8 +8,10 @@ import {
   type CreateProject,
   type CreateResource,
   type DeploymentContext,
+  type EffectiveConfig,
   type EffectiveConfigView,
   type Issue,
+  type PaasConfigV1,
   type Resource,
   type UpdateDomain,
   type UpdateEnvironment,
@@ -20,7 +22,35 @@ import {
   type ValidateConfigResult,
   type VariableInput,
 } from "@neotamia/ntacorn-contracts";
+import { gitShaOf } from "@neotamia/ntacorn-core";
 import { ensureActive, type ControlPlaneDependencies, type Lookups } from "./types";
+
+const unescapePointer = (segment: string) => segment.replaceAll("~1", "/").replaceAll("~0", "~");
+const segments = (path: string) => path.split("/").slice(1).map(unescapePointer);
+
+/**
+ * paas.yaml as far as the active deployment used it, rebuilt from the fields its effective
+ * configuration took from the file. The view never fetches the repository, so without this every
+ * resource with a paas.yaml would always report pending changes.
+ */
+export function paasFromEffectiveConfig(effective: EffectiveConfig): PaasConfigV1 | undefined {
+  const paas: Record<string, unknown> = { version: 1 };
+  let used = false;
+  for (const [target, source] of Object.entries(effective.sources)) {
+    if (source.kind !== "file") continue;
+    let value: unknown = effective;
+    for (const key of segments(target)) value = (value as Record<string, unknown> | undefined)?.[key];
+    if (value === undefined) continue;
+    const path = segments(source.path);
+    const last = path.pop();
+    if (last === undefined) continue;
+    let node = paas;
+    for (const key of path) node = (node[key] ??= {}) as Record<string, unknown>;
+    node[last] = value;
+    used = true;
+  }
+  return used ? (paas as unknown as PaasConfigV1) : undefined;
+}
 
 /** Projects, environments, resources, domains, variables, instance settings and configuration views. */
 export function createCatalogService(dependencies: ControlPlaneDependencies, find: Lookups) {
@@ -188,9 +218,11 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     async effectiveConfig(resourceId: string): Promise<EffectiveConfigView> {
       const ctx = await context.read(resourceId);
       const resource = await find.resource(resourceId);
-      // paas.yaml is only read by a deployment (fetch step): the view resolves without it.
-      const { config: effective } = config.resolve(ctx);
       const active = await repositories.deployments.findActive(resourceId);
+      // paas.yaml is only read by a deployment (fetch step): the view reuses what the active
+      // deployment took from it, so that only changes made through the API show as pending.
+      const paas = active?.effectiveConfig ? paasFromEffectiveConfig(active.effectiveConfig) : undefined;
+      const { config: effective } = config.resolve({ ...ctx, paas });
       const spec = config.derive({
         config: effective,
         instanceId: ctx.instance.instanceId,
@@ -201,7 +233,7 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
         environment: { id: ctx.environment.id, slug: ctx.environment.slug, kind: ctx.environment.kind },
         resource: { id: ctx.resource.id, slug: ctx.resource.slug },
         artifact: active?.artifact ?? placeholderArtifact(ctx),
-        gitSha: active?.sourceRef.kind === "git" ? active.sourceRef.commitSha : undefined,
+        gitSha: gitShaOf(active?.spec),
       });
       const currentSpecHash = config.hash(spec);
       return {

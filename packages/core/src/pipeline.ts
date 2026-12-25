@@ -124,6 +124,16 @@ export function toDeploymentError(error: unknown, step: PipelineStep): Deploymen
   return { code: STEP_ERRORS[step], message: `The ${step} step failed`, step };
 }
 
+/**
+ * Commit a deployment was built from, as injected in its spec (ACORN_GIT_SHA). A rollback skips the
+ * fetch step and takes it from the deployment it rolls back to.
+ */
+export function gitShaOf(spec: DeploymentSpec | undefined): string | undefined {
+  for (const service of spec?.services ?? [])
+    for (const entry of service.env) if (entry.name === "ACORN_GIT_SHA" && "value" in entry) return entry.value;
+  return undefined;
+}
+
 /** Build of a resource after the merge: image source, explicit build, paas.yaml, else ./Dockerfile. */
 export function buildOf(spec: ResourceSpec, paas: PaasConfigV1 | undefined): PaasBuild {
   if (!("source" in spec))
@@ -289,7 +299,7 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
         environment: { id: ctx.environment.id, slug: ctx.environment.slug, kind: ctx.environment.kind },
         resource: { id: ctx.resource.id, slug: ctx.resource.slug },
         artifact,
-        gitSha: fetched?.commitSha,
+        gitSha: fetched?.commitSha ?? gitShaOf(rollback?.spec),
       });
       ensureValidSpec(spec);
       await store.writeSnapshot(deploymentId, { spec, specHash: config.hash(spec) });
