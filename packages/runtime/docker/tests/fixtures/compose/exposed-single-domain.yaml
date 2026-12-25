@@ -1,0 +1,30 @@
+name: acorn-r-0194d1a0000070008000000000000004
+networks:
+  app:
+    external: true
+    name: acorn-e-0194d1a0000070008000000000000003
+services:
+  web:
+    environment:
+      ACORN_DEPLOYMENT_ID: 0194d1a0-0000-7000-8000-000000000005
+      ACORN_REVISION: "1"
+    expose:
+      - "80"
+    image: traefik/whoami@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    labels:
+      re.neotamia.acorn.deployment: 0194d1a0-0000-7000-8000-000000000005
+      re.neotamia.acorn.environment: 0194d1a0-0000-7000-8000-000000000003
+      re.neotamia.acorn.instance: 0194d1a0-0000-7000-8000-000000000001
+      re.neotamia.acorn.kind: service
+      re.neotamia.acorn.managed: "true"
+      re.neotamia.acorn.network-scope: environment
+      re.neotamia.acorn.project: 0194d1a0-0000-7000-8000-000000000002
+      re.neotamia.acorn.resource: 0194d1a0-0000-7000-8000-000000000004
+      re.neotamia.acorn.revision: "1"
+      test.route: web-production-shop.ntacorn.localhost->80
+    networks:
+      app:
+        aliases:
+          - web.production
+          - web
+    restart: unless-stopped
