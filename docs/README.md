@@ -84,6 +84,7 @@ root `tsconfig.json`) belong to the integrator.
 | G CLI `acorn`          | `apps/cli/**`                                                                                                            | `acorn` commands                                                                                            | Yes   | `acorn login` and `~/.acorn/config` (mode 0600), then `acorn project create\|list` on `createApiClient(url, { token })`                                      |
 | H Web (optional)       | `apps/web/**`                                                                                                            | Read-only UI                                                                                                | Yes   | Token entry (sessionStorage) and the project list through `useApi()`                                                                                         |
 | I Acceptance           | `tests/poc/**`, `compose.production.yaml`, `deploy/production.env.example`, `docs/poc.md`                                | M1 acceptance script (`bun run test:acceptance`, [docs/poc.md](poc.md))                                     | Done  | Run `bun run test:acceptance`                                                                                                                                |
+| J M1 follow-ups        | `packages/process/**` and the files of NTA-81 to NTA-85 (integrator files included)                                      | `run()` (`@neotamia/ntacorn-process`), reconcile at start, linked resources                                 | Done  | Read "Reconcile at start" and "Linked resources" below                                                                                                       |
 
 Suggested merge order: E, A, C, D, then B, F, G, H.
 
@@ -134,6 +135,17 @@ Suggested merge order: E, A, C, D, then B, F, G, H.
   skips fetch and build and reuses the effective configuration of the deployment it rolls back to.
 - **Local TLS.** No dedicated strategy: Caddy issues certificates from its internal CA for
   `*.localhost` hosts, so `auto_http01` behaves like `tls internal` in development.
+- **Reconcile at start (NTA-82).** `apps/api/src/agent/reconcile.ts`, after the server listens and
+  before the worker takes deployments (a project it starts applying would look orphan): first
+  `pipeline.recoverInterrupted()`, then `DeploymentHistoryRepository.desiredRuntimeState` and
+  `AgentClient.reconcile`. A snapshot that is missing, invalid or of another instance is skipped
+  and the state is sent `partial`: the runtime then only repairs (networks, edge) and removes or
+  detaches nothing. An unreadable state skips the reconcile. Failures are logged
+  (`runtime.reconciled` with counts, one line per change and per error code), never fatal.
+- **Linked resources (NTA-83).** The context port loads the targets of `spec.bindings` as
+  `DeploymentContext.linkedResources`; `project-config` resolves them into
+  `EffectiveConfig.bindings` and the deployment gets `<PREFIX>_HOST` and `<PREFIX>_PORT` (see the
+  [project-config README](../packages/project-config/README.md#bindings)).
 - **Dates on the wire.** The API client converts only `API_TIMESTAMP_KEYS` (contracts) to `Date`;
   any new timestamp field of an API body must be added to that list.
 
@@ -192,18 +204,33 @@ Fixed in `lot/i-integration-m1`, see [docs/poc.md](poc.md) for the acceptance ru
 19. **CI**: the integration job gets the Redis service the API integration tests require
     (`TEST_REDIS_URL`), and a `M1 acceptance` job runs `bun run test:acceptance --skip-checks`.
 
-Left open, to turn into tickets:
+Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-followups`):
 
 20. **`process.ts` is duplicated** in `build/image`, `build/dockerfile` and `git/cli` (identical
-    files). Sharing it needs a new workspace (Dockerfiles, Compose volumes, Release Please) or an
-    import between implementation packages, which the dependency graph of spec 4.3 forbids.
-21. **`RuntimeAdapter.reconcile` is never called** (spec 4.4, lot B: at start). The API has no
-    repository method listing every active deployment to build the `DesiredRuntimeState`, and an
-    incomplete state would remove Compose projects that should run.
-22. **`DeploymentContext` has no linked resources** (`ResourceSpec.bindings`, reported by lot E):
-    none of the M1 criteria needs them; the schema stays declared only.
+    files). **Resolved (NTA-81)**: the dependency-free workspace `packages/process`
+    (`@neotamia/ntacorn-process`) holds it; it depends on nothing, so the graph of spec 4.3 holds.
+21. **`RuntimeAdapter.reconcile` is never called** (spec 4.4, lot B: at start). **Resolved
+    (NTA-82)**: see "Reconcile at start" above. An incomplete desired state is sent as `partial`
+    and removes nothing.
+22. **`DeploymentContext` has no linked resources** (`ResourceSpec.bindings`, reported by lot E).
+    **Resolved (NTA-83)**: see "Linked resources" above.
 23. **Certificate status stays `pending`**: nothing updates `DomainAttachment` certificate metadata
     from Caddy, so `acorn domain list` never shows `active`.
 24. **`activeSpecHash` disappears during a `recreate` deployment**: the previous deployment is
     superseded when the runtime starts, so `pendingChanges` is true until the new one is active.
+    **Resolved (NTA-85)**: the effective configuration view compares with
+    `DeploymentHistoryRepository.findCurrent`, the deployment that recreate superseded, until the
+    new one is active.
 25. **The ACME run on a public host is not automated** (Q5): `docs/poc.md` describes the manual run.
+
+### Found during lot J
+
+26. **The desired runtime state is wider than "active"**: besides the active deployments it keeps
+    those the runtime is applying (`starting`, `verifying`, whose lease may still be valid after a
+    quick restart) and the last deployment of a `stopped` resource, whose stopped containers stay.
+    Otherwise reconcile would remove them as orphans.
+27. **Contract additions** (all additive): `AgentClient.reconcile`, `DesiredRuntimeState.partial`,
+    `DeploymentContext.linkedResources` and `LinkedResource`, `EffectiveConfig.bindings` and
+    `ResolvedBindingSchema`.
+28. **The acceptance Compose projects can be moved** (`POC_COMPOSE_PROJECT`,
+    `POC_EDGE_COMPOSE_PROJECT`), so that parallel runs on one daemon never share a project.
