@@ -1,0 +1,123 @@
+# acorn-agent
+
+The NTAcorn node daemon (NTA-18, lot K of M2). It runs on every remote Docker node next to its own
+`acorn-caddy`, and the control plane drives it over mutual TLS (M2-A). It reuses the M1 Docker logic
+as is: `createDockerRuntime` (with the node's `serverId`), the `image` and `dockerfile` builders, the
+git CLI fetcher and the Caddy edge labels.
+
+```text
+control plane --mTLS--> acorn-agent --unix socket--> Docker engine
+                             |                          `--> acorn-caddy (acorn-platform network)
+                             `-- once, at the first start: POST /api/v1/agents/join
+```
+
+## Running a node
+
+`deploy/agent/compose.yaml` starts `acorn-agent` and `acorn-caddy` (network `acorn-platform`, Docker
+socket, state volume `acorn-agent-state`). Every port binds to `ACORN_BIND_ADDRESS`, `127.0.0.1` by
+default; a real node sets its public address.
+
+```bash
+DOCKER_GID=$(stat -c %g /var/run/docker.sock) \
+ACORN_CONTROL_PLANE_URL=https://acorn.example.com ACORN_JOIN_TOKEN=<token from acorn server add> \
+ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=203.0.113.10 \
+docker compose -f deploy/agent/compose.yaml up -d
+```
+
+| Variable                     | Default                      | Meaning                                                          |
+| ---------------------------- | ---------------------------- | ---------------------------------------------------------------- |
+| `ACORN_AGENT_ENDPOINT`       | required                     | `https://host:port` the control plane calls; its host is the SAN |
+| `ACORN_CONTROL_PLANE_URL`    | first start only             | API the agent joins (`http` or `https`)                          |
+| `ACORN_JOIN_TOKEN` (`_FILE`) | first start only             | One-time join token (I22); never logged nor stored               |
+| `ACORN_AGENT_LISTEN`         | `0.0.0.0:7443`               | mTLS listener, `host:port` or `[ipv6]:port`                      |
+| `ACORN_AGENT_STATE_DIR`      | `/var/lib/acorn`             | Identity, Compose projects, build clones                         |
+| `ACORN_DOCKER_SOCKET`        | `/var/run/docker.sock`       | Docker engine of the node                                        |
+| `ACORN_EDGE_CONTAINER`       | `acorn-caddy`                | Edge the runtime attaches to exposed networks                    |
+| `ACORN_EDGE_PROBE_ADDRESS`   | `<ACORN_EDGE_CONTAINER>:443` | HTTPS listener the certificate probes reach (M2-G)               |
+| `ACORN_GIT_ALLOW_FILE_URLS`  | `false`                      | Test only: lets builds clone `file://` repositories              |
+
+Compose only: `ACORN_AGENT_IMAGE`, `ACORN_AGENT_CONTAINER`, `ACORN_AGENT_PORT` (7443),
+`ACORN_CADDY_IMAGE`, `ACORN_EDGE_HTTP_PORT` (80), `ACORN_EDGE_HTTPS_PORT` (443),
+`ACORN_PLATFORM_NETWORK` (`acorn-platform`), `ACORN_DOCKER_SOCKET_PATH` (host socket, for a
+Docker-in-Docker node), `DOCKER_GID` (group of the socket on the host).
+
+## Join and state (spec M2 4.3)
+
+On the first start the agent makes an ECDSA P-256 key and a CSR (SAN: the endpoint host), then calls
+`AGENT_JOIN_PATH` with `{ token, csrPem, endpoint, agentVersion }`. It retries network failures and
+5xx answers with a backoff, and stops at once on 401 (`JOIN_TOKEN_INVALID`). Before trusting the
+answer it checks that the certificate matches its key and was issued by the returned CA, and that
+`controlPlaneSubject` is `control-plane:<instanceId>`.
+
+The CSR's CN is `agent:<endpoint host>`: the agent does not know its server slug before the join, and
+`CertificateAuthority.signCsr` sets the CN `agent:<slug>` itself.
+
+`<ACORN_AGENT_STATE_DIR>/identity` (mode 0700) then holds `agent.json` (server and instance ids,
+control plane subject, endpoint; 0600), `agent-key.pem` (0600), `agent-cert.pem`, `ca.pem` and, during
+a renewal, `pending-key.pem` (0600). Each file is written to a temporary name and renamed. Later
+starts reuse this state and need neither the token nor the control plane URL. Removing the directory
+and issuing a new token (`acorn server token <slug>`) joins again.
+
+## Mutual TLS (I23): why `node:https`
+
+A spike on Bun 1.5.0 showed that `Bun.serve` with `tls: { ca, requestCert: true, rejectUnauthorized:
+true }` does verify the client chain, but exposes nothing of the client certificate to the handler
+(no `getPeerCertificate` on the server or the request). The subject check of I23 is impossible there.
+
+The agent therefore serves on `node:https`, as Bun implements it, through a small node-to-fetch
+adapter (`src/tls/server.ts`) in front of `app.handle`:
+
+- `requestCert` and `rejectUnauthorized` refuse a client without a certificate or from another CA
+  during the handshake;
+- on `secureConnection` the socket is destroyed unless the verified peer CN is the control plane
+  subject saved at the join, so an unauthorized client never reaches a route (checked again per
+  request as a safety net);
+- `setSecureContext` swaps the server certificate on renewal without a restart.
+
+`src/tls/pki.ts` stands in for lot L's `createCsr`, `inspectCertificate` and `serverTlsOptions`, with
+the same signatures, until `@neotamia/ntacorn-transport-mtls` is implemented. Only `src/tls/index.ts`
+re-exports them: switching to L is an import change there. The tests make their CA with the openssl
+CLI (`tests/support/pki.ts`), to be replaced by L's `createOpensslCertificateAuthority`.
+
+## Protocol notes for the client (lot L)
+
+- **Operations.** `POST /v1/operations` answers 202 `{ operationId }`. The same `idempotencyKey`
+  returns the same operation for one hour after it ends (a key reused for another kind is 422). A
+  second `deploy` of a resource while one runs is 409 `DEPLOYMENT_STATE_CONFLICT`.
+- **Events.** `GET /v1/operations/:id/events?after=<seq>` is `text/event-stream`: each message is
+  `id: <seq>` and `data: <OperationEvent JSON>`, without an `event:` field. The stream ends after the
+  `result` or `error` entry. Comments (`: keepalive`) come every 15 s. An unknown or expired operation
+  is 404 `OPERATION_NOT_FOUND` before any stream.
+- **Cancel.** `POST /v1/operations/:id/cancel` answers 202; the journal then ends with an `error`
+  entry of code `CANCELLED`. Errors other than `AcornError` are journaled as `INTERNAL_ERROR`
+  without their message.
+- **Logs.** `GET /v1/logs?<RuntimeResourceRef>&<LogOptions>` streams `data: <LogLine JSON>`. A bad
+  reference is a 422 problem before the stream; a failure during the stream sends one
+  `event: error` message with `{ code, message }`, then ends it.
+- **Resource commands** answer 202 (`restart`, `stop`, `remove`) or the `RuntimeStatus`. A reference
+  whose `instanceId` or `serverId` is not this agent's is 422.
+- **Health** reports `ok` (the Docker engine answers), `version` and `dockerVersion` (the engine's),
+  `edge: { container, running }`, `serverId`, `agentVersion` and `certificateExpiresAt`. An edge that
+  is down does not make `ok` false.
+- **Renewal.** `POST /v1/certificate/csr` returns `{ csrPem }` for a new key kept on the node;
+  `PUT /v1/certificate { certificatePem }` checks the issuer and the key, saves, swaps the TLS identity
+  and returns `{ fingerprint, notAfter }`, the new value to pin. Without a pending CSR, or with a
+  certificate of another key or CA, it is 422.
+
+## Development
+
+```bash
+bun run --filter @neotamia/ntacorn-agent test:unit         # no Docker; needs openssl
+bun run --filter @neotamia/ntacorn-agent test:integration  # real Docker, curl and openssl
+```
+
+The unit tests use ephemeral ports. The integration test uses the names and ports reserved to lot K:
+agent on 18520, Compose project `ntacorn-lotk` with `acorn-caddy-lotk` on 18525 (HTTP) and 18526
+(HTTPS) and a private `acorn-platform-lotk` network. It deploys a whoami over mTLS, checks it
+through the edge, probes its `tls internal` certificate, then restarts, stops and removes it, and
+removes everything carrying its random instance label. `ACORN_CADDY_TEST_IMAGE` reuses an
+`acorn-caddy` image (default `acorn-caddy:integration`, built from `deploy/caddy` when missing).
+
+Known limit: a `follow` log stream of a quiet container keeps its Docker connection until the next
+line or the container stops, after the client went away: the runtime's log merge only sees the
+cancellation then.
