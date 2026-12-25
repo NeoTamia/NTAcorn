@@ -1,5 +1,6 @@
 // Public API of @neotamia/ntacorn-edge-caddy (lot C): Caddy (caddy-docker-proxy) labels per TLS
-// strategy (spec 3.7) and the EdgeProvider. Pure: never calls Docker.
+// strategy (spec 3.7) and the EdgeProvider. Pure: never calls Docker. The certificate prober (lot K,
+// M2-G) is the only part that opens connections: TLS handshakes with the edge's HTTPS listener.
 import {
   DEFAULT_EDGE_CONTAINER,
   PLATFORM_NETWORK,
@@ -17,6 +18,7 @@ import { edgeContainerLabels, planCaddyLabels, type CaddyLabelPlan, type EdgeSet
 
 export { isReservedEdgeKey, type CaddyLabelSource } from "./custom-labels";
 export { CLOUDFLARE_TOKEN_PLACEHOLDER, type CaddyLabelPlan } from "./labels";
+export { createCertificateProber, type CertificateProber, type CertificateProberOptions } from "./probe";
 
 export interface CaddyEdgeOptions {
   /** Default "acorn-caddy". */
