@@ -49,6 +49,39 @@ export const projectList: Command = {
   },
 };
 
+export const projectUpdate: Command = {
+  name: "project update",
+  usage:
+    "acorn project update [--project <project>] [--name <name>] [--description <text>] [--network-scope environment|project]",
+  summary: "Change a project; --network-scope applies to each resource at its next deployment (NTA-80)",
+  options: { name: { type: "string" }, description: { type: "string" }, "network-scope": { type: "string" } },
+  async run(context) {
+    if (context.args.positionals.length > 0) throw usageError(`Unexpected argument: ${context.args.positionals[0]}`);
+    const { values } = context.args;
+    const scope = stringOption(values, "network-scope");
+    if (scope !== undefined && scope !== "environment" && scope !== "project")
+      throw usageError("--network-scope must be environment or project.");
+    const name = stringOption(values, "name");
+    const description = stringOption(values, "description");
+    if (scope === undefined && name === undefined && description === undefined)
+      throw usageError("Pass at least one of --name, --description and --network-scope.");
+    const project = await resolveProject(context);
+    const client = await context.client();
+    const updated = await unwrap(
+      client.api.v1.projects({ projectId: project.id }).patch({
+        ...(name === undefined ? {} : { name }),
+        ...(description === undefined ? {} : { description }),
+        // PATCH replaces the defaults object: keep the other inherited settings.
+        ...(scope === undefined ? {} : { defaults: { ...project.defaults, network: { scope } } }),
+      })
+    );
+    emit(context, updated, () => {
+      const note = scope === undefined ? "" : ` Network scope ${scope}: redeploy the resources to migrate them.`;
+      return `Updated project ${updated.slug}.${note}\n`;
+    });
+  },
+};
+
 export const envCreate: Command = {
   name: "env create",
   usage: "acorn env create <slug> [--name <name>] [--project <project>]",

@@ -4,6 +4,7 @@ import {
   isReservedEnvKey,
   type CreateDomain,
   type ResourceSpec,
+  type ResourceVolume,
   type TlsStrategy,
   type VariableInput,
 } from "@neotamia/ntacorn-contracts";
@@ -16,7 +17,7 @@ import { resolveEnvironment, resolveResource } from "../scope";
 export const resourceCreate: Command = {
   name: "resource create",
   usage:
-    "acorn resource create <slug> (--image <ref> | --git <url> [--ref <ref>]) [--port <port>] [--type application|container] [--name <name>]",
+    "acorn resource create <slug> (--image <ref> | --git <url> [--ref <ref>]) [--port <port>] [--type application|container] [--name <name>] [--volume <name>:<path>[:retain|delete]]...",
   summary: "Create an application from an image or a Git repository, exposed over HTTP with --port",
   options: {
     image: { type: "string" },
@@ -25,6 +26,7 @@ export const resourceCreate: Command = {
     port: { type: "string" },
     type: { type: "string" },
     name: { type: "string" },
+    volume: { type: "string", multiple: true },
   },
   async run(context) {
     const { values, positionals } = context.args;
@@ -40,7 +42,8 @@ export const resourceCreate: Command = {
     if (type !== "application" && type !== "container")
       throw usageError("--type must be application or container (the only types M1 runs).");
     const port = integerOption(values, "port", 1, 65535);
-
+    const volumeValues = values.volume;
+    const volumes = (Array.isArray(volumeValues) ? volumeValues : []).map(entry => parseVolume(String(entry)));
     const spec: ResourceSpec = {
       type,
       source:
@@ -48,6 +51,7 @@ export const resourceCreate: Command = {
           ? { kind: "git", repository: { url: git as string, ...(ref === undefined ? {} : { ref }) } }
           : { kind: "image", image },
       ...(port === undefined ? {} : { exposure: { http: { port } } }),
+      ...(volumes.length === 0 ? {} : { volumes }),
     };
     const { environment } = await resolveEnvironment(context);
     const client = await context.client();
@@ -57,6 +61,62 @@ export const resourceCreate: Command = {
         .resources.post({ slug, name: stringOption(values, "name") ?? slug, spec })
     );
     emit(context, resource, () => `Created resource ${resource.slug} (${resource.id}) in ${environment.slug}.\n`);
+  },
+};
+
+/** `<name>:<mountPath>[:retain|delete]`; without a retention, the platform default applies. */
+function parseVolume(text: string): ResourceVolume {
+  const [name, mountPath, retention, ...extra] = text.split(":");
+  if (!name || !mountPath?.startsWith("/") || extra.length > 0)
+    throw usageError(`--volume expects <name>:<absolute path>[:retain|delete], got "${text}".`);
+  if (retention !== undefined && retention !== "retain" && retention !== "delete")
+    throw usageError(`Volume retention must be retain or delete, got "${retention}".`);
+  return { name, mountPath, ...(retention === undefined ? {} : { retention }) };
+}
+
+export const resourceDelete: Command = {
+  name: "resource delete",
+  usage: "acorn resource delete <resource>",
+  summary: "Delete a resource: its containers, its networks once unused, and its volumes not marked retain",
+  async run(context) {
+    const [resourceRef, ...extra] = context.args.positionals;
+    if (!resourceRef) throw usageError("Missing <resource>.");
+    if (extra.length > 0) throw usageError(`Unexpected argument: ${extra[0]}`);
+    const resource = await resolveResource(context, resourceRef);
+    const client = await context.client();
+    const accepted = await unwrap(client.api.v1.resources({ resourceId: resource.id }).delete());
+    emit(
+      context,
+      { resource, accepted },
+      () => `Deleting resource ${resource.slug} (${resource.id}); the runtime cleans up in the background.\n`
+    );
+  },
+};
+
+export const resourceConfig: Command = {
+  name: "config",
+  usage: "acorn config <resource>",
+  summary: "Show the effective configuration of a resource and whether it differs from the active deployment",
+  async run(context) {
+    const [resourceRef, ...extra] = context.args.positionals;
+    if (!resourceRef) throw usageError("Missing <resource>.");
+    if (extra.length > 0) throw usageError(`Unexpected argument: ${extra[0]}`);
+    const resource = await resolveResource(context, resourceRef);
+    const client = await context.client();
+    const view = await unwrap(client.api.v1.resources({ resourceId: resource.id })["effective-config"].get());
+    emit(context, view, () => {
+      const pending = view.pendingChanges
+        ? "Pending changes: yes, the next deployment differs from the active one."
+        : view.activeSpecHash
+          ? "Pending changes: none."
+          : "Pending changes: not deployed yet.";
+      const env = view.config.variables.map(entry => entry.name);
+      return (
+        `Resource ${resource.slug}: spec hash ${view.currentSpecHash}` +
+        `${view.activeSpecHash ? `, active ${view.activeSpecHash}` : ""}\n${pending}\n` +
+        `Variables: ${env.length > 0 ? env.join(", ") : "none"}\n`
+      );
+    });
   },
 };
 
