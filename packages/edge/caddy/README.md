@@ -26,7 +26,7 @@ edge.containerLabels(); // labels of acorn-caddy itself: the wildcard sites
 | ---------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `auto_http01`    | `caddy=<host>`, `caddy.reverse_proxy={{upstreams <port>}}`. On `*.localhost` Caddy issues from its internal CA (M1). |
 | `auto_dns01`     | the same, plus `caddy.tls.dns=cloudflare {env.CLOUDFLARE_API_TOKEN}`                                                 |
-| `wildcard_dns01` | `caddy=*.<zone>`, `caddy.@acorn_<hash>.host=<hosts>`, `caddy.handle=@acorn_<hash>`, `caddy.handle.reverse_proxy=...` |
+| `wildcard_dns01` | `caddy=*.<zone>`, `caddy.@acorn-<hash>.host=<hosts>`, `caddy.handle=@acorn-<hash>`, `caddy.handle.reverse_proxy=...` |
 | `manual`         | refused with `UNSUPPORTED` until M5                                                                                  |
 | `off`            | `caddy=http://<host>`, `caddy.reverse_proxy=...`                                                                     |
 | `platform_only`  | like `off`; with `redirectTo`, a redirect to that host                                                               |
@@ -69,10 +69,10 @@ with `tls internal` standing in for `tls.dns` (Caddy 2.11.9, caddy-docker-proxy 
 
 ```caddyfile
 *.client.neotamia.re {
-	@acorn_1a2b3c4d {
+	@acorn-1a2b3c4d {
 		host web.client.neotamia.re
 	}
-	handle @acorn_1a2b3c4d {
+	handle @acorn-1a2b3c4d {
 		reverse_proxy 10.0.3.4:80
 	}
 	tls {
