@@ -16,6 +16,8 @@ import {
   type DeriveInput,
   type ErrorCode,
   type FetchedSource,
+  type GitCloneCredential,
+  type GitSource,
   type Issue,
   type LogSink,
   type PaasBuild,
@@ -70,6 +72,18 @@ export interface WorkspacePort {
   cleanup(deploymentId: string): Promise<void>;
 }
 
+/**
+ * Clone credentials of linked repositories (M3): the API implements it on
+ * GitProvider.cloneCredential. The credential lives in memory for one deployment only.
+ */
+export interface GitCredentialPort {
+  /**
+   * Credential of `source.repositoryLinkId`, called only when the source names a link. Throws
+   * REPOSITORY_NOT_ACCESSIBLE when the installation no longer reaches the repository.
+   */
+  forSource(source: GitSource, signal: AbortSignal): Promise<GitCloneCredential>;
+}
+
 export interface PipelineDependencies {
   store: DeploymentStore;
   context: DeploymentContextPort;
@@ -80,6 +94,8 @@ export interface PipelineDependencies {
   agents: AgentRegistry;
   /** Clones on the control plane, to read paas.yaml before the build (M2-B). */
   fetcher: SourceFetcher;
+  /** Without it, a source with a repository link is fetched without a credential. */
+  credentials?: GitCredentialPort | undefined;
   workspace: WorkspacePort;
   config?: ConfigEngine | undefined;
   bus?: EventBus | undefined;
@@ -161,7 +177,7 @@ function ensureValidSpec(spec: DeploymentSpec): void {
 }
 
 export function createDeploymentPipeline(dependencies: PipelineDependencies): DeploymentPipeline {
-  const { store, context, agents, fetcher, workspace, bus } = dependencies;
+  const { store, context, agents, fetcher, credentials, workspace, bus } = dependencies;
   const config = dependencies.config ?? projectConfigEngine;
   const leaseMs = dependencies.leaseMs ?? 60_000;
 
@@ -239,6 +255,7 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       const log = workspace.buildLog(deploymentId);
 
       let fetched: FetchedSource | undefined;
+      let credential: GitCloneCredential | undefined;
       let paas: PaasConfigV1 | undefined;
       const source = "source" in ctx.resource.spec ? ctx.resource.spec.source : undefined;
       const gitRef = record.sourceRef.kind === "git" ? record.sourceRef.ref : undefined;
@@ -247,10 +264,15 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       // A rollback reuses the artifact and the effective configuration it rolls back to.
       if (!record.artifact && repository) {
         await enter("fetch");
+        // M3: a linked repository is cloned with a short-lived installation token, here and on the
+        // node that builds (M2-B). It is never stored nor logged.
+        if (repository.repositoryLinkId && credentials)
+          credential = await credentials.forSource(repository, cancellable);
         fetched = await fetcher.fetch(repository, {
           signal: cancellable,
           workdir: workspace.workdir(deploymentId),
           log,
+          ...(credential ? { credential: { username: credential.username, token: credential.token } } : {}),
         });
         const text = await workspace.readPaasYaml(fetched);
         if (text !== null) {
@@ -293,7 +315,7 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
             source: fetched,
             repository: fetched ? repository : undefined,
           },
-          { signal: cancellable, log }
+          { signal: cancellable, log, ...(credential ? { credential: credential.token } : {}) }
         );
         await store.writeArtifact(deploymentId, artifact);
       }

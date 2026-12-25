@@ -9,6 +9,7 @@ import {
   type FetchedSource,
   type GitSource,
   type LogSink,
+  type SourceFetchContext,
   type SourceFetcher,
 } from "@neotamia/ntacorn-contracts";
 import {
@@ -93,19 +94,32 @@ export function createGitCliFetcher(options: GitCliFetcherOptions = {}): SourceF
   const git = options.gitBinary ?? "git";
   const allowFileUrls = options.allowFileUrls ?? false;
 
-  async function credentialFor(source: GitSource, origin: string): Promise<GitCredential | undefined> {
-    if (!source.credentialRef) return undefined;
-    if (!options.resolveToken) throw new AcornError("UNSUPPORTED", "Git credentials are not supported yet");
+  async function credentialFor(
+    source: GitSource,
+    origin: string,
+    given: SourceFetchContext["credential"]
+  ): Promise<GitCredential | undefined> {
     let token: string;
-    try {
-      token = await options.resolveToken(source.credentialRef);
-    } catch {
-      throw fetchFailed("The Git credential could not be resolved");
+    let username = options.tokenUsername ?? DEFAULT_TOKEN_USERNAME;
+    // M3: the short-lived credential of a repository link wins over a stored credentialRef.
+    if (given) {
+      token = given.token;
+      username = given.username;
+    } else if (!source.credentialRef) return undefined;
+    else {
+      if (!options.resolveToken) throw new AcornError("UNSUPPORTED", "Git credentials are not supported yet");
+      try {
+        token = await options.resolveToken(source.credentialRef);
+      } catch {
+        throw fetchFailed("The Git credential could not be resolved");
+      }
     }
     // A line break would let the token inject fields into git's credential protocol.
-    const control = [...token].some(char => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
-    if (token.length === 0 || control) throw fetchFailed("The Git credential is invalid");
-    return { origin, token, username: options.tokenUsername ?? DEFAULT_TOKEN_USERNAME };
+    const control = (value: string) =>
+      [...value].some(char => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+    if (token.length === 0 || control(token) || username.length === 0 || control(username))
+      throw fetchFailed("The Git credential is invalid");
+    return { origin, token, username };
   }
 
   return {
@@ -115,7 +129,8 @@ export function createGitCliFetcher(options: GitCliFetcherOptions = {}): SourceF
       if (!checked.ok) throw fetchFailed(checked.reason);
       if (source.ref !== undefined && !isSafeRef(source.ref)) throw fetchFailed("The Git ref is not valid");
 
-      const credential = checked.protocol === "https" ? await credentialFor(source, checked.url.origin) : undefined;
+      const credential =
+        checked.protocol === "https" ? await credentialFor(source, checked.url.origin, ctx.credential) : undefined;
       const secrets = credential ? [credential.token] : [];
       const log: LogSink = { write: line => ctx.log.write(redact(line, secrets)) };
       const env = gitEnvironment({
