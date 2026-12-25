@@ -19,13 +19,16 @@ import type { ControlPlaneDependencies } from "./types";
 /** Address of the agent the operator fills in: the control plane learns the endpoint at the join. */
 const ENDPOINT_PLACEHOLDER = "https://<node-address>:7443";
 const PUBLIC_URL_PLACEHOLDER = "<ACORN_PUBLIC_URL>";
+const BIND_PLACEHOLDER = "<node-address>";
 
-/** The environment deploy/agent/compose.yaml needs for a first start, ready to copy. */
+/** The first start of deploy/agent/compose.yaml (lot K), ready to copy once the placeholders are set. */
 export function joinCommand(token: string, publicUrl: string | undefined): string {
   return [
+    "DOCKER_GID=$(stat -c %g /var/run/docker.sock)",
     `ACORN_CONTROL_PLANE_URL=${publicUrl ?? PUBLIC_URL_PLACEHOLDER}`,
     `ACORN_JOIN_TOKEN=${token}`,
     `ACORN_AGENT_ENDPOINT=${ENDPOINT_PLACEHOLDER}`,
+    `ACORN_BIND_ADDRESS=${BIND_PLACEHOLDER}`,
     "docker compose -f deploy/agent/compose.yaml up -d",
   ].join(" ");
 }
@@ -101,22 +104,26 @@ export function createServerService(dependencies: ControlPlaneDependencies) {
     /** Authenticated by the join token (I22), not by the admin token. The token is never logged. */
     async join(request: JoinRequest): Promise<JoinResponse> {
       const ca = certificateAuthority();
-      const token = await repositories.joinTokens.consume(request.token);
-      if (!token) throw new AcornError("JOIN_TOKEN_INVALID", "The join token is unknown, expired or already used");
-      const server = await repositories.servers.get(token.serverId);
-      if (!server || server.kind !== "remote" || server.status === "removing")
-        throw new AcornError("JOIN_TOKEN_INVALID", "The join token is unknown, expired or already used");
+      const invalid = () => new AcornError("JOIN_TOKEN_INVALID", "The join token is unknown, expired or already used");
+      // The token is checked first and spent last: a transient failure in between (5xx) leaves it
+      // usable, so the agent can retry. A 401 tells it not to.
+      const found = await repositories.joinTokens.find(request.token);
+      if (!found) throw invalid();
+      const server = await repositories.servers.get(found.serverId);
+      if (!server || server.kind !== "remote" || server.status === "removing") throw invalid();
       const instance = await repositories.instance.get();
       if (!instance) throw new AcornError("INTERNAL_ERROR", "The instance settings are not initialized");
 
-      // The token is spent before the CSR is read: a rejected CSR needs a new token, so a leaked
-      // token cannot be tried again.
+      // The CA imposes the CN and the SAN, whatever the CSR asks for: only its key is used.
       const certificatePem = await ca.signCsr(request.csrPem, {
         subject: agentSubject(server.slug),
         sans: [endpointSan(request.endpoint)],
         days: LEAF_CERTIFICATE_DAYS,
       });
       const { caCertificatePem } = await ca.ensure();
+      // I22: of concurrent joins with one token, only the one that spends it gets its certificate.
+      const token = await repositories.joinTokens.consume(request.token);
+      if (!token) throw invalid();
       const pinned = await repositories.servers.setIdentity(server.id, {
         endpoint: request.endpoint.replace(/\/$/, ""),
         certificateFingerprint: ca.fingerprint(certificatePem),

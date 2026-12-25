@@ -191,6 +191,8 @@ export interface ServerRepository {
 export interface JoinTokenRepository {
   /** A new token for the server, valid `ttlMs` (JOIN_TOKEN_TTL_MS), revoking its unused ones. */
   issue(serverId: string, options: { ttlMs: number }): Promise<{ token: string; record: ServerJoinToken }>;
+  /** The token when it could join now (known, unused, not expired), without spending it. */
+  find(token: string): Promise<ServerJoinToken | null>;
   /** Marks the token used and returns it, atomically; null when unknown, already used or expired. */
   consume(token: string): Promise<ServerJoinToken | null>;
 }

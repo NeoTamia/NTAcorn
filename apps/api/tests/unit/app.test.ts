@@ -30,7 +30,7 @@ const controlPlane = {
   servers: createServerService({
     repositories: {
       servers: { list: async () => [], get: async () => null },
-      joinTokens: { consume: async () => null },
+      joinTokens: { find: async () => null, consume: async () => null },
     },
     agents: createFakeAgentRegistry(),
     certificateAuthority: createFakeCertificateAuthority(),

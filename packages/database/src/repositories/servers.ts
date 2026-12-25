@@ -181,6 +181,21 @@ export function createJoinTokenRepository(db: Database): JoinTokenRepository {
       return { token, record: toJoinToken(row) };
     },
 
+    async find(token) {
+      const [row] = await db
+        .select()
+        .from(serverJoinTokens)
+        .where(
+          and(
+            eq(serverJoinTokens.tokenHash, hashJoinToken(token)),
+            isNull(serverJoinTokens.usedAt),
+            gt(serverJoinTokens.expiresAt, sql`now()`)
+          )
+        )
+        .limit(1);
+      return row ? toJoinToken(row) : null;
+    },
+
     async consume(token) {
       // One conditional UPDATE (I22): of concurrent joins with the same token, only the one whose
       // update sees `used_at` still null gets the row back. Expiry follows the database clock.

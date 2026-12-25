@@ -199,8 +199,16 @@ describe("certificate renewal", () => {
     expect(rows.get(ID)?.certificateExpiresAt).toEqual(new Date("2027-03-25T00:00:00.000Z"));
   });
 
-  test("an agent reporting another certificate keeps the old pin", async () => {
+  test("the pin is what the agent installed, since that is what it serves from now on", async () => {
     const { rows, job } = renewal(async () => ({ fingerprint: "f".repeat(64), notAfter: "2027-03-25T00:00:00.000Z" }));
+    expect((await job.renewDue()).map(server => server.id)).toEqual([ID]);
+    expect(rows.get(ID)?.certificateFingerprint).toBe("f".repeat(64));
+  });
+
+  test("a failed installation keeps the old pin", async () => {
+    const { rows, job } = renewal(async () => {
+      throw new Error("agent unreachable");
+    });
     expect(await job.renewDue()).toEqual([]);
     expect(rows.get(ID)?.certificateFingerprint).toBe("a".repeat(64));
   });

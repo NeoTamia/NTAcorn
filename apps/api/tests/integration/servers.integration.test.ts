@@ -27,7 +27,7 @@ afterAll(async () => {
 });
 
 /** POST /agents/join, as an agent sends it: no administrator token. */
-async function join(token: string, endpoint = "https://10.0.0.2:7443") {
+async function join(token: string, endpoint = "https://10.0.0.2:7443", csrPem = fakeCsrPem("agent:joining")) {
   const app = createApp({
     corsOrigins: [],
     isDatabaseReady: async () => true,
@@ -38,7 +38,7 @@ async function join(token: string, endpoint = "https://10.0.0.2:7443") {
     new Request("http://localhost/api/v1/agents/join", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token, csrPem: fakeCsrPem("agent"), endpoint, agentVersion: "0.1.0" }),
+      body: JSON.stringify({ token, csrPem, endpoint, agentVersion: "0.1.0" }),
     })
   );
   return { status: response.status, body: await response.json() };
@@ -201,6 +201,34 @@ describe("agent join (I22, I23)", () => {
     expect((await join(first.body.joinToken)).status).toBe(401);
     expect((await join(second.body.joinToken)).status).toBe(200);
     expect(await h.api("POST", `/servers/${LOCAL_SERVER_ID}/join-token`)).toMatchObject({ status: 403 });
+  });
+
+  test("a CSR the CA refuses leaves the token usable: only a successful join spends it", async () => {
+    const { joinToken } = await createServer();
+    const refused = await join(
+      joinToken,
+      "https://10.0.0.2:7443",
+      "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n"
+    );
+    expect(refused).toMatchObject({ status: 422, body: { code: "VALIDATION_ERROR" } });
+    expect((await join(joinToken)).status).toBe(200);
+  });
+
+  test("a joined server that lost its state joins again with a new token, and its pin is replaced", async () => {
+    const server = await onlineServer();
+    const rotated = await h.api("POST", `/servers/${server.id}/join-token`);
+    const again = await join(rotated.body.joinToken, "https://10.0.0.9:7443");
+    expect(again.status).toBe(200);
+    const stored = (await h.api("GET", `/servers/${server.id}`)).body;
+    expect(stored).toMatchObject({ status: "online", endpoint: "https://10.0.0.9:7443" });
+    expect(stored.certificateFingerprint).toBe(h.ca.fingerprint(again.body.certificatePem));
+    expect(stored.certificateFingerprint).not.toBe(server.certificateFingerprint);
+    // The next call to the agent uses a connection pinned to the new certificate.
+    h.agents.forServer(server.id);
+    expect(h.remoteAgent(server.id).connections.at(-1)).toMatchObject({
+      endpoint: "https://10.0.0.9:7443",
+      certificateFingerprint: stored.certificateFingerprint,
+    });
   });
 
   test("20 concurrent joins with one token: exactly one succeeds", async () => {
