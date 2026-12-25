@@ -169,8 +169,10 @@ export const logs: Command = {
       context.io.stdout(context.json ? `${JSON.stringify(entry.json)}\n` : `${entry.text.replace(/\n$/, "")}\n`);
     };
     // Eden yields the messages of a text/event-stream response; any other body arrives whole.
-    if (isAsyncIterable(data)) for await (const chunk of data) print(chunk);
-    else if (typeof data === "string") for (const line of data.split("\n")) print(line);
-    else print(data);
+    // Typed as unknown on purpose: the route type only describes the stream, the plain body is a fallback.
+    const body: unknown = data;
+    if (isAsyncIterable(body)) for await (const chunk of body) print(chunk);
+    else if (typeof body === "string") for (const line of body.split("\n")) print(line);
+    else print(body);
   },
 };
