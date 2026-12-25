@@ -1,7 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const apiPort = 8080;
-const webPort = 3100;
+// Loopback ports away from common defaults, overridable when another local project uses them.
+const apiPort = Number(process.env.E2E_API_PORT ?? 18490);
+const webPort = Number(process.env.E2E_WEB_PORT ?? 18491);
 const apiBaseURL = `http://127.0.0.1:${apiPort}`;
 const webBaseURL = `http://127.0.0.1:${webPort}`;
 const databaseURL = process.env.TEST_DATABASE_URL;

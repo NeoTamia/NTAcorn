@@ -8,10 +8,12 @@
   },
   "scripts": {
     "build": "bun build src/index.ts --outdir dist --target browser --format esm --dts",
+    "test:unit": "bun test tests/unit",
     "typecheck": "bun check"
   },
   "dependencies": {
-    "@elysia/eden": "catalog:"
+    "@elysia/eden": "catalog:",
+    "@neotamia/ntacorn-contracts": "workspace:*"
   },
   "devDependencies": {
     "@neotamia/ntacorn-api": "workspace:*",

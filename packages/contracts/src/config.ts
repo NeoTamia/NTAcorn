@@ -1,8 +1,10 @@
 import { Type, type Static } from "typebox";
-import { DeploymentStrategySchema, NetworkScopeSchema } from "./common";
+import { DeploymentStrategySchema, NetworkScopeSchema, type Issue } from "./common";
+import type { Artifact, EnvironmentDefaults, EnvironmentKind, InstanceSettings, ProjectDefaults } from "./domain";
+import type { PaasConfigV1 } from "./paas";
 import { EnvEntrySchema, ResourceLimitsSpecSchema } from "./deployment-spec";
-import { DomainAttachmentSchema, TlsDefaultsSchema } from "./edge";
-import { ResourceSpecSchema } from "./resources";
+import { DomainAttachmentSchema, TlsDefaultsSchema, type DomainAttachment } from "./edge";
+import { ResourceSpecSchema, type ResourceSpec } from "./resources";
 
 // Effective configuration and provenance (spec 2.4, NTA-5, NTA-8). No silent override: every leaf
 // field knows where its value came from, and two competing values produce a ConfigConflict.
@@ -68,3 +70,55 @@ export const EffectiveConfigSchema = Type.Object(
   { additionalProperties: false }
 );
 export type EffectiveConfig = Static<typeof EffectiveConfigSchema>;
+
+// Inputs and outputs of the configuration engine (project-config), declared here so the pipeline,
+// the API and the test fakes share them without depending on each other.
+
+/** A user variable as stored, with the level it was defined at. Secret values stay out of logs. */
+export interface ConfigVariable {
+  key: string;
+  value: string;
+  isSecret: boolean;
+  level: "environment" | "resource";
+}
+
+/** Everything the resolve step reads about a resource, loaded by the API from the database. */
+export interface DeploymentContext {
+  instance: InstanceSettings;
+  project: { id: string; slug: string; defaults: ProjectDefaults };
+  environment: { id: string; slug: string; kind: EnvironmentKind; defaults: EnvironmentDefaults };
+  resource: { id: string; slug: string; spec: ResourceSpec };
+  /** Attached domains, the platform hostname included when the resource is exposed. */
+  domains: DomainAttachment[];
+  variables: ConfigVariable[];
+}
+
+export interface MergeResult {
+  config: ResourceSpec;
+  sources: Record<string, FieldSource>;
+  conflicts: ConfigConflict[];
+}
+
+export interface ResolveInput extends DeploymentContext {
+  /** paas.yaml of the repository, when the source is Git and the file exists. */
+  paas?: PaasConfigV1 | undefined;
+}
+
+export interface ResolveResult {
+  config: EffectiveConfig;
+  /** Non-blocking findings (unmatched paas.yaml services...). */
+  warnings: Issue[];
+}
+
+export interface DeriveInput {
+  config: EffectiveConfig;
+  instanceId: string;
+  deploymentId: string;
+  revision: number;
+  project: { id: string; slug: string };
+  environment: { id: string; slug: string; kind: EnvironmentKind };
+  resource: { id: string; slug: string };
+  artifact: Artifact;
+  /** Commit built, injected as ACORN_GIT_SHA. */
+  gitSha?: string | undefined;
+}

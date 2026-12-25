@@ -1,8 +1,11 @@
 import { cors } from "@elysia/cors";
 import { openapi } from "@elysia/openapi";
-import { Elysia, NotFound, ParseError, ValidationError, problem, setupTypebox } from "elysia";
+import type { Authenticator } from "@neotamia/ntacorn-contracts";
+import { Elysia, NotFound, ParseError, ValidationError, setupTypebox } from "elysia";
 import { version } from "../package.json";
 import { log } from "./logger";
+import { createRequestTracker } from "./problem";
+import { v1Routes } from "./routes/v1";
 
 // Routes use the shared TypeBox contracts instead of Elysia's `t`, so a bundled build would drop
 // Elysia's implicit TypeBox registration and fail to compile validated routes.
@@ -11,27 +14,15 @@ setupTypebox();
 export interface AppDependencies {
   corsOrigins: (string | RegExp)[];
   isDatabaseReady: () => Promise<boolean>;
+  /** Guards /api/v1. M1: StaticTokenAuthenticator. */
+  authenticator: Authenticator;
 }
 
 // Scalar reference at /openapi and the OpenAPI 3.1 document at /openapi/json, built from the route schemas.
 const docs = openapi({ documentation: { info: { title: "NTAcorn API", version } } });
 
 export function createApp(dependencies: AppDependencies) {
-  const requests = new WeakMap<Request, { requestId: string; startedAt: number }>();
-  // RFC 9457 problem document (application/problem+json). `type` is the kebab-case slug of `code`.
-  const problemOf = <const Status extends number, const Code extends string, const Extension extends object = {}>(
-    request: Request,
-    status: Status,
-    { code, title }: { code: Code; title: string },
-    extension?: Extension
-  ) =>
-    problem(status, {
-      ...extension,
-      type: code.toLowerCase().replaceAll("_", "-"),
-      code,
-      title,
-      requestId: requests.get(request)?.requestId,
-    });
+  const { requests, problemOf } = createRequestTracker();
 
   return new Elysia()
     .onRequest(({ request, set }) => {
@@ -82,7 +73,8 @@ export function createApp(dependencies: AppDependencies) {
       return ready
         ? { status: "ready" as const }
         : problemOf(request, 503, { code: "NOT_READY", title: "Database unavailable" });
-    });
+    })
+    .use(v1Routes({ authenticator: dependencies.authenticator, problemOf }));
 }
 
 // The web app and other clients import this type through the declarations `bun run build` writes.

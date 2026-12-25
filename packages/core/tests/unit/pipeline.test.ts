@@ -1,0 +1,340 @@
+import { describe, expect, test } from "bun:test";
+import {
+  AcornError,
+  type AcornEvent,
+  type DeploymentRecord,
+  type DeploymentStatus,
+  type ErrorCode,
+  type ResourceSpec,
+} from "@neotamia/ntacorn-contracts";
+import {
+  createFakeAgent,
+  createFakeBuilder,
+  createFakeConfigEngine,
+  createFakeContextPort,
+  createFakeFetcher,
+  createFakeWorkspace,
+  createMemoryDeploymentStore,
+  makeContext,
+  untilAborted,
+  WHOAMI,
+} from "@neotamia/ntacorn-test-utils";
+import { createDeploymentPipeline, createEventBus, createRegistry, type PipelineDependencies } from "@/index";
+
+const GIT_APP: ResourceSpec = {
+  type: "application",
+  source: { kind: "git", repository: { url: "https://github.com/acme/api.git", ref: "main" } },
+  ports: [{ name: "http", containerPort: 3000, protocol: "http" }],
+  exposure: { http: { port: 3000 } },
+};
+
+function setup(spec: ResourceSpec = WHOAMI, overrides: Partial<PipelineDependencies> = {}) {
+  const context = makeContext({ spec });
+  const store = createMemoryDeploymentStore();
+  const contexts = createFakeContextPort(context);
+  const agent = createFakeAgent();
+  const imageBuilder = createFakeBuilder("image");
+  const dockerfileBuilder = createFakeBuilder("dockerfile", {
+    imageRef: `acorn.local/test:1`,
+    imageDigest: `sha256:${"1".repeat(64)}`,
+  });
+  const builders = createRegistry<typeof imageBuilder>("builders");
+  builders.register("image", imageBuilder);
+  builders.register("dockerfile", dockerfileBuilder);
+  const fetcher = createFakeFetcher();
+  const workspace = createFakeWorkspace();
+  const bus = createEventBus();
+  const published: AcornEvent[] = [];
+  for (const name of ["deployment.status_changed", "deployment.succeeded", "deployment.failed"] as const)
+    bus.on(name, payload => {
+      published.push({ name, payload } as AcornEvent);
+    });
+  const pipeline = createDeploymentPipeline({
+    store,
+    context: contexts,
+    agent,
+    builders,
+    fetcher,
+    workspace,
+    bus,
+    config: createFakeConfigEngine(),
+    ...overrides,
+  });
+  const enqueue = (extra: Partial<Parameters<typeof store.enqueue>[0]> = {}) =>
+    store.enqueue({
+      resourceId: context.resource.id,
+      trigger: "cli",
+      triggeredBy: "admin",
+      sourceRef:
+        spec.type === "application" && spec.source.kind === "git"
+          ? { kind: "git", url: spec.source.repository.url }
+          : { kind: "image", image: "traefik/whoami" },
+      ...extra,
+    });
+  const run = async (signal?: AbortSignal) => {
+    const deployment = await enqueue();
+    return { deployment, result: await pipeline.run(deployment.id, { owner: "worker-1", signal }) };
+  };
+  return {
+    context,
+    store,
+    contexts,
+    agent,
+    imageBuilder,
+    dockerfileBuilder,
+    fetcher,
+    workspace,
+    published,
+    pipeline,
+    enqueue,
+    run,
+  };
+}
+
+describe("successful deployments", () => {
+  test("an image resource goes queued, preparing, starting, verifying, active", async () => {
+    const t = setup();
+    const { deployment, result } = await t.run();
+    expect(result).toEqual({ outcome: "active", deploymentId: deployment.id, superseded: null });
+    expect(t.store.history(deployment.id)).toEqual(["preparing", "starting", "verifying", "active"]);
+    const stored = await t.store.get(deployment.id);
+    expect(stored?.status).toBe("active");
+    expect(stored?.effectiveConfig?.resource).toEqual(WHOAMI);
+    expect(stored?.artifact?.imageDigest).toBeDefined();
+    expect(stored?.spec?.services[0]?.image.ref).toBe("traefik/whoami");
+    expect(stored?.specHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(t.fetcher.fetched).toEqual([]);
+    expect(t.imageBuilder.requests).toHaveLength(1);
+    expect(t.contexts.statuses.get(t.context.resource.id)).toEqual(["deploying", "running"]);
+    expect(t.published.map(event => event.name).at(-1)).toBe("deployment.succeeded");
+    expect(t.workspace.cleaned).toEqual([deployment.id]);
+  });
+
+  test("a git resource is fetched, reads paas.yaml and goes through building", async () => {
+    const t = setup(GIT_APP);
+    t.workspace.paasYaml =
+      "version: 1\nbuild:\n  type: dockerfile\nservices:\n  web:\n    healthCheck:\n      type: http\n      path: /health\n";
+    const { deployment, result } = await t.run();
+    expect(result.outcome).toBe("active");
+    expect(t.store.history(deployment.id)).toEqual(["preparing", "building", "starting", "verifying", "active"]);
+    expect(t.fetcher.fetched[0]?.url).toBe("https://github.com/acme/api.git");
+    expect(t.dockerfileBuilder.requests[0]?.source?.commitSha).toHaveLength(40);
+    const stored = await t.store.get(deployment.id);
+    expect(stored?.effectiveConfig?.resource).toMatchObject({ healthCheck: { type: "http", path: "/health" } });
+  });
+
+  test("redeploying supersedes the previous revision when the new one starts (recreate)", async () => {
+    const t = setup();
+    const first = await t.run();
+    const second = await t.run();
+    expect(second.result).toEqual({
+      outcome: "active",
+      deploymentId: second.deployment.id,
+      superseded: first.deployment.id,
+    });
+    expect((await t.store.get(first.deployment.id))?.status).toBe("superseded");
+    expect(second.deployment.revision).toBe(2);
+  });
+
+  test("a rollback reuses the artifact and configuration without fetching or building", async () => {
+    const t = setup(GIT_APP);
+    const first = await t.run();
+    await t.run();
+    const original = await t.store.get(first.deployment.id);
+    const rollback = await t.enqueue({
+      trigger: "rollback",
+      rollbackOf: first.deployment.id,
+      artifact: original?.artifact,
+    });
+    const result = await t.pipeline.run(rollback.id, { owner: "worker-1" });
+    expect(result.outcome).toBe("active");
+    expect(rollback.revision).toBe(3);
+    expect(t.fetcher.fetched).toHaveLength(2);
+    expect(t.dockerfileBuilder.requests).toHaveLength(2);
+    const stored = await t.store.get(rollback.id);
+    expect(stored?.artifact).toEqual(original?.artifact);
+    expect(stored?.effectiveConfig).toEqual(original?.effectiveConfig);
+  });
+});
+
+describe("failures at each step", () => {
+  const cases: [string, ResourceSpec, (t: ReturnType<typeof setup>) => void, ErrorCode, DeploymentStatus[]][] = [
+    [
+      "fetch",
+      GIT_APP,
+      t => (t.fetcher.behaviour = new Error("git: authentication failed for token ghp_secret")),
+      "SOURCE_FETCH_FAILED",
+      ["preparing", "failed"],
+    ],
+    [
+      "resolve (invalid paas.yaml)",
+      GIT_APP,
+      t => (t.workspace.paasYaml = "version: 2\n"),
+      "INVALID_PAAS_CONFIG",
+      ["preparing", "failed"],
+    ],
+    [
+      "build",
+      GIT_APP,
+      t => (t.dockerfileBuilder.behaviour = new AcornError("BUILD_FAILED", "Dockerfile step 3 failed")),
+      "BUILD_FAILED",
+      ["preparing", "building", "failed"],
+    ],
+    [
+      "build (image pull)",
+      WHOAMI,
+      t => (t.imageBuilder.behaviour = new AcornError("IMAGE_PULL_FAILED", "manifest unknown")),
+      "IMAGE_PULL_FAILED",
+      ["preparing", "failed"],
+    ],
+    [
+      "apply",
+      WHOAMI,
+      t => (t.agent.behaviour = new Error("docker compose exited with 1")),
+      "RUNTIME_APPLY_FAILED",
+      ["preparing", "starting", "verifying", "failed"],
+    ],
+    [
+      "verify",
+      WHOAMI,
+      t =>
+        (t.agent.behaviour = {
+          networksCreated: [],
+          edgeAttached: [],
+          containers: [],
+          healthy: false,
+          services: [{ service: "web", healthy: false }],
+        }),
+      "HEALTHCHECK_FAILED",
+      ["preparing", "starting", "verifying", "failed"],
+    ],
+  ];
+
+  test.each(cases)("%s", async (_, spec, arrange, code, history) => {
+    const t = setup(spec);
+    arrange(t);
+    const { deployment, result } = await t.run();
+    expect(result).toMatchObject({ outcome: "failed", error: { code } });
+    expect(t.store.history(deployment.id)).toEqual(history);
+    const stored = await t.store.get(deployment.id);
+    expect(stored?.status).toBe("failed");
+    expect(stored?.error?.code).toBe(code);
+    // Unknown errors never leak their message (tokens, tool output).
+    expect(JSON.stringify(stored?.error)).not.toContain("ghp_secret");
+    expect(t.published.at(-1)).toMatchObject({ name: "deployment.failed", payload: { errorCode: code } });
+    expect(t.workspace.cleaned).toEqual([deployment.id]);
+  });
+
+  test("snapshot: an invalid derived spec is refused before the runtime is touched", async () => {
+    const engine = createFakeConfigEngine();
+    const t = setup(WHOAMI, { config: { ...engine, derive: input => ({ ...engine.derive(input), services: [] }) } });
+    const { deployment, result } = await t.run();
+    expect(result).toMatchObject({ outcome: "failed", error: { code: "VALIDATION_ERROR", step: "snapshot" } });
+    expect(t.agent.deployed).toEqual([]);
+    expect((await t.store.get(deployment.id))?.spec).toBeUndefined();
+  });
+
+  test("the runtime status turns failed only once the runtime was touched", async () => {
+    const t = setup(GIT_APP);
+    t.dockerfileBuilder.behaviour = new Error("boom");
+    await t.run();
+    expect(t.contexts.statuses.get(t.context.resource.id)).toBeUndefined();
+    t.dockerfileBuilder.behaviour = { imageRef: "x" };
+    t.agent.behaviour = new Error("boom");
+    await t.run();
+    expect(t.contexts.statuses.get(t.context.resource.id)).toEqual(["deploying", "failed"]);
+  });
+
+  test.each<[string, ResourceSpec, string]>([
+    ["unsupported resource types", { type: "cache", engine: "redis", version: "8" }, "UNSUPPORTED_RESOURCE_TYPE"],
+    [
+      "compose builds",
+      {
+        ...GIT_APP,
+        source: {
+          kind: "git",
+          repository: { url: "https://x.re/a.git" },
+          build: { type: "compose", composeFile: "compose.yaml" },
+        },
+      } as ResourceSpec,
+      "UNSUPPORTED_BUILD_TYPE",
+    ],
+  ])("refuses %s", async (_, spec, code) => {
+    const t = setup(spec);
+    const { result } = await t.run();
+    expect(result).toMatchObject({ outcome: "failed", error: { code } });
+  });
+});
+
+describe("cancellation", () => {
+  test("cancelling during the build stops the builder and ends cancelled", async () => {
+    const t = setup(GIT_APP);
+    const controller = new AbortController();
+    t.dockerfileBuilder.behaviour = async signal => {
+      controller.abort();
+      return untilAborted(signal);
+    };
+    const { deployment, result } = await t.run(controller.signal);
+    expect(result).toEqual({ outcome: "cancelled", deploymentId: deployment.id });
+    const stored = await t.store.get(deployment.id);
+    expect(stored).toMatchObject({ status: "cancelled", error: { code: "CANCELLED", step: "build" } });
+    expect(t.agent.deployed).toEqual([]);
+  });
+
+  test("a cancellation after the runtime started is not honoured", async () => {
+    const t = setup();
+    const controller = new AbortController();
+    t.agent.behaviour = async () => {
+      controller.abort();
+      return { networksCreated: [], edgeAttached: [], containers: [], healthy: true, services: [] };
+    };
+    const { result } = await t.run(controller.signal);
+    expect(result.outcome).toBe("active");
+  });
+});
+
+describe("leases", () => {
+  test("a deployment already claimed or busy is not run twice", async () => {
+    const t = setup();
+    const first = await t.enqueue();
+    const second = await t.enqueue();
+    await t.store.claim(first.id, "other-worker", 60_000);
+    expect(await t.pipeline.run(second.id, { owner: "worker-1" })).toEqual({
+      outcome: "not_claimed",
+      deploymentId: second.id,
+    });
+    expect(await t.pipeline.run(first.id, { owner: "worker-1" })).toEqual({
+      outcome: "not_claimed",
+      deploymentId: first.id,
+    });
+  });
+
+  test("an expired lease stops the pipeline without writing anything else", async () => {
+    const t = setup(GIT_APP, { leaseMs: 30 });
+    let record: DeploymentRecord | undefined;
+    t.dockerfileBuilder.behaviour = async signal => {
+      t.store.expireLease(record!.id);
+      return untilAborted(signal);
+    };
+    record = await t.enqueue();
+    const result = await t.pipeline.run(record.id, { owner: "worker-1" });
+    expect(result).toEqual({ outcome: "lease_lost", deploymentId: record.id });
+    expect((await t.store.get(record.id))?.status).toBe("building");
+
+    const recovered = await t.pipeline.recoverInterrupted();
+    expect(recovered.map(entry => [entry.id, entry.status, entry.error?.code])).toEqual([
+      [record.id, "failed", "INTERRUPTED"],
+    ]);
+    expect(t.published.at(-1)).toMatchObject({ name: "deployment.failed", payload: { errorCode: "INTERRUPTED" } });
+  });
+
+  test("the lease is renewed while a long step runs", async () => {
+    const t = setup(GIT_APP, { leaseMs: 30 });
+    t.dockerfileBuilder.behaviour = async () => {
+      await Bun.sleep(100);
+      return { imageRef: "acorn.local/x:1" };
+    };
+    const { result } = await t.run();
+    expect(result.outcome).toBe("active");
+  });
+});

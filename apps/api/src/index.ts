@@ -2,13 +2,18 @@ export type { App } from "./app";
 import { createDatabase, runMigrations } from "@neotamia/ntacorn-database";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
+import { createStaticTokenAuthenticator } from "./auth/static-token";
 import { loadApiEnv } from "./env";
 import { log } from "./logger";
 
 const env = await loadApiEnv();
 const { client, db } = createDatabase(env.databaseUrl);
+if (!env.adminToken) log("warn", "auth.no_admin_token");
+// The worker and the composition root (bootstrap.ts) are started by lot F once the instance settings
+// repository provides the instanceId.
 const app = createApp({
   corsOrigins: env.corsOrigins,
+  authenticator: createStaticTokenAuthenticator(env.adminToken),
   isDatabaseReady: async () => {
     try {
       await db.execute(sql`select 1`);

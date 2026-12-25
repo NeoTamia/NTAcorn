@@ -3,6 +3,13 @@ export interface ApiEnv {
   port: number;
   corsOrigins: (string | RegExp)[];
   databaseUrl: string;
+  /** Deployment queue and cache (lot F). */
+  redisUrl: string | undefined;
+  /** Single administrator token (M1). Absent: every /api/v1 request is refused. */
+  adminToken: string | undefined;
+  /** Worker state: clones and build logs. */
+  stateDir: string;
+  deployConcurrency: number;
 }
 
 // A leading `*.` allows any subdomain depth, for example worktree-isolated
@@ -48,10 +55,23 @@ export async function loadApiEnv(): Promise<ApiEnv> {
   const corsOrigins = corsEntries.flatMap(entry => parseCorsOrigin(entry) ?? []);
   if (!corsEntries.length || corsOrigins.length !== corsEntries.length)
     throw new Error("CORS_ORIGINS must contain HTTP origins without paths");
+  const redisUrl = await readSecret("REDIS_URL");
+  if (redisUrl && !["redis:", "rediss:"].includes(URL.parse(redisUrl)?.protocol ?? ""))
+    throw new Error("REDIS_URL must be a redis:// or rediss:// URL");
+  const adminToken = await readSecret("ACORN_ADMIN_TOKEN");
+  if (adminToken !== undefined && adminToken.length < 32)
+    throw new Error("ACORN_ADMIN_TOKEN must hold at least 32 characters");
+  const deployConcurrency = Number(process.env.ACORN_DEPLOY_CONCURRENCY || "2");
+  if (!Number.isInteger(deployConcurrency) || deployConcurrency < 1 || deployConcurrency > 32)
+    throw new Error("ACORN_DEPLOY_CONCURRENCY must be an integer between 1 and 32");
   return {
     host: nook.HOST ?? process.env.API_HOST ?? "0.0.0.0",
     port,
     corsOrigins,
     databaseUrl,
+    redisUrl,
+    adminToken,
+    stateDir: process.env.ACORN_STATE_DIR || ".acorn-state",
+    deployConcurrency,
   };
 }

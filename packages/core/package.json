@@ -16,10 +16,12 @@
   },
   "dependencies": {
     "@neotamia/ntacorn-contracts": "workspace:*",
-    "@neotamia/ntacorn-project-config": "workspace:*"
+    "@neotamia/ntacorn-project-config": "workspace:*",
+    "typebox": "catalog:"
   },
   "devDependencies": {
     "@neotamia/ntacorn-config": "workspace:*",
+    "@neotamia/ntacorn-test-utils": "workspace:*",
     "@types/bun": "catalog:",
     "typescript": "catalog:"
   }

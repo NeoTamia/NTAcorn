@@ -38,6 +38,7 @@
       "devDependencies": {
         "@neotamia/nook-run": "catalog:",
         "@neotamia/ntacorn-config": "workspace:*",
+        "@neotamia/ntacorn-test-utils": "workspace:*",
         "@types/bun": "catalog:",
         "typescript": "catalog:",
       },
@@ -96,6 +97,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@elysia/eden": "catalog:",
+        "@neotamia/ntacorn-contracts": "workspace:*",
       },
       "devDependencies": {
         "@neotamia/ntacorn-api": "workspace:*",
@@ -150,9 +152,11 @@
       "dependencies": {
         "@neotamia/ntacorn-contracts": "workspace:*",
         "@neotamia/ntacorn-project-config": "workspace:*",
+        "typebox": "catalog:",
       },
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
+        "@neotamia/ntacorn-test-utils": "workspace:*",
         "@types/bun": "catalog:",
         "typescript": "catalog:",
       },
