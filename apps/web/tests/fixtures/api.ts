@@ -1,11 +1,17 @@
 import {
   LOCAL_SERVER_ID,
+  type DeployTrigger,
   type DeploymentDetail,
   type DeploymentEvent,
   type Domain,
   type EffectiveConfigView,
   type Environment,
+  type GitApp,
+  type GitInstallation,
+  type Preview,
+  type PreviewPolicy,
   type Project,
+  type RepositoryLink,
   type Resource,
   type Server,
   type Variable,
@@ -27,6 +33,13 @@ export const ids = {
   deployment3: "0194f5a0-0000-7000-8000-000000000013",
   node2: "0194f5a0-0000-7000-8000-000000000031",
   node3: "0194f5a0-0000-7000-8000-000000000032",
+  gitApp: "0194f5a0-0000-7000-8000-000000000041",
+  installation: "0194f5a0-0000-7000-8000-000000000042",
+  suspendedInstallation: "0194f5a0-0000-7000-8000-000000000043",
+  link: "0194f5a0-0000-7000-8000-000000000044",
+  branchTrigger: "0194f5a0-0000-7000-8000-000000000045",
+  tagTrigger: "0194f5a0-0000-7000-8000-000000000046",
+  preview12: "0194f5a0-0000-7000-8000-000000000047",
 } as const;
 
 export const project: Project = {
@@ -301,6 +314,145 @@ export const buildLog = [
   { at: "2026-12-24T16:38:04Z", stream: "build", line: "Image is up to date" },
 ];
 
+// Git integration (M3). The App's secrets and the basic auth password never reach the API bodies.
+
+export const gitApp: GitApp = {
+  id: ids.gitApp,
+  provider: "github",
+  appId: 4242,
+  slug: "ntacorn-shop",
+  htmlUrl: "https://github.com/apps/ntacorn-shop",
+  clientId: "Iv1.0123456789abcdef",
+  ownerLogin: "neotamia",
+  createdAt: at("2026-12-25T08:00:00Z"),
+  updatedAt: at("2026-12-25T08:00:00Z"),
+};
+
+export const installations: GitInstallation[] = [
+  {
+    id: ids.installation,
+    gitAppId: ids.gitApp,
+    installationId: 101,
+    accountLogin: "neotamia",
+    accountType: "Organization",
+    repositories: [
+      {
+        repoId: 9001,
+        owner: "neotamia",
+        repo: "shop",
+        fullName: "neotamia/shop",
+        private: true,
+        defaultBranch: "main",
+      },
+      { repoId: 9002, owner: "neotamia", repo: "docs", fullName: "neotamia/docs", private: false },
+    ],
+    createdAt: at("2026-12-25T08:05:00Z"),
+    updatedAt: at("2026-12-25T08:05:00Z"),
+  },
+  {
+    id: ids.suspendedInstallation,
+    gitAppId: ids.gitApp,
+    installationId: 102,
+    accountLogin: "octo",
+    accountType: "User",
+    suspendedAt: at("2026-12-25T09:00:00Z"),
+    repositories: [],
+    createdAt: at("2026-12-25T08:10:00Z"),
+    updatedAt: at("2026-12-25T09:00:00Z"),
+  },
+];
+
+/** The Orders API builds from the `api` directory of neotamia/shop. */
+export const repositoryLink: RepositoryLink = {
+  id: ids.link,
+  resourceId: ids.api,
+  installationId: 101,
+  owner: "neotamia",
+  repo: "shop",
+  repoId: 9001,
+  defaultBranch: "main",
+  path: "api",
+  createdAt: at("2026-12-25T08:20:00Z"),
+  updatedAt: at("2026-12-25T08:20:00Z"),
+};
+
+export const triggers: DeployTrigger[] = [
+  {
+    id: ids.tagTrigger,
+    resourceId: ids.api,
+    kind: "tag",
+    pattern: "v*",
+    environmentId: ids.production,
+    requireCiPass: false,
+    enabled: false,
+    createdAt: at("2026-12-25T08:30:00Z"),
+    updatedAt: at("2026-12-25T08:30:00Z"),
+  },
+  {
+    id: ids.branchTrigger,
+    resourceId: ids.api,
+    kind: "branch",
+    pattern: "main",
+    environmentId: ids.production,
+    requireCiPass: true,
+    enabled: true,
+    createdAt: at("2026-12-25T08:25:00Z"),
+    updatedAt: at("2026-12-25T08:25:00Z"),
+  },
+];
+
+export const previewPolicy: PreviewPolicy = {
+  projectId: ids.project,
+  enabled: true,
+  templateEnvironmentId: ids.production,
+  ttl: "168h",
+  basicAuth: { user: "preview" },
+  requireCiPass: true,
+  maxConcurrent: 5,
+  updatedAt: at("2026-12-25T08:40:00Z"),
+};
+
+/** The preview environment of pull request 12 (M3-F), on the server of its template, production. */
+export const previewEnvironment: Environment = {
+  id: ids.preview12,
+  projectId: ids.project,
+  slug: "pr-12",
+  name: "PR #12",
+  kind: "preview",
+  status: "active",
+  defaults: {},
+  serverId: LOCAL_SERVER_ID,
+  preview: { pullRequest: 12, ref: "feature/cart", sha: "3f6c1d2e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d" },
+  expiresAt: at("2027-01-01T09:00:00Z"),
+  createdAt: at("2026-12-25T09:00:00Z"),
+  updatedAt: at("2026-12-25T09:00:00Z"),
+};
+
+export const previews: Preview[] = [
+  {
+    projectId: ids.project,
+    pullRequest: 12,
+    state: "active",
+    slug: "pr-12",
+    environmentId: ids.preview12,
+    headRef: "feature/cart",
+    headSha: "3f6c1d2e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d",
+    fork: false,
+    url: "https://api-pr-12-shop.preview.example.com",
+    expiresAt: at("2027-01-01T09:00:00Z"),
+    createdAt: at("2026-12-25T09:00:00Z"),
+  },
+  {
+    projectId: ids.project,
+    pullRequest: 15,
+    state: "awaiting_approval",
+    slug: "pr-15",
+    headRef: "patch-1",
+    headSha: "9e8f7a6b5c4d3f6c1d2e9a8b7c6d5e4f3a2b1c0d",
+    fork: true,
+  },
+];
+
 export type FakeRoute = { status?: number; body: unknown; type?: string };
 
 const list = (items: unknown[]): FakeRoute => ({ body: { items } });
@@ -325,6 +477,13 @@ export function fakeRoutes(): Record<string, FakeRoute> {
     [`GET /resources/${ids.api}/deployments`]: list([]),
     [`GET /resources/${ids.api}/domains`]: list([]),
     [`GET /resources/${ids.api}/variables`]: list([]),
+    "GET /git/github/app": { body: gitApp },
+    "GET /git/installations": list(installations),
+    [`GET /resources/${ids.api}/repository`]: { body: repositoryLink },
+    [`GET /resources/${ids.api}/triggers`]: list(triggers),
+    [`GET /resources/${ids.web}/triggers`]: list([]),
+    [`GET /projects/${ids.project}/preview-policy`]: { body: previewPolicy },
+    [`GET /projects/${ids.project}/previews`]: list(previews),
   };
   for (const resource of resources) routes[`GET /resources/${resource.id}`] = { body: resource };
   for (const server of servers) routes[`GET /servers/${server.id}`] = { body: server };

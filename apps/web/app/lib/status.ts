@@ -3,6 +3,7 @@ import {
   type CertificateStatus,
   type DeploymentStatus,
   type LifecycleStatus,
+  type PreviewState,
   type ResourceStatus,
   type ServerStatus,
 } from "@neotamia/ntacorn-contracts";
@@ -49,7 +50,15 @@ const SERVER_TONES: Record<ServerStatus, Tone> = {
   removing: "warning",
 };
 
-export type StatusKind = "deployment" | "resource" | "certificate" | "lifecycle" | "server";
+/** A fork's pull request waits for an administrator (I34): the only state that needs someone. */
+const PREVIEW_TONES: Record<PreviewState, Tone> = {
+  awaiting_approval: "warning",
+  waiting_ci: "progress",
+  active: "success",
+  deleting: "warning",
+};
+
+export type StatusKind = "deployment" | "resource" | "certificate" | "lifecycle" | "server" | "preview";
 
 export function statusTone(kind: StatusKind, status: string): Tone {
   const table: Record<string, Tone> = {
@@ -58,6 +67,7 @@ export function statusTone(kind: StatusKind, status: string): Tone {
     certificate: CERTIFICATE_TONES,
     lifecycle: LIFECYCLE_TONES,
     server: SERVER_TONES,
+    preview: PREVIEW_TONES,
   }[kind];
   return table[status] ?? "neutral";
 }

@@ -87,3 +87,21 @@ export function integerOption(values: OptionValues, name: string, min: number, m
     throw usageError(`--${name} must be an integer between ${min} and ${max}`);
   return number;
 }
+
+/**
+ * The positional arguments named in `required`, refusing missing ones and more than `optional`
+ * extra ones (read from `positionals` by the caller). The names label the usage error.
+ */
+export function positionalArguments<const Required extends readonly string[]>(
+  positionals: readonly string[],
+  required: Required,
+  optional = 0
+): { [Index in keyof Required]: string } {
+  required.forEach((name, index) => {
+    if (positionals[index] === undefined) throw usageError(`Missing <${name}>.`);
+  });
+  const limit = required.length + optional;
+  if (positionals.length > limit) throw usageError(`Unexpected argument: ${positionals[limit]}`);
+  // The loop above guarantees one string per required name.
+  return positionals.slice(0, required.length) as unknown as { [Index in keyof Required]: string };
+}

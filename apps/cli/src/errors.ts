@@ -42,6 +42,22 @@ const HINTS: Record<string, string> = {
     "and that `acorn server list` shows it online.",
   JOIN_TOKEN_INVALID: "Join tokens work once and expire. Get a new one with `acorn server token <server>`.",
   UNAUTHORIZED: "Run `acorn login` or set ACORN_TOKEN.",
+  // M3 (spec M3 3): Git integration and previews.
+  GIT_APP_NOT_CONFIGURED: "This instance has no GitHub App yet. Create it with `acorn git app setup`.",
+  REPOSITORY_NOT_ACCESSIBLE:
+    "No installation of the GitHub App reaches this repository. Install the App on its account and grant it " +
+    "the repository on GitHub, then check `acorn git repos`.",
+  PREVIEW_LIMIT_REACHED:
+    "The project runs as many previews as its policy allows. Destroy one with `acorn preview destroy <pr>`, " +
+    "or raise the limit with `acorn preview policy --max <n>`.",
+  PREVIEW_FORK_NOT_APPROVED:
+    "Pull requests from forks never deploy on their own. Review the change, then run `acorn preview approve <pr>`.",
+  TRIGGER_PATTERN_INVALID:
+    "A pattern is a glob on the short branch or tag name, such as `main`, `release/*` or `v*`: " +
+    "`*` stops at /, `**` does not, `?` is one character.",
+  WEBHOOK_SIGNATURE_INVALID:
+    "GitHub signs each webhook with the App's webhook secret; a delivery without a valid signature is refused.",
+  NOT_IMPLEMENTED: "This version of the NTAcorn API does not serve it yet.",
 };
 
 /**
@@ -64,4 +80,11 @@ export function describeError(error: unknown): { message: string; exitCode: numb
     return { message: `${title}${code}${detail}${property}${hint}`, exitCode: 1 };
   }
   return { message: "Unexpected error.", exitCode: 1 };
+}
+
+/** Status and problem code of an Eden error, to tell an expected answer (no link yet) from a failure. */
+export function problemOf(error: unknown): { status: number; code?: string } | undefined {
+  if (!isRecord(error) || typeof error.status !== "number" || !("value" in error)) return undefined;
+  const code = isRecord(error.value) && typeof error.value.code === "string" ? error.value.code : undefined;
+  return code === undefined ? { status: error.status } : { status: error.status, code };
 }

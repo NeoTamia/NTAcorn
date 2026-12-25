@@ -7,6 +7,7 @@ import {
   type ResourceVolume,
   type TlsStrategy,
   type VariableInput,
+  type VariableProfile,
 } from "@neotamia/ntacorn-contracts";
 import { booleanOption, integerOption, stringOption } from "../args";
 import type { Command, Context } from "../context";
@@ -203,11 +204,22 @@ export const domainList: Command = {
   },
 };
 
-/** Variables of a resource with --resource, else of the selected environment. */
+/** Values of VariableProfileSchema (the contracts export no list of them). */
+const VARIABLE_PROFILES = ["default", "preview"] as const satisfies readonly VariableProfile[];
+
+/**
+ * Variables of a resource with --resource, else of the selected environment. `--profile preview`
+ * (M3, NTA-25) addresses the overlay previews apply on top of the template environment's variables.
+ */
 async function variablesLevel(context: Context) {
   const client = await context.client();
   const resourceRef = stringOption(context.args.values, "resource");
+  const profile = stringOption(context.args.values, "profile");
+  if (profile !== undefined && !(VARIABLE_PROFILES as readonly string[]).includes(profile))
+    throw usageError(`--profile must be one of ${VARIABLE_PROFILES.join(", ")}.`);
   if (resourceRef) {
+    if (profile !== undefined)
+      throw usageError("--profile applies to environment variables only; leave out --resource.");
     const resource = await resolveResource(context, resourceRef);
     const level = client.api.v1.resources({ resourceId: resource.id }).variables;
     return {
@@ -218,10 +230,11 @@ async function variablesLevel(context: Context) {
   }
   const { environment } = await resolveEnvironment(context);
   const level = client.api.v1.environments({ environmentId: environment.id }).variables;
+  const query = profile === undefined ? {} : { query: { profile: profile as VariableProfile } };
   return {
-    label: `environment ${environment.slug}`,
-    get: () => level.get(),
-    put: (variables: VariableInput[]) => level.put({ variables }),
+    label: `environment ${environment.slug}${profile === "preview" ? " (preview profile)" : ""}`,
+    get: () => level.get(query),
+    put: (variables: VariableInput[]) => level.put({ variables }, query),
   };
 }
 
@@ -236,9 +249,10 @@ function parseAssignment(text: string): { key: string; value: string } {
 
 export const varSet: Command = {
   name: "var set",
-  usage: "acorn var set KEY=VALUE... [--secret] [--resource <resource>]",
-  summary: "Add or change variables of the environment, or of a resource with --resource (secrets stay secret)",
-  options: { secret: { type: "boolean" }, resource: { type: "string" } },
+  usage: "acorn var set KEY=VALUE... [--secret] [--resource <resource> | --profile default|preview]",
+  summary:
+    "Add or change variables of the environment, of a resource (--resource) or of the previews (--profile preview)",
+  options: { secret: { type: "boolean" }, resource: { type: "string" }, profile: { type: "string" } },
   async run(context) {
     const assignments = context.args.positionals.map(parseAssignment);
     if (assignments.length === 0) throw usageError("Pass at least one KEY=VALUE.");
@@ -269,9 +283,9 @@ export const varSet: Command = {
 
 export const varList: Command = {
   name: "var list",
-  usage: "acorn var list [--resource <resource>]",
+  usage: "acorn var list [--resource <resource> | --profile default|preview]",
   summary: "List the variables (secret values are never shown)",
-  options: { resource: { type: "string" } },
+  options: { resource: { type: "string" }, profile: { type: "string" } },
   async run(context) {
     const level = await variablesLevel(context);
     const { items } = await unwrap(level.get());
