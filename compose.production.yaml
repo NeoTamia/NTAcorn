@@ -1,7 +1,7 @@
 name: ntacorn-production
 
-# Single-host NTAcorn (M1, NTA-35 preview): the API with its deployment worker, PostgreSQL and
-# Redis, behind acorn-caddy. Start the edge first: it creates the acorn-platform network this file
+# NTAcorn control plane (M1, NTA-35 preview, M2): the API with its deployment worker, PostgreSQL and
+# Redis, behind acorn-caddy. Remote nodes run deploy/agent/compose.yaml (docs/multi-node.md). Start the edge first: it creates the acorn-platform network this file
 # joins (docker compose -f deploy/edge/compose.yaml up -d). See deploy/README.md and docs/poc.md.
 
 x-runtime: &runtime
@@ -71,6 +71,16 @@ services:
       ACORN_EDGE_CONTAINER: ${ACORN_EDGE_CONTAINER:-acorn-caddy}
       ACORN_DEPLOY_CONCURRENCY: ${ACORN_DEPLOY_CONCURRENCY:-2}
       ACORN_STATE_DIR: /var/lib/acorn
+      # Multi-node (M2, docs/multi-node.md). The instance CA signs the agents: it lives on the state
+      # volume and must be kept with the database. Agents join through ACORN_PUBLIC_URL, the API's
+      # public URL behind acorn-caddy, and the API then calls them over mTLS.
+      ACORN_LOCAL_AGENT: ${ACORN_LOCAL_AGENT:-true}
+      ACORN_CA_DIR: /var/lib/acorn/ca
+      ACORN_PUBLIC_URL: ${ACORN_PUBLIC_URL:?set ACORN_PUBLIC_URL}
+      ACORN_AGENT_HEARTBEAT_MS: ${ACORN_AGENT_HEARTBEAT_MS:-15000}
+      ACORN_AGENT_REATTACH_TIMEOUT: ${ACORN_AGENT_REATTACH_TIMEOUT:-120000}
+      # Certificate probes of the local edge (M2-G), over the acorn-platform network.
+      ACORN_EDGE_PROBE_ADDRESS: ${ACORN_EDGE_CONTAINER:-acorn-caddy}:443
       # The Docker CLI (compose, buildx) keeps its configuration under the writable state volume.
       DOCKER_CONFIG: /var/lib/acorn/docker
       NODE_ENV: production
@@ -78,9 +88,9 @@ services:
       - database_url
       - admin_token
       - secret_key
-    # The LocalAgent (M1) drives the host's Docker engine: the socket is root-equivalent access,
-    # accepted for the single-host POC and moved to the agent in M2. The bun user joins the group
-    # that owns the socket on the host (stat -c %g /var/run/docker.sock).
+    # The LocalAgent drives the host's Docker engine (server `local`): the socket is root-equivalent
+    # access. A control plane that runs no workload sets ACORN_LOCAL_AGENT=false; the socket is then
+    # unused. The bun user joins the group that owns the socket on the host (stat -c %g /var/run/docker.sock).
     group_add:
       - ${DOCKER_GID:?set DOCKER_GID}
     volumes:
@@ -146,7 +156,7 @@ networks:
 
 volumes:
   postgres-data:
-  # Clones, build logs and Compose working directories of the worker.
+  # Clones, build logs and Compose working directories of the worker, and the instance CA (M2).
   acorn-state:
 
 secrets:
