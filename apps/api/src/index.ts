@@ -40,7 +40,15 @@ const repositories = createRepositories(db, {
 const instance = await repositories.instance.ensure({ baseDomain: env.baseDomain });
 const store = createDeploymentStore(db);
 const context = createDeploymentContextPort(repositories);
-const platform = bootstrap({ instanceId: instance.instanceId, stateDir: env.stateDir, store, context });
+if (env.allowFileGitUrls) log("warn", "git.file_urls_allowed");
+const platform = bootstrap({
+  instanceId: instance.instanceId,
+  stateDir: env.stateDir,
+  edgeContainer: env.edgeContainer,
+  allowFileGitUrls: env.allowFileGitUrls,
+  store,
+  context,
+});
 
 // Redis dispatches deployment ids (Q2). Without it the API still serves the catalog, but refuses
 // new deployments until REDIS_URL is set.

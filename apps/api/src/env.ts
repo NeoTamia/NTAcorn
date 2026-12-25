@@ -17,6 +17,10 @@ export interface ApiEnv {
   baseDomain: string;
   /** AES-256-GCM key of secret variables (Q8). Absent: secret variables are refused. */
   secretKey: Uint8Array | undefined;
+  /** Test only (ACORN_GIT_ALLOW_FILE_URLS=true): lets the git fetcher clone file:// repositories. */
+  allowFileGitUrls: boolean;
+  /** Edge container the runtime attaches to managed networks. Default acorn-caddy. */
+  edgeContainer: string | undefined;
 }
 
 // A leading `*.` allows any subdomain depth, for example worktree-isolated
@@ -80,6 +84,7 @@ export async function loadApiEnv(): Promise<ApiEnv> {
   } catch {
     throw new Error("ACORN_SECRET_KEY must hold 32 bytes, as 64 hex characters or base64");
   }
+  const allowFileGitUrls = process.env.ACORN_GIT_ALLOW_FILE_URLS === "true";
   return {
     host: nook.HOST ?? process.env.API_HOST ?? "0.0.0.0",
     port,
@@ -91,5 +96,7 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     deployConcurrency,
     baseDomain,
     secretKey,
+    allowFileGitUrls,
+    edgeContainer: process.env.ACORN_EDGE_CONTAINER || undefined,
   };
 }
