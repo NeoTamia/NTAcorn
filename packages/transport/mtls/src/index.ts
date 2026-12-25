@@ -3,6 +3,7 @@
 // dependency (openssl is a system CLI), key files in mode 0600, verification never disabled.
 
 export {
+  CERTIFICATE_BACKDATE_MS,
   createCsr,
   createOpensslCertificateAuthority,
   generateEcKey,
