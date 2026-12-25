@@ -5,7 +5,7 @@ import type { ProbeRunner } from "@/probe";
 import { createFakeCompose, fixtureEmitter, type FakeCompose } from "./support/compose";
 import { createFakeEngine, type FakeEngine } from "./support/fake-engine";
 import { recordingContext, refOf, whoamiSpec } from "./support/specs";
-import { createFakeEdge, testIds, type TestIds } from "./support/test-utils";
+import { createFakeEdge, testIds, type TestIds } from "@neotamia/ntacorn-test-utils";
 
 const EDGE = "acorn-caddy-unit";
 

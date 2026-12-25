@@ -9,7 +9,13 @@ import {
   type ResourceSpec,
   type VolumeRetention,
 } from "@neotamia/ntacorn-contracts";
-import { WHOAMI, makeContext, makeDeploymentSpec, makeEffectiveConfig, type TestIds } from "./test-utils";
+import {
+  WHOAMI,
+  makeContext,
+  makeDeploymentSpec,
+  makeEffectiveConfig,
+  type TestIds,
+} from "@neotamia/ntacorn-test-utils";
 
 export const WHOAMI_IMAGE = "traefik/whoami:v1.11";
 

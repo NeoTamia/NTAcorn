@@ -9,8 +9,6 @@ import {
   type EffectiveConfig,
   type ResourceSpec,
 } from "@neotamia/ntacorn-contracts";
-// runtime-docker does not declare @neotamia/ntacorn-test-utils yet and lot A may not edit its
-// package.json: import the fakes by path until the integrator adds the dev dependency.
 import {
   TEST_ARTIFACT,
   WHOAMI,
@@ -18,7 +16,7 @@ import {
   makeContext,
   makeDeploymentSpec,
   makeEffectiveConfig,
-} from "../../../../../test-utils/src/index";
+} from "@neotamia/ntacorn-test-utils";
 
 export { createFakeEdge, WHOAMI };
 
