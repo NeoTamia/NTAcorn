@@ -55,7 +55,9 @@ let counter = 0;
  * Fake agent of a remote server: `down` makes every call fail as an unreachable agent would, and the
  * certificate renewal installs what it is given.
  */
-export interface FakeRemoteAgent extends FakeAgent, RemoteAgentConnection {
+export interface FakeRemoteAgent
+  // The fake agent leaves the renewal optional, as the port does; a remote connection has it.
+  extends Omit<FakeAgent, "createCertificateCsr" | "installCertificate">, RemoteAgentConnection {
   down: boolean;
   /** Servers the registry built a connection for (endpoint and pinned fingerprint). */
   connections: Server[];
