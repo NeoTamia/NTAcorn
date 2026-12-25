@@ -168,7 +168,11 @@ export const UpdateResourceSchema = Type.Object(
 export const VariableInputSchema = Type.Object(
   {
     key: EnvKeySchema,
-    value: Type.String({ maxLength: 65_536 }),
+    /**
+     * Required, except for a secret that already exists at this level with the same key: an absent
+     * value keeps the stored one, since the API never returns secret values.
+     */
+    value: Type.Optional(Type.String({ maxLength: 65_536 })),
     isSecret: Type.Optional(Type.Boolean({ default: false })),
   },
   strict

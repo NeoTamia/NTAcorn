@@ -1,8 +1,9 @@
 import { cors } from "@elysia/cors";
 import { openapi } from "@elysia/openapi";
-import type { Authenticator } from "@neotamia/ntacorn-contracts";
+import { AcornError, ERROR_DETAILS, type Authenticator } from "@neotamia/ntacorn-contracts";
 import { Elysia, NotFound, ParseError, ValidationError, setupTypebox } from "elysia";
 import { version } from "../package.json";
+import type { ControlPlane } from "./control-plane";
 import { log } from "./logger";
 import { createRequestTracker } from "./problem";
 import { v1Routes } from "./routes/v1";
@@ -16,13 +17,15 @@ export interface AppDependencies {
   isDatabaseReady: () => Promise<boolean>;
   /** Guards /api/v1. M1: StaticTokenAuthenticator. */
   authenticator: Authenticator;
+  /** Services behind /api/v1. */
+  controlPlane: ControlPlane;
 }
 
 // Scalar reference at /openapi and the OpenAPI 3.1 document at /openapi/json, built from the route schemas.
 const docs = openapi({ documentation: { info: { title: "NTAcorn API", version } } });
 
 export function createApp(dependencies: AppDependencies) {
-  const { requests, problemOf } = createRequestTracker();
+  const { requests, problemOf, problemFor } = createRequestTracker();
 
   return new Elysia()
     .onRequest(({ request, set }) => {
@@ -41,6 +44,16 @@ export function createApp(dependencies: AppDependencies) {
       if (error instanceof ParseError)
         return problemOf(request, 400, { code: "PARSE_ERROR", title: "Invalid request body" });
       if (error instanceof NotFound) return problemOf(request, 404, { code: "NOT_FOUND", title: "Route not found" });
+      // AcornError messages are safe to show by contract (no token, no raw tool output).
+      if (error instanceof AcornError) {
+        if (ERROR_DETAILS[error.code].status >= 500)
+          log("error", "request.failed", {
+            requestId: requests.get(request)?.requestId,
+            errorType: error.name,
+            errorCode: error.code,
+          });
+        return problemFor(request, error.code, { detail: error.message });
+      }
       log("error", "request.failed", {
         requestId: requests.get(request)?.requestId,
         errorType: error instanceof Error ? error.name : "UnknownError",
@@ -74,7 +87,7 @@ export function createApp(dependencies: AppDependencies) {
         ? { status: "ready" as const }
         : problemOf(request, 503, { code: "NOT_READY", title: "Database unavailable" });
     })
-    .use(v1Routes({ authenticator: dependencies.authenticator, problemOf }));
+    .use(v1Routes({ authenticator: dependencies.authenticator, problemOf, controlPlane: dependencies.controlPlane }));
 }
 
 // The web app and other clients import this type through the declarations `bun run build` writes.

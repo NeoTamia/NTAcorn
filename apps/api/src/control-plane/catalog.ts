@@ -1,0 +1,245 @@
+import {
+  AcornError,
+  builtImageTag,
+  platformHostname,
+  type Artifact,
+  type CreateDomain,
+  type CreateEnvironment,
+  type CreateProject,
+  type CreateResource,
+  type DeploymentContext,
+  type EffectiveConfigView,
+  type Issue,
+  type Resource,
+  type UpdateDomain,
+  type UpdateEnvironment,
+  type UpdateInstanceSettings,
+  type UpdateProject,
+  type UpdateResource,
+  type ValidateConfig,
+  type ValidateConfigResult,
+  type VariableInput,
+} from "@neotamia/ntacorn-contracts";
+import { ensureActive, type ControlPlaneDependencies, type Lookups } from "./types";
+
+/** Projects, environments, resources, domains, variables, instance settings and configuration views. */
+export function createCatalogService(dependencies: ControlPlaneDependencies, find: Lookups) {
+  const { repositories, bus, config, context } = dependencies;
+
+  const platformHost = async (environmentId: string, resourceSlug: string): Promise<string> => {
+    const environment = await find.environment(environmentId);
+    const project = await find.project(environment.projectId);
+    const instance = await repositories.instance.get();
+    if (!instance) throw new AcornError("INTERNAL_ERROR", "The instance settings are not initialized");
+    return platformHostname({
+      resource: resourceSlug,
+      environment: environment.slug,
+      project: project.slug,
+      baseDomain: instance.baseDomain,
+    });
+  };
+
+  const resourceEvent = async (name: "resource.created" | "resource.updated", resource: Resource) => {
+    const { environment } = await find.lineage(resource);
+    await bus?.emit(name, {
+      projectId: environment.projectId,
+      environmentId: environment.id,
+      resourceId: resource.id,
+      slug: resource.slug,
+      type: resource.type,
+    });
+  };
+
+  const domainEvent = async (
+    name: "domain.attached" | "domain.detached",
+    domain: { resourceId: string; host: string; origin: "platform" | "custom" }
+  ) => {
+    const resource = await repositories.resources.findById(domain.resourceId);
+    if (!resource) return;
+    const { environment } = await find.lineage(resource);
+    await bus?.emit(name, {
+      projectId: environment.projectId,
+      environmentId: environment.id,
+      resourceId: resource.id,
+      host: domain.host,
+      origin: domain.origin,
+    });
+  };
+
+  /** What a deployment would build now, for the effective configuration view (NTA-44). */
+  const placeholderArtifact = (ctx: DeploymentContext): Artifact => {
+    const spec = ctx.resource.spec;
+    if ("source" in spec && spec.source.kind === "image") return { imageRef: spec.source.image };
+    return { imageRef: builtImageTag(ctx.resource.id, ctx.resource.id) };
+  };
+
+  return {
+    async instance() {
+      const settings = await repositories.instance.get();
+      if (!settings) throw new AcornError("INTERNAL_ERROR", "The instance settings are not initialized");
+      return settings;
+    },
+    updateInstance: (input: UpdateInstanceSettings) => repositories.instance.update(input),
+
+    listProjects: async () => ({ items: await repositories.projects.list() }),
+    async createProject(input: CreateProject) {
+      const { project, environment } = await repositories.projects.create(input);
+      await bus?.emit("project.created", { projectId: project.id, slug: project.slug });
+      await bus?.emit("environment.created", {
+        projectId: project.id,
+        environmentId: environment.id,
+        slug: environment.slug,
+      });
+      return project;
+    },
+    project: (projectId: string) => find.project(projectId),
+    async updateProject(projectId: string, input: UpdateProject) {
+      ensureActive(await find.project(projectId), "project");
+      const updated = await repositories.projects.update(projectId, input);
+      if (!updated) throw new AcornError("PROJECT_NOT_FOUND", `Project ${projectId} not found`);
+      return updated;
+    },
+
+    async listEnvironments(projectId: string) {
+      await find.project(projectId);
+      return { items: await repositories.environments.listByProject(projectId) };
+    },
+    async createEnvironment(projectId: string, input: CreateEnvironment) {
+      ensureActive(await find.project(projectId), "project");
+      const environment = await repositories.environments.create(projectId, input);
+      await bus?.emit("environment.created", { projectId, environmentId: environment.id, slug: environment.slug });
+      return environment;
+    },
+    environment: (environmentId: string) => find.environment(environmentId),
+    async updateEnvironment(environmentId: string, input: UpdateEnvironment) {
+      ensureActive(await find.environment(environmentId), "environment");
+      const updated = await repositories.environments.update(environmentId, input);
+      if (!updated) throw new AcornError("ENVIRONMENT_NOT_FOUND", `Environment ${environmentId} not found`);
+      return updated;
+    },
+
+    async listResources(environmentId: string) {
+      await find.environment(environmentId);
+      return { items: await repositories.resources.listByEnvironment(environmentId) };
+    },
+    async createResource(environmentId: string, input: CreateResource) {
+      const environment = await find.environment(environmentId);
+      ensureActive(environment, "environment");
+      ensureActive(await find.project(environment.projectId), "project");
+      const resource = await repositories.resources.create(environmentId, input, {
+        platformHost: await platformHost(environmentId, input.slug),
+      });
+      await resourceEvent("resource.created", resource);
+      return resource;
+    },
+    resource: (resourceId: string) => find.resource(resourceId),
+    async updateResource(resourceId: string, input: UpdateResource, ifMatch: string) {
+      const current = await find.resource(resourceId);
+      ensureActive(current, "resource");
+      const expected = Number(ifMatch.replaceAll('"', ""));
+      const updated = await repositories.resources.update(resourceId, input, expected, {
+        platformHost: await platformHost(current.environmentId, current.slug),
+      });
+      if (!updated)
+        throw new AcornError(
+          "SPEC_VERSION_CONFLICT",
+          `The resource is at specVersion ${(await find.resource(resourceId)).specVersion}, not ${expected}`
+        );
+      await resourceEvent("resource.updated", updated);
+      return updated;
+    },
+
+    async listVariables(scope: { environmentId?: string; resourceId?: string }) {
+      return { items: await repositories.variables.list(await variableScope(scope)) };
+    },
+    async replaceVariables(scope: { environmentId?: string; resourceId?: string }, variables: VariableInput[]) {
+      return { items: await repositories.variables.replace(await variableScope(scope, true), variables) };
+    },
+
+    async listDomains(resourceId: string) {
+      await find.resource(resourceId);
+      return { items: await repositories.domains.listByResource(resourceId) };
+    },
+    async attachDomain(resourceId: string, input: CreateDomain) {
+      ensureActive(await find.resource(resourceId), "resource");
+      const domain = await repositories.domains.attach(resourceId, { ...input, origin: "custom" });
+      await domainEvent("domain.attached", domain);
+      return domain;
+    },
+    async updateDomain(domainId: string, input: UpdateDomain) {
+      const updated = await repositories.domains.update(domainId, input);
+      if (!updated) throw new AcornError("DOMAIN_NOT_FOUND", `Domain ${domainId} not found`);
+      return updated;
+    },
+    async detachDomain(domainId: string) {
+      const domain = await repositories.domains.findById(domainId);
+      if (!domain) throw new AcornError("DOMAIN_NOT_FOUND", `Domain ${domainId} not found`);
+      if (domain.origin === "platform")
+        throw new AcornError(
+          "VALIDATION_ERROR",
+          "The platform domain follows the exposure of the resource: remove `exposure.http` instead"
+        );
+      await repositories.domains.detach(domainId);
+      await domainEvent("domain.detached", domain);
+      return { status: "accepted" as const };
+    },
+
+    /** The configuration a deployment would run with now, and whether it differs from the active one. */
+    async effectiveConfig(resourceId: string): Promise<EffectiveConfigView> {
+      const ctx = await context.read(resourceId);
+      const resource = await find.resource(resourceId);
+      // paas.yaml is only read by a deployment (fetch step): the view resolves without it.
+      const { config: effective } = config.resolve(ctx);
+      const active = await repositories.deployments.findActive(resourceId);
+      const spec = config.derive({
+        config: effective,
+        instanceId: ctx.instance.instanceId,
+        // Derived with the identity of the active deployment, so equal inputs give its specHash back.
+        deploymentId: active?.id ?? resource.id,
+        revision: active?.revision ?? resource.lastRevision + 1,
+        project: { id: ctx.project.id, slug: ctx.project.slug },
+        environment: { id: ctx.environment.id, slug: ctx.environment.slug, kind: ctx.environment.kind },
+        resource: { id: ctx.resource.id, slug: ctx.resource.slug },
+        artifact: active?.artifact ?? placeholderArtifact(ctx),
+        gitSha: active?.sourceRef.kind === "git" ? active.sourceRef.commitSha : undefined,
+      });
+      const currentSpecHash = config.hash(spec);
+      return {
+        config: effective,
+        currentSpecHash,
+        ...(active?.specHash ? { activeSpecHash: active.specHash } : {}),
+        pendingChanges: currentSpecHash !== active?.specHash,
+      };
+    },
+
+    /** `acorn validate`: parses paas.yaml; services without a matching resource slug are warnings. */
+    validateConfig(input: ValidateConfig): ValidateConfigResult {
+      const parsed = config.parsePaasYaml(input.content);
+      if (!parsed.ok) return { valid: false, issues: parsed.error };
+      const issues: Issue[] = [];
+      if (input.resourceSlugs)
+        for (const key of Object.keys(parsed.value.services ?? {}))
+          if (!input.resourceSlugs.includes(key))
+            issues.push({
+              path: `/services/${key}`,
+              code: "UNKNOWN_SERVICE",
+              message: `No resource named "${key}" in this environment`,
+              severity: "warning",
+            });
+      return { valid: true, config: parsed.value, issues };
+    },
+  };
+
+  async function variableScope(scope: { environmentId?: string; resourceId?: string }, write = false) {
+    if (scope.resourceId) {
+      const resource = await find.resource(scope.resourceId);
+      if (write) ensureActive(resource, "resource");
+      return { environmentId: resource.environmentId, resourceId: resource.id };
+    }
+    const environment = await find.environment(scope.environmentId ?? "");
+    if (write) ensureActive(environment, "environment");
+    return { environmentId: environment.id };
+  }
+}
+
+export type CatalogService = ReturnType<typeof createCatalogService>;

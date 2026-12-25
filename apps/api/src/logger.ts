@@ -7,9 +7,20 @@ interface LogFields {
   host?: string;
   port?: number;
   errorType?: string;
+  /** Stable AcornError code, never its message. */
+  errorCode?: string;
+  instanceId?: string;
+  deploymentId?: string;
+  resourceId?: string;
+  environmentId?: string;
+  projectId?: string;
+  outcome?: string;
+  task?: string;
+  count?: number;
+  concurrency?: number;
 }
 
-// Keep fields explicit: request bodies, headers, URLs and error messages can contain secrets.
+// Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.
 export function log(level: "info" | "warn" | "error", event: string, fields: LogFields = {}): void {
   const line = JSON.stringify({
     time: new Date().toISOString(),
@@ -20,4 +31,13 @@ export function log(level: "info" | "warn" | "error", event: string, fields: Log
   });
   if (level === "error") console.error(line);
   else console.info(line);
+}
+
+export type Logger = typeof log;
+
+/** Scalar fields describing an error without its message. */
+export function errorFields(error: unknown): { errorType: string; errorCode?: string } {
+  const errorType = error instanceof Error ? error.name : "UnknownError";
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+  return typeof code === "string" && /^[A-Z_]+$/.test(code) ? { errorType, errorCode: code } : { errorType };
 }

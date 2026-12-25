@@ -1,3 +1,6 @@
+import { isHostname } from "@neotamia/ntacorn-contracts";
+import { parseSecretKey } from "@neotamia/ntacorn-database";
+
 export interface ApiEnv {
   host: string;
   port: number;
@@ -10,6 +13,10 @@ export interface ApiEnv {
   /** Worker state: clones and build logs. */
   stateDir: string;
   deployConcurrency: number;
+  /** Base domain of the platform hostnames, stored in the instance settings on first start. */
+  baseDomain: string;
+  /** AES-256-GCM key of secret variables (Q8). Absent: secret variables are refused. */
+  secretKey: Uint8Array | undefined;
 }
 
 // A leading `*.` allows any subdomain depth, for example worktree-isolated
@@ -64,6 +71,15 @@ export async function loadApiEnv(): Promise<ApiEnv> {
   const deployConcurrency = Number(process.env.ACORN_DEPLOY_CONCURRENCY || "2");
   if (!Number.isInteger(deployConcurrency) || deployConcurrency < 1 || deployConcurrency > 32)
     throw new Error("ACORN_DEPLOY_CONCURRENCY must be an integer between 1 and 32");
+  const baseDomain = process.env.ACORN_BASE_DOMAIN || "ntacorn.localhost";
+  if (!isHostname(baseDomain)) throw new Error("ACORN_BASE_DOMAIN must be a lowercase hostname");
+  const secretKeyText = await readSecret("ACORN_SECRET_KEY");
+  let secretKey: Uint8Array | undefined;
+  try {
+    secretKey = secretKeyText ? parseSecretKey(secretKeyText) : undefined;
+  } catch {
+    throw new Error("ACORN_SECRET_KEY must hold 32 bytes, as 64 hex characters or base64");
+  }
   return {
     host: nook.HOST ?? process.env.API_HOST ?? "0.0.0.0",
     port,
@@ -73,5 +89,7 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     adminToken,
     stateDir: process.env.ACORN_STATE_DIR || ".acorn-state",
     deployConcurrency,
+    baseDomain,
+    secretKey,
   };
 }
