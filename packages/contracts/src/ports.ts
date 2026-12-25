@@ -10,7 +10,9 @@ import {
   type SecretRef,
 } from "./common";
 import { DeploymentSpecSchema, type DeploymentSpec, type ServiceSpec } from "./deployment-spec";
-import type { Artifact } from "./domain";
+import type { DeploymentDetail } from "./api";
+import type { EffectiveConfig } from "./config";
+import type { Artifact, DeploymentError, DeploymentSourceRef, DeploymentStatus, DeploymentTrigger } from "./domain";
 import type { EdgeRouteSpec, ResolvedTlsContext } from "./edge";
 import type { PaasBuild } from "./paas";
 
@@ -261,4 +263,83 @@ export interface Authenticator {
 /** M5. */
 export interface SecretResolver {
   resolve(ref: SecretRef): Promise<string>;
+}
+
+// Persistence and queue ports of the deployment pipeline. `database` implements DeploymentStore on
+// PostgreSQL (the source of truth); the API implements DeploymentQueue on Redis, which only
+// dispatches ids (owner decision Q2). A lost queue message is recovered from listQueued.
+
+/** A stored deployment: the API view plus the frozen snapshot and the worker lease. */
+export type DeploymentRecord = DeploymentDetail & {
+  leaseOwner?: string | undefined;
+  leaseExpiresAt?: Date | undefined;
+};
+
+export interface EnqueueDeploymentInput {
+  resourceId: string;
+  trigger: DeploymentTrigger;
+  /** Principal.subject. */
+  triggeredBy: string;
+  sourceRef: DeploymentSourceRef;
+  rollbackOf?: string | undefined;
+  /** Rollbacks reuse the artifact of the deployment they roll back to. */
+  artifact?: Artifact | undefined;
+}
+
+export interface DeploymentEventInput {
+  type: string;
+  fromStatus?: DeploymentStatus | undefined;
+  toStatus?: DeploymentStatus | undefined;
+  data?: Record<string, string | number | boolean | null> | undefined;
+}
+
+export interface DeploymentStore {
+  /** Allocates the next revision atomically (I5) and inserts a `queued` deployment. */
+  enqueue(input: EnqueueDeploymentInput): Promise<DeploymentRecord>;
+  get(deploymentId: string): Promise<DeploymentRecord | null>;
+  /** Oldest queued deployments first. */
+  listQueued(limit: number): Promise<DeploymentRecord[]>;
+  /**
+   * `queued` to `preparing` with a lease. Returns null when the deployment is no longer queued or
+   * another deployment of the same resource is in flight (I4): the caller requeues it.
+   */
+  claim(deploymentId: string, owner: string, leaseMs: number): Promise<DeploymentRecord | null>;
+  /** False when the lease was lost (expired and taken over, or the deployment left its in-flight state). */
+  renewLease(deploymentId: string, owner: string, leaseMs: number): Promise<boolean>;
+  /**
+   * Moves along DEPLOYMENT_TRANSITIONS when the current status is `from`; sets the matching
+   * timestamps and clears the lease on a terminal status. Throws on a refused transition.
+   */
+  transition(
+    deploymentId: string,
+    from: DeploymentStatus,
+    to: DeploymentStatus,
+    patch?: { error?: DeploymentError | undefined }
+  ): Promise<DeploymentRecord>;
+  /** Write-once (I6): throws when already written. */
+  writeEffectiveConfig(deploymentId: string, config: EffectiveConfig): Promise<void>;
+  /** Write-once (I6). */
+  writeArtifact(deploymentId: string, artifact: Artifact): Promise<void>;
+  /** Write-once (I6). */
+  writeSnapshot(deploymentId: string, snapshot: { spec: DeploymentSpec; specHash: string }): Promise<void>;
+  /** Moves the active deployment of the resource, other than `except`, to `superseded`. Returns its id. */
+  supersedeActive(resourceId: string, except: string): Promise<string | null>;
+  /** `verifying` to `active`, superseding any other active deployment in the same transaction (I3). */
+  activate(deploymentId: string): Promise<{ superseded: string | null }>;
+  /** In-flight deployments whose lease expired move to `failed` with INTERRUPTED. Returns them. */
+  failExpiredLeases(now?: Date): Promise<DeploymentRecord[]>;
+  appendEvent(deploymentId: string, event: DeploymentEventInput): Promise<void>;
+}
+
+export interface QueuedDeployment {
+  deploymentId: string;
+  resourceId: string;
+}
+
+export interface DeploymentQueue {
+  enqueue(entry: QueuedDeployment): Promise<void>;
+  /** Waits for the next entry; null when the signal aborts or the timeout elapses. */
+  next(options: { signal: AbortSignal; timeoutMs?: number }): Promise<QueuedDeployment | null>;
+  /** Puts back an entry that could not be claimed yet (resource busy), after a delay. */
+  requeue(entry: QueuedDeployment, delayMs?: number): Promise<void>;
 }

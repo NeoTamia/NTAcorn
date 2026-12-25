@@ -11,14 +11,15 @@
     "build": "bun build src/index.ts --outdir dist --target bun --external postgres",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun src/migrate.ts",
-    "test:coverage": "bun test --pass-with-no-tests --coverage tests/integration",
-    "test:integration": "bun test --pass-with-no-tests tests/integration",
+    "test:coverage": "bun test --coverage tests/integration",
+    "test:integration": "bun test tests/integration",
     "typecheck": "bun check"
   },
   "dependencies": {
     "@neotamia/ntacorn-contracts": "workspace:*",
     "drizzle-orm": "catalog:",
-    "postgres": "catalog:"
+    "postgres": "catalog:",
+    "typebox": "catalog:"
   },
   "devDependencies": {
     "@neotamia/ntacorn-config": "workspace:*",

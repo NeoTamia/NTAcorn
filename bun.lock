@@ -164,6 +164,7 @@
         "@neotamia/ntacorn-contracts": "workspace:*",
         "drizzle-orm": "catalog:",
         "postgres": "catalog:",
+        "typebox": "catalog:",
       },
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
