@@ -3,7 +3,7 @@ import type { RotateJoinTokenResult, Server } from "@neotamia/ntacorn-contracts"
 import { stringOption } from "../args";
 import type { Command, Context } from "../context";
 import { usageError } from "../errors";
-import { emit, formatDate, renderTable } from "../output";
+import { emit, formatDate, renderFields, renderTable } from "../output";
 import { listServers, resolveServer } from "../scope";
 
 // Servers of M2 (spec M2 2.1, 6.2 lot N). The join token and command come back only from a
@@ -96,12 +96,6 @@ export const serverList: Command = {
     );
   },
 };
-
-/** `label  value` lines, aligned. */
-function renderFields(fields: [string, string][]): string {
-  const width = Math.max(...fields.map(([label]) => label.length));
-  return fields.map(([label, value]) => `${label.padEnd(width)}  ${value}`).join("\n") + "\n";
-}
 
 export function describeServer(server: Server): string {
   return renderFields([

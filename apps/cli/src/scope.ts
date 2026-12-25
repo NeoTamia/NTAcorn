@@ -11,9 +11,9 @@ export const isUuid = (value: string): boolean => UUID.test(value);
 
 const matches = (item: { id: string; slug: string }, ref: string) => item.slug === ref || item.id === ref;
 
-/** --project, then ACORN_PROJECT; with neither, the only project of the instance. */
-export async function resolveProject(context: Context) {
-  const wanted = stringOption(context.args.values, "project") ?? context.io.env.ACORN_PROJECT;
+/** `ref` (a positional argument), then --project, then ACORN_PROJECT; else the only project. */
+export async function resolveProject(context: Context, ref?: string) {
+  const wanted = ref ?? stringOption(context.args.values, "project") ?? context.io.env.ACORN_PROJECT;
   const client = await context.client();
   const { items } = await unwrap(client.api.v1.projects.get());
   if (wanted) {
@@ -33,11 +33,16 @@ export async function resolveProject(context: Context) {
 export async function resolveEnvironment(context: Context) {
   const project = await resolveProject(context);
   const wanted = stringOption(context.args.values, "env") ?? context.io.env.ACORN_ENV ?? "production";
+  return { project, environment: await environmentOf(context, project, wanted) };
+}
+
+/** An environment of `project` by slug or id. */
+export async function environmentOf(context: Context, project: { id: string; slug: string }, ref: string) {
   const client = await context.client();
   const { items } = await unwrap(client.api.v1.projects({ projectId: project.id }).environments.get());
-  const environment = items.find(item => matches(item, wanted));
-  if (!environment) throw new CliError(`Environment "${wanted}" not found in project "${project.slug}".`);
-  return { project, environment };
+  const environment = items.find(item => matches(item, ref));
+  if (!environment) throw new CliError(`Environment "${ref}" not found in project "${project.slug}".`);
+  return environment;
 }
 
 /** A resource id is used as is; a slug is looked up in the selected environment. */

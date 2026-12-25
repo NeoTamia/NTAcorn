@@ -126,7 +126,7 @@ function find<T extends { id: string }>(items: T[], id: string, code: "SERVER_NO
   return item;
 }
 
-function fakeControlPlane(state: FakeState): ControlPlane {
+function fakeControlPlane(state: FakeState, extra: Partial<ControlPlane>): ControlPlane {
   const environmentById = (id: string) => {
     const found = state.environments.find(item => item.id === id);
     if (!found) throw new AcornError("ENVIRONMENT_NOT_FOUND", `Environment ${id} not found`);
@@ -224,16 +224,19 @@ function fakeControlPlane(state: FakeState): ControlPlane {
   };
 
   // Only what these tests reach; anything else fails loudly.
-  return { servers, catalog, deployments } as unknown as ControlPlane;
+  return { servers, catalog, deployments, ...extra } as unknown as ControlPlane;
 }
 
-/** A fetch served by the API app over the fake control plane, for `Io.fetcher`. */
-export function createInMemoryApi(state: FakeState): typeof fetch {
+/**
+ * A fetch served by the API app over the fake control plane, for `Io.fetcher`. `extra` adds or
+ * replaces services, such as the fake Git service of fake-git.ts.
+ */
+export function createInMemoryApi(state: FakeState, extra: Partial<ControlPlane> = {}): typeof fetch {
   const app = createApp({
     corsOrigins: [],
     isDatabaseReady: async () => true,
     authenticator: createStaticTokenAuthenticator(TOKEN),
-    controlPlane: fakeControlPlane(state),
+    controlPlane: fakeControlPlane(state, extra),
   });
   return (async (input: RequestInfo | URL, init?: RequestInit) => app.handle(new Request(input, init))) as typeof fetch;
 }
