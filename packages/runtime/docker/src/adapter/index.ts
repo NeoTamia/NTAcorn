@@ -7,6 +7,8 @@ import {
   isManagedBy,
   runtimeProjectName,
   hex,
+  withServerLabels,
+  withServerState,
   type ConfigEmitter,
   type DeploymentSpec,
   type DesiredRuntimeState,
@@ -15,6 +17,7 @@ import {
   type ReconcileReport,
   type RuntimeAdapter,
   type RuntimeContext,
+  type RuntimeResourceRef,
   type RuntimeStatus,
   type ServiceSpec,
   type VerifyResult,
@@ -41,6 +44,7 @@ import {
   projectOf,
   mergeStreams,
   networksOf,
+  ownerOf,
   projectContainers,
   serviceOf,
 } from "./support";
@@ -55,6 +59,14 @@ export interface DockerRuntimeOptions {
   instanceId: string;
   /** ACORN_STATE_DIR. Compose runs in `<stateDir>/runtime/<runtimeProject>`. */
   stateDir: string;
+  /**
+   * Server this runtime runs for (M2, I25). The runtime then puts the server label on everything it
+   * creates, and only lists, reconciles and removes the objects of its instance and of this server;
+   * for the local server, objects without a server label stay its own (isOnServer). Specs, desired
+   * states and references naming another server are refused. Without it, every object of the
+   * instance is the runtime's own, as in M1.
+   */
+  serverId?: string | undefined;
   /** How long a service without health check must keep running to be healthy. Default 10s. */
   startupDelayMs?: number | undefined;
   /** Image of the http and tcp probes, pinned by digest. */
@@ -109,17 +121,37 @@ function scopeFromName(name: string): "environment" | "project" {
 }
 
 export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapter {
-  const { instanceId, edge, emitter } = options;
+  const { instanceId, edge, emitter, serverId } = options;
+  const owns = ownerOf(instanceId, serverId);
   const engine = options.engine ?? createEngineClient({ socketPath: options.socketPath });
   const compose =
     options.compose ?? createComposeCli({ socketPath: options.socketPath, workdir: join(options.stateDir, "runtime") });
   const probes = options.probes ?? createProbeRunner(engine, options.probeImage);
-  const networks = createNetworkManager(engine, instanceId);
+  const networks = createNetworkManager(engine, instanceId, serverId);
   const startupDelayMs = options.startupDelayMs ?? DEFAULT_STARTUP_DELAY_MS;
   const edgeName = edge.containerName;
 
   async function ping(signal: AbortSignal): Promise<void> {
     await engineStep("RUNTIME_UNAVAILABLE", "The Docker engine is not answering", {}, () => engine.ping(signal));
+  }
+
+  function assertServer(actual: string | undefined, what: string): void {
+    if (serverId !== undefined && actual !== undefined && actual !== serverId)
+      throw new AcornError("VALIDATION_ERROR", `The ${what} belongs to another server`, { serverId: actual });
+  }
+
+  /** The spec as this runtime applies it: checked, then stamped with the server label. */
+  function prepareSpec(spec: DeploymentSpec): DeploymentSpec {
+    checkSpec(spec);
+    if (serverId === undefined) return spec;
+    for (const labels of [...spec.services, ...spec.networks, ...spec.volumes].map(entry => entry.labels))
+      assertServer(labels[LABELS.server], "deployment spec");
+    return withServerLabels(spec, serverId);
+  }
+
+  function checkRef(ref: RuntimeResourceRef): void {
+    assertInstance(instanceId, ref.instanceId, "resource reference");
+    assertServer(ref.serverId, "resource reference");
   }
 
   function checkSpec(spec: DeploymentSpec): void {
@@ -139,6 +171,10 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       () => engine.inspectVolume(volume.name)
     );
     if (existing) {
+      if (isManagedBy(existing.Labels ?? undefined, instanceId) && !owns(existing.Labels ?? undefined))
+        throw new AcornError("RUNTIME_APPLY_FAILED", `Volume ${volume.name} belongs to another server`, {
+          volume: volume.name,
+        });
       if (!isManagedBy(existing.Labels ?? undefined, instanceId))
         throw new AcornError(
           "RUNTIME_APPLY_FAILED",
@@ -156,6 +192,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         projectId: spec.project.id,
         environmentId: spec.environment.id,
         resourceId: spec.resource.id,
+        serverId,
       }),
       ...volume.labels,
       [LABELS.volumeRetention]: volume.retention,
@@ -172,7 +209,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     service: ServiceSpec,
     ctx: RuntimeContext
   ): Promise<ServiceHealth> {
-    const [container] = await managedContainers(engine, instanceId, spec.runtimeProject, service.key);
+    const [container] = await managedContainers(engine, owns, spec.runtimeProject, service.key);
     if (!container) return { healthy: false, message: "no container" };
     const check = service.healthCheck;
     if (!check) return waitRunning(engine, container.Id, startupDelayMs, ctx.signal);
@@ -201,6 +238,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         environmentId: spec.environment.id,
         resourceId: spec.resource.id,
         deploymentId: spec.deploymentId,
+        serverId,
       }),
       signal: ctx.signal,
     });
@@ -217,8 +255,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     kind: "docker",
     capabilities: () => ({ strategies: ["recreate"], resourceTypes: ["application", "container"], secrets: false }),
 
-    async apply(spec, ctx) {
-      checkSpec(spec);
+    async apply(input, ctx) {
+      const spec = prepareSpec(input);
       await ping(ctx.signal);
       const project = spec.runtimeProject;
 
@@ -240,7 +278,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       }
 
       const before = await projectContainers(engine, project);
-      if (before.some(container => !isManagedBy(container.Labels ?? undefined, instanceId)))
+      if (before.some(container => !owns(container.Labels ?? undefined)))
         throw new AcornError(
           "RUNTIME_APPLY_FAILED",
           `Compose project ${project} holds containers this instance does not manage`,
@@ -260,9 +298,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         onOutput: line => ctx.emit({ type: "log", message: line.slice(0, 1000) }),
       });
 
-      const after = (await projectContainers(engine, project)).filter(container =>
-        isManagedBy(container.Labels ?? undefined, instanceId)
-      );
+      const after = (await projectContainers(engine, project)).filter(container => owns(container.Labels ?? undefined));
       const byService = new Map(after.map(container => [serviceOf(container), container]));
       const networkNames = new Map(spec.networks.map(network => [network.key, network.name]));
       for (const service of spec.services) {
@@ -307,8 +343,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       };
     },
 
-    async verify(spec, ctx): Promise<VerifyResult> {
-      checkSpec(spec);
+    async verify(input, ctx): Promise<VerifyResult> {
+      const spec = prepareSpec(input);
       const services = await Promise.all(
         spec.services.map(async service => {
           const health = await verifyService(spec, service, ctx);
@@ -324,8 +360,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     },
 
     async status(ref): Promise<RuntimeStatus> {
-      assertInstance(instanceId, ref.instanceId, "resource reference");
-      const containers = await managedContainers(engine, instanceId, projectOf(ref));
+      checkRef(ref);
+      const containers = await managedContainers(engine, owns, projectOf(ref));
       if (containers.length === 0) return { state: "missing", services: [] };
       const services: RuntimeStatus["services"] = [];
       for (const container of containers) {
@@ -352,8 +388,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     },
 
     async restart(ref) {
-      assertInstance(instanceId, ref.instanceId, "resource reference");
-      for (const container of await managedContainers(engine, instanceId, projectOf(ref)))
+      checkRef(ref);
+      for (const container of await managedContainers(engine, owns, projectOf(ref)))
         await engineStep(
           "RUNTIME_APPLY_FAILED",
           "Could not restart a container",
@@ -363,8 +399,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     },
 
     async stop(ref) {
-      assertInstance(instanceId, ref.instanceId, "resource reference");
-      for (const container of await managedContainers(engine, instanceId, projectOf(ref)))
+      checkRef(ref);
+      for (const container of await managedContainers(engine, owns, projectOf(ref)))
         if (container.State === "running" || container.State === "restarting")
           await engineStep(
             "RUNTIME_APPLY_FAILED",
@@ -375,10 +411,10 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     },
 
     async remove(ref, removeOptions) {
-      assertInstance(instanceId, ref.instanceId, "resource reference");
+      checkRef(ref);
       const project = projectOf(ref);
       const containers = (await projectContainers(engine, project)).filter(container =>
-        isManagedBy(container.Labels ?? undefined, instanceId)
+        owns(container.Labels ?? undefined)
       );
       const used = new Set(containers.flatMap(networksOf));
       await removeContainers(
@@ -396,7 +432,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       );
       for (const volume of volumes) {
         const labels = volume.Labels ?? undefined;
-        if (!isManagedBy(labels, instanceId)) continue;
+        if (!owns(labels)) continue;
         if (labels?.[LABELS.resource] !== ref.resourceId && !volume.Name.startsWith(prefix)) continue;
         // A volume without retention label is kept: losing data is the worse mistake.
         const disposable = removeOptions.volumes === "delete-all" || labels?.[LABELS.volumeRetention] === "delete";
@@ -411,8 +447,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     },
 
     async *logs(ref, logOptions): AsyncGenerator<LogLine> {
-      assertInstance(instanceId, ref.instanceId, "resource reference");
-      const containers = await managedContainers(engine, instanceId, projectOf(ref), logOptions.service);
+      checkRef(ref);
+      const containers = await managedContainers(engine, owns, projectOf(ref), logOptions.service);
       if (containers.length === 0) return;
       const controller = new AbortController();
       const since = logOptions.since ? Math.floor(Date.parse(logOptions.since) / 1000) : undefined;
@@ -433,8 +469,10 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       yield* mergeStreams(sources, () => controller.abort());
     },
 
-    async reconcile(desired: DesiredRuntimeState, ctx) {
-      assertInstance(instanceId, desired.instanceId, "desired state");
+    async reconcile(input: DesiredRuntimeState, ctx) {
+      assertInstance(instanceId, input.instanceId, "desired state");
+      assertServer(input.serverId, "desired state");
+      const desired = serverId === undefined ? input : withServerState(input, serverId);
       const report = emptyReport();
       await ping(ctx.signal);
       // An incomplete desired state only repairs: what looks orphan may belong to a deployment the
@@ -453,7 +491,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         );
         const orphans = new Map<string, string[]>();
         for (const container of containers) {
-          if (!isManagedBy(container.Labels ?? undefined, instanceId)) continue;
+          if (!owns(container.Labels ?? undefined)) continue;
           const project = container.Labels?.[COMPOSE_PROJECT_LABEL];
           const key = project ?? (container.Labels?.[PROBE_LABEL] ? "" : undefined);
           if (key === undefined || wanted.has(key) || (partial && key !== "")) continue;
@@ -494,7 +532,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         if (ctx.signal.aborted) throw ctx.signal.reason;
         try {
           const labels =
-            specs.get(name)?.labels ?? acornLabels({ instanceId, kind: "network", networkScope: scopeFromName(name) });
+            specs.get(name)?.labels ??
+            acornLabels({ instanceId, kind: "network", networkScope: scopeFromName(name), serverId });
           if ((await networks.ensure({ name, labels })).created) report.networksCreated.push(name);
           if (wantsEdge && edgeReady && (await networks.attach(name, edgeName))) report.edgeAttached.push(name);
           if (!wantsEdge && !partial && (await networks.detach(name, edgeName))) report.edgeDetached.push(name);

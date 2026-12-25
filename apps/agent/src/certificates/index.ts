@@ -1,20 +1,6 @@
-import type { CertificateProbeResult } from "@neotamia/ntacorn-contracts";
-
-// Certificate probes (NTA-84, M2-G, lot K): a TLS handshake with SNI per host against the local edge
-// (node:tls, getPeerCertificate). What a client sees is the truth; no access to the Caddy volume.
-
-export interface CertificateProberOptions {
-  /** Address and port of the edge's HTTPS listener. */
-  host: string;
-  port: number;
-  /** Handshake timeout. */
-  timeoutMs?: number | undefined;
-}
-
-export interface CertificateProber {
-  probe(hosts: string[]): Promise<CertificateProbeResult[]>;
-}
-
-export function createCertificateProber(_options: CertificateProberOptions): CertificateProber {
-  throw new Error("not implemented");
-}
+// Identity of the agent (NTA-18, spec M2 4.3): the join on first start, the files of the state
+// directory and the renewal driven by the control plane. Certificate probes of the edge (NTA-84,
+// M2-G) live in @neotamia/ntacorn-edge-caddy (createCertificateProber).
+export { createIdentityStore, type AgentIdentity, type AgentState, type IdentityStore } from "./identity";
+export { ensureIdentity, type JoinOptions } from "./join";
+export { createCertificateRenewal, recoverRenewal, type CertificateRenewal } from "./renewal";
