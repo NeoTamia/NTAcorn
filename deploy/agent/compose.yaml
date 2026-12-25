@@ -1,0 +1,87 @@
+# NTAcorn node (spec M2 4.3, lot K): acorn-agent and its own acorn-caddy on one Docker host. The
+# control plane drives the agent over mutual TLS; the agent drives the local Docker engine. Create the
+# server with `acorn server add <slug>`, then start the node with the join command it prints:
+#   DOCKER_GID=$(stat -c %g /var/run/docker.sock) \
+#   ACORN_CONTROL_PLANE_URL=https://acorn.example.com ACORN_JOIN_TOKEN=<token> \
+#   ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=<public IP> \
+#   docker compose -f deploy/agent/compose.yaml up -d
+# The join token is used once, on the first start: the agent key and certificates then live in the
+# acorn-agent-state volume, and later starts need no token. Every port binds to ACORN_BIND_ADDRESS,
+# loopback by default.
+name: ntacorn-agent
+
+services:
+  acorn-agent:
+    image: ${ACORN_AGENT_IMAGE:-ghcr.io/neotamia/ntacorn-agent:latest}
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile
+      target: agent
+    container_name: ${ACORN_AGENT_CONTAINER:-acorn-agent}
+    restart: unless-stopped
+    environment:
+      ACORN_CONTROL_PLANE_URL: ${ACORN_CONTROL_PLANE_URL:-}
+      # First start only; unused once the state volume holds the agent identity.
+      ACORN_JOIN_TOKEN: ${ACORN_JOIN_TOKEN:-}
+      ACORN_AGENT_ENDPOINT: ${ACORN_AGENT_ENDPOINT:?set ACORN_AGENT_ENDPOINT, the https URL the control plane calls}
+      ACORN_AGENT_LISTEN: 0.0.0.0:7443
+      ACORN_AGENT_STATE_DIR: /var/lib/acorn
+      ACORN_DOCKER_SOCKET: /var/run/docker.sock
+      ACORN_EDGE_CONTAINER: ${ACORN_EDGE_CONTAINER:-acorn-caddy}
+      # Certificate probes (M2-G) reach the edge over the platform network.
+      ACORN_EDGE_PROBE_ADDRESS: ${ACORN_EDGE_CONTAINER:-acorn-caddy}:443
+      # The Docker CLI (compose, buildx) keeps its configuration under the writable state volume.
+      DOCKER_CONFIG: /var/lib/acorn/docker
+      NODE_ENV: production
+    # The socket is root-equivalent access to the node: the agent only accepts the control plane's
+    # client certificate (I23). The bun user joins the group that owns the socket on the host.
+    group_add:
+      - ${DOCKER_GID:?set DOCKER_GID (stat -c %g /var/run/docker.sock)}
+    volumes:
+      - ${ACORN_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock
+      - acorn-agent-state:/var/lib/acorn
+    ports:
+      - "${ACORN_BIND_ADDRESS:-127.0.0.1}:${ACORN_AGENT_PORT:-7443}:7443"
+    networks:
+      - acorn-platform
+    depends_on:
+      - acorn-caddy
+
+  acorn-caddy:
+    image: ${ACORN_CADDY_IMAGE:-acorn-caddy:local}
+    build:
+      context: ../caddy
+    container_name: ${ACORN_EDGE_CONTAINER:-acorn-caddy}
+    restart: unless-stopped
+    ports:
+      - "${ACORN_BIND_ADDRESS:-127.0.0.1}:${ACORN_EDGE_HTTP_PORT:-80}:80"
+      - "${ACORN_BIND_ADDRESS:-127.0.0.1}:${ACORN_EDGE_HTTPS_PORT:-443}:443"
+      - "${ACORN_BIND_ADDRESS:-127.0.0.1}:${ACORN_EDGE_HTTPS_PORT:-443}:443/udp"
+    environment:
+      # CADDY_INGRESS_NETWORKS stays unset on purpose (NTA-80): caddy-docker-proxy then proxies over
+      # the networks this container is attached to, which the agent manages.
+      CADDY_DOCKER_POLLING_INTERVAL: 30s
+    labels:
+      re.neotamia.acorn.kind: edge
+    networks:
+      - acorn-platform
+    volumes:
+      # Read-only mount: caddy-docker-proxy only reads containers and their labels.
+      - ${ACORN_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+networks:
+  acorn-platform:
+    name: ${ACORN_PLATFORM_NETWORK:-acorn-platform}
+
+volumes:
+  acorn-agent-state:
+  caddy_data:
+  caddy_config:

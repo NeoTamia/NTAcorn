@@ -85,6 +85,25 @@ Matcher names derive from a host, unique on the edge. The alternative, `auto_htt
 is not retained: it is a global option, so it would change how every site of the edge gets its
 certificate.
 
+## Certificate probes (NTA-84, M2-G)
+
+`createCertificateProber({ host, port, timeoutMs, concurrency })` opens one TLS handshake per
+hostname against the edge's HTTPS listener, with that hostname as SNI, and reads the certificate a
+client gets (`getPeerCertificate`). It needs no access to the Caddy volume and no Caddy module.
+Each host gives a `CertificateProbeResult` of the contracts; `probe` never throws.
+
+| Handshake                                   | State     | Reported                               |
+| ------------------------------------------- | --------- | -------------------------------------- |
+| Certificate covering the host               | `active`  | `issuer` (`CN=..., O=...`), `notAfter` |
+| Certificate for another name                | `failed`  | `issuer`, `notAfter`, a message        |
+| Connection accepted, handshake aborted      | `pending` | Caddy holds no certificate yet         |
+| Connection refused, or no handshake in time | `failed`  | a message                              |
+
+The chain is not verified on purpose: `tls internal` and staging issuers are states to report. An
+expired certificate stays `active` with its `notAfter`; `certificateStatusOf` stores it as
+`expired`. The agent probes its node's edge (`acorn-caddy:443` on the platform network); the
+`LocalAgent` can use the same prober against the local edge.
+
 ## acorn-caddy
 
 - Image: `deploy/caddy/Dockerfile`, xcaddy build of Caddy 2.11.9 with caddy-docker-proxy 2.13.1
