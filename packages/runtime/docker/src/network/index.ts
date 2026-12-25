@@ -1,4 +1,4 @@
-import { AcornError, LABELS, PLATFORM_NETWORK, isManagedBy } from "@neotamia/ntacorn-contracts";
+import { AcornError, LABELS, PLATFORM_NETWORK, isManagedBy, isOnServer } from "@neotamia/ntacorn-contracts";
 import {
   EngineError,
   engineStep,
@@ -9,7 +9,8 @@ import {
 } from "../engine";
 
 // Managed networks (NTA-80): idempotent labelled creation, edge attachment and removal of networks
-// nobody uses any more. The runtime never changes a network without this instance's labels (I13).
+// nobody uses any more. The runtime never changes a network without this instance's labels (I13),
+// nor, when it runs for a server, a network of another server (I25).
 
 export interface NetworkManager {
   /** Creates the network when missing. Refuses a network of the same name this instance does not manage. */
@@ -28,15 +29,23 @@ export interface NetworkManager {
    * network that is missing, in use, not managed by this instance or the platform network.
    */
   release(network: string, edgeContainer: string): Promise<{ detached: boolean; removed: boolean }>;
-  /** Every network managed by this instance. */
+  /** Every network managed by this instance (and on this server, when the manager has one). */
   listManaged(): Promise<NetworkInspect[]>;
 }
 
 const containerName = (summary: ContainerSummary): string => (summary.Names[0] ?? "").replace(/^\//, "");
 
-export function createNetworkManager(engine: EngineClient, instanceId: string): NetworkManager {
+/**
+ * `serverId` scopes the manager to the objects of one server (I25): it labels what it creates and
+ * leaves alone the networks of the other servers of the instance on the same daemon. Without it,
+ * every network of the instance is its own, as in M1.
+ */
+export function createNetworkManager(engine: EngineClient, instanceId: string, serverId?: string): NetworkManager {
   const fail = (message: string, network: string) =>
     new AcornError("NETWORK_OPERATION_FAILED", message, { network, instanceId });
+  const onServer = (labels: Labels | undefined) => serverId === undefined || isOnServer(labels, serverId);
+  const owned = (labels: Labels | undefined) => isManagedBy(labels, instanceId) && onServer(labels);
+  const serverLabel: Labels = serverId === undefined ? {} : { [LABELS.server]: serverId };
 
   async function inspectManaged(name: string): Promise<NetworkInspect | null> {
     const network = await engineStep(
@@ -47,6 +56,8 @@ export function createNetworkManager(engine: EngineClient, instanceId: string): 
     );
     if (network && !isManagedBy(network.Labels ?? undefined, instanceId))
       throw fail(`Network ${name} exists but is not managed by this NTAcorn instance`, name);
+    if (network && !onServer(network.Labels ?? undefined))
+      throw fail(`Network ${name} belongs to another server of this NTAcorn instance`, name);
     return network;
   }
 
@@ -81,11 +92,14 @@ export function createNetworkManager(engine: EngineClient, instanceId: string): 
       const foreign = labels[LABELS.instance];
       if (foreign !== undefined && foreign !== instanceId)
         throw fail(`Network ${name} is labelled for another NTAcorn instance`, name);
+      const server = labels[LABELS.server];
+      if (serverId !== undefined && server !== undefined && server !== serverId)
+        throw fail(`Network ${name} is labelled for another server`, name);
       if (await inspectManaged(name)) return { created: false };
       const body = {
         Name: name,
         Driver: "bridge",
-        Labels: { ...labels, [LABELS.managed]: "true", [LABELS.instance]: instanceId },
+        Labels: { ...labels, ...serverLabel, [LABELS.managed]: "true", [LABELS.instance]: instanceId },
       };
       try {
         await engine.createNetwork(body);
@@ -158,7 +172,7 @@ export function createNetworkManager(engine: EngineClient, instanceId: string): 
         { network },
         () => engine.inspectNetwork(network)
       );
-      if (!inspect || !isManagedBy(inspect.Labels ?? undefined, instanceId)) return none;
+      if (!inspect || !owned(inspect.Labels ?? undefined)) return none;
       if ((await users(network, [edgeContainer])).length > 0) return none;
       const edgeId = await containerId(edgeContainer);
       let detached = false;
@@ -193,7 +207,7 @@ export function createNetworkManager(engine: EngineClient, instanceId: string): 
       const networks = await engineStep("NETWORK_OPERATION_FAILED", "Could not list the managed networks", {}, () =>
         engine.listNetworks({ label: [`${LABELS.managed}=true`, `${LABELS.instance}=${instanceId}`] })
       );
-      return networks.filter(network => isManagedBy(network.Labels ?? undefined, instanceId));
+      return networks.filter(network => owned(network.Labels ?? undefined));
     },
   };
 }

@@ -2,10 +2,11 @@ import {
   AcornError,
   LABELS,
   isManagedBy,
+  isOnServer,
   runtimeProjectName,
   type RuntimeResourceRef,
 } from "@neotamia/ntacorn-contracts";
-import { engineStep, type ContainerSummary, type EngineClient } from "../engine";
+import { engineStep, type ContainerSummary, type EngineClient, type Labels } from "../engine";
 import { PROBE_LABEL } from "../probe";
 
 // Helpers shared by the adapter operations: Compose labels, container lookups and stream merging.
@@ -32,16 +33,27 @@ export function projectContainers(
   );
 }
 
-/** The service containers of a Compose project managed by this instance (I13), probes excluded. */
+/** True when the runtime may change the object carrying these labels. */
+export type Owner = (labels: Labels | undefined) => boolean;
+
+/**
+ * Objects of this instance (I13) and, when the runtime runs for a server, of that server only
+ * (I25). Objects without a server label belong to the local server (isOnServer).
+ */
+export function ownerOf(instanceId: string, serverId: string | undefined): Owner {
+  return labels => isManagedBy(labels, instanceId) && (serverId === undefined || isOnServer(labels, serverId));
+}
+
+/** The service containers of a Compose project this runtime owns, probes excluded. */
 export async function managedContainers(
   engine: EngineClient,
-  instanceId: string,
+  owns: Owner,
   project: string,
   service?: string
 ): Promise<ContainerSummary[]> {
   const containers = await projectContainers(engine, project, service);
   return containers.filter(
-    container => isManagedBy(container.Labels ?? undefined, instanceId) && container.Labels?.[PROBE_LABEL] === undefined
+    container => owns(container.Labels ?? undefined) && container.Labels?.[PROBE_LABEL] === undefined
   );
 }
 
