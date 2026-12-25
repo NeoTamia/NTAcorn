@@ -12,6 +12,7 @@ ARG EXTRA_MODULES=""
 # Dependencies raised above what the modules require, to clear fixed HIGH vulnerabilities that the
 # image scan rejects. Drop an entry once the modules require that version themselves.
 ARG KLAUSPOST_COMPRESS_VERSION=v1.20.2
+ARG GOLANG_X_NET_VERSION=v0.64.0
 
 # basic_auth is built into Caddy: no extra security module is needed.
 # EXTRA_MODULES is split on purpose: it holds zero or more `--with <module>` pairs.
@@ -21,6 +22,7 @@ RUN xcaddy build "${CADDY_VERSION}" \
       --with "github.com/lucaslorentz/caddy-docker-proxy/v2@${CADDY_DOCKER_PROXY_VERSION}" \
       --with "github.com/caddy-dns/cloudflare@${CADDY_DNS_CLOUDFLARE_VERSION}" \
       --replace "github.com/klauspost/compress=github.com/klauspost/compress@${KLAUSPOST_COMPRESS_VERSION}" \
+      --replace "golang.org/x/net=golang.org/x/net@${GOLANG_X_NET_VERSION}" \
       ${EXTRA_MODULES} \
   && /usr/bin/caddy list-modules | grep -q '^docker_proxy$' \
   && /usr/bin/caddy list-modules | grep -q '^dns.providers.cloudflare$'
