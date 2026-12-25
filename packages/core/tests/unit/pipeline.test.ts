@@ -9,6 +9,7 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import {
   createFakeAgent,
+  createFakeAgentRegistry,
   createFakeBuilder,
   createFakeConfigEngine,
   createFakeContextPort,
@@ -19,7 +20,7 @@ import {
   untilAborted,
   WHOAMI,
 } from "@neotamia/ntacorn-test-utils";
-import { createDeploymentPipeline, createEventBus, createRegistry, type PipelineDependencies } from "@/index";
+import { createDeploymentPipeline, createEventBus, type PipelineDependencies } from "@/index";
 
 const GIT_APP: ResourceSpec = {
   type: "application",
@@ -32,15 +33,14 @@ function setup(spec: ResourceSpec = WHOAMI, overrides: Partial<PipelineDependenc
   const context = makeContext({ spec });
   const store = createMemoryDeploymentStore();
   const contexts = createFakeContextPort(context);
-  const agent = createFakeAgent();
   const imageBuilder = createFakeBuilder("image");
   const dockerfileBuilder = createFakeBuilder("dockerfile", {
     imageRef: `acorn.local/test:1`,
     imageDigest: `sha256:${"1".repeat(64)}`,
   });
-  const builders = createRegistry<typeof imageBuilder>("builders");
-  builders.register("image", imageBuilder);
-  builders.register("dockerfile", dockerfileBuilder);
+  // The agent of the local server builds with the builders, like the LocalAgent.
+  const agent = createFakeAgent(undefined, { builders: { image: imageBuilder, dockerfile: dockerfileBuilder } });
+  const agents = createFakeAgentRegistry(agent);
   const fetcher = createFakeFetcher();
   const workspace = createFakeWorkspace();
   const bus = createEventBus();
@@ -52,8 +52,7 @@ function setup(spec: ResourceSpec = WHOAMI, overrides: Partial<PipelineDependenc
   const pipeline = createDeploymentPipeline({
     store,
     context: contexts,
-    agent,
-    builders,
+    agents,
     fetcher,
     workspace,
     bus,
@@ -80,6 +79,7 @@ function setup(spec: ResourceSpec = WHOAMI, overrides: Partial<PipelineDependenc
     store,
     contexts,
     agent,
+    agents,
     imageBuilder,
     dockerfileBuilder,
     fetcher,
@@ -336,5 +336,44 @@ describe("leases", () => {
     };
     const { result } = await t.run();
     expect(result.outcome).toBe("active");
+  });
+});
+
+describe("servers (M2)", () => {
+  test("the build and the deployment go to the agent of the environment's server", async () => {
+    const t = setup(GIT_APP);
+    const nodeId = Bun.randomUUIDv7();
+    const node = createFakeAgent();
+    t.agents.agents.set(nodeId, node);
+    t.agents.environments.set(t.context.environment.id, nodeId);
+    const { result } = await t.run();
+    expect(result.outcome).toBe("active");
+    expect(t.agents.resolved).toEqual([nodeId]);
+    expect(t.agent.builds).toEqual([]);
+    expect(t.agent.deployed).toEqual([]);
+    // The node clones the commit the control plane fetched, from the same repository (M2-B).
+    const [build] = node.builds;
+    expect(build?.request.repository).toEqual({ url: "https://github.com/acme/api.git", ref: "main" });
+    expect(build?.request.source?.commitSha).toBe("0123456789abcdef0123456789abcdef01234567");
+    expect(node.deployed).toHaveLength(1);
+  });
+
+  test("an image build carries no repository", async () => {
+    const t = setup();
+    await t.run();
+    expect(t.agent.builds[0]?.request).toMatchObject({ build: { type: "image" } });
+    expect(t.agent.builds[0]?.request.repository).toBeUndefined();
+  });
+
+  test("an offline server fails the deployment with AGENT_UNREACHABLE before anything runs (I24)", async () => {
+    const t = setup();
+    const nodeId = Bun.randomUUIDv7();
+    t.agents.agents.set(nodeId, createFakeAgent());
+    t.agents.environments.set(t.context.environment.id, nodeId);
+    t.agents.offline.add(nodeId);
+    const { deployment, result } = await t.run();
+    expect(result).toMatchObject({ outcome: "failed", error: { code: "AGENT_UNREACHABLE", step: "build" } });
+    expect(t.store.history(deployment.id)).toEqual(["preparing", "failed"]);
+    expect(t.contexts.statuses.get(t.context.resource.id)).toBeUndefined();
   });
 });
