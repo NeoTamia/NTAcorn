@@ -82,6 +82,22 @@ export function withVolume(spec: DeploymentSpec): DeploymentSpec {
 
 export const ENVIRONMENT_NETWORK = environmentNetworkName(IDS.environmentId);
 
+/**
+ * The fake edge, plus a Caddy-like basic auth label when the route asks for one: enough to check
+ * that bcrypt hashes survive Compose interpolation.
+ */
+export function fixtureEdge(): EdgeLabeler {
+  const fake = createFakeEdge();
+  return {
+    labelsFor(input) {
+      const result = fake.labelsFor(input);
+      const auth = input.route.basicAuth;
+      if (!result.ok || !auth) return result;
+      return { ok: true, value: { ...result.value, [`caddy.basic_auth.${auth.user}`]: auth.passwordHash } };
+    },
+  };
+}
+
 /** The fake edge, recording every input it receives. */
 export function recordingEdge(): EdgeLabeler & { inputs: EdgeLabelInput[] } {
   const fake = createFakeEdge();

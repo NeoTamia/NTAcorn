@@ -244,6 +244,26 @@ describe("serializeCompose", () => {
     );
   });
 
+  test("escapes every $ of every value for Compose interpolation", () => {
+    const file: ComposeFile = {
+      name: "acorn-r-x",
+      services: {
+        web: {
+          image: "a",
+          command: ["echo", "$HOME"],
+          environment: { PRICE: "${A:-$5}" },
+          networks: { app: {} },
+          labels: { "caddy.basic_auth.admin": "$2a$14$hash" },
+        },
+      },
+      networks: { app: { external: true, name: "n" } },
+    };
+    const parsed = Bun.YAML.parse(serializeCompose(file)) as ComposeFile;
+    expect(parsed.services.web?.command).toEqual(["echo", "$$HOME"]);
+    expect(parsed.services.web?.environment).toEqual({ PRICE: "$${A:-$$5}" });
+    expect(parsed.services.web?.labels).toEqual({ "caddy.basic_auth.admin": "$$2a$$14$$hash" });
+  });
+
   test("round-trips through YAML without changing a value's type", () => {
     const file = emit(CASES["command-and-variables"]!());
     expect(Bun.YAML.parse(serializeCompose(file))).toEqual(JSON.parse(JSON.stringify(file)));
