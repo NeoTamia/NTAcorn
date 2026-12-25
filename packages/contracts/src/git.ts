@@ -29,7 +29,7 @@ const GitRef = Type.String({ minLength: 1, maxLength: 255 });
 export const GitProviderKindSchema = Type.Enum(["github"]);
 export type GitProviderKind = Static<typeof GitProviderKindSchema>;
 
-export const GitAccountTypeSchema = Type.Enum(["User", "Organization"]);
+export const GitAccountTypeSchema = Type.Enum(["User", "Organization", "Enterprise"]);
 export type GitAccountType = Static<typeof GitAccountTypeSchema>;
 
 // Defaults of spec M3 (M3-F, M3-H, I31), shared by the API, the CLI and the fakes.
