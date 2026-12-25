@@ -1,0 +1,21 @@
+{
+  "name": "@neotamia/ntacorn-process",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runs a command without a shell and streams its output line by line. No dependency.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
+    "typecheck": "bun check"
+  },
+  "devDependencies": {
+    "@neotamia/ntacorn-config": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

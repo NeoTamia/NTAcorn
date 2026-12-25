@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedisClient } from "bun";
 import type { Builder, RemoveVolumesPolicy, RuntimeResourceRef } from "@neotamia/ntacorn-contracts";
-import { createDeploymentPipeline, createRegistry } from "@neotamia/ntacorn-core";
+import { createDeploymentPipeline, createRegistry, type ConfigEngine } from "@neotamia/ntacorn-core";
 import {
   createDeploymentStore,
   createRepositories,
@@ -45,11 +45,14 @@ export interface HarnessOptions {
   builder?: Builder | undefined;
   concurrency?: number | undefined;
   leaseMs?: number | undefined;
+  /** Default: the fake configuration engine of test-utils. */
+  config?: ConfigEngine | undefined;
 }
 
 /**
  * The API on PostgreSQL and Redis, with the real repositories, store, context port, queue, worker
- * and pipeline. Only the runtime side (agent, builders, fetcher, configuration engine) is faked.
+ * and pipeline. Only the runtime side (agent, builders, fetcher, configuration engine unless given)
+ * is faked.
  */
 export async function createHarness(options: HarnessOptions = {}) {
   const database = await createTestDatabase();
@@ -69,7 +72,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   const builders = createRegistry<Builder>("builders");
   builders.register("dockerfile", builder);
   builders.register("image", createFakeBuilder("image"));
-  const config = createFakeConfigEngine();
+  const config = options.config ?? createFakeConfigEngine();
   const pipeline = createDeploymentPipeline({
     store,
     context,
@@ -136,6 +139,8 @@ export async function createHarness(options: HarnessOptions = {}) {
     repositories,
     instance,
     store,
+    context,
+    pipeline,
     queue,
     cancellations,
     agent,

@@ -56,6 +56,18 @@ Domains are sorted by host and variables by name, so the order the database retu
 changes the spec. A secret variable becomes `{ provider: "acorn", key: "<level>/<id>/<KEY>" }`,
 never its value; the spec hash therefore does not change when only a secret value changes.
 
+## Bindings
+
+`resource.spec.bindings` (NTA-83) resolve against `DeploymentContext.linkedResources`, the targets
+the API loaded, into `EffectiveConfig.bindings`. Each binding gives the deployment
+`<PREFIX>_HOST` (the target's network alias `<resource>.<environment>`) and `<PREFIX>_PORT` (its
+exposed port, else its first declared port, else the engine default of a database or cache; no
+`_PORT` without any). The prefix is the binding `alias`, else the target slug, upper-cased with `-`
+as `_`. The resolve step refuses, with the pointer of the binding: a missing target, a target in
+another environment, the resource itself, an invalid prefix (`VALIDATION_ERROR`), and a name that is
+reserved (`ACORN_*`), already a user variable at any level or injected by another binding
+(`CONFIG_CONFLICT`). A resource without bindings keeps its spec and hash.
+
 ## Derivation
 
 One service named after the resource, on the network of its scope (`app`). Platform variables

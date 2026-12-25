@@ -6,14 +6,17 @@ export type {
   ConfigVariable,
   DeploymentContext,
   DeriveInput,
+  LinkedResource,
   MergeResult,
   ResolveInput,
   ResolveResult,
+  ResolvedBinding,
 } from "@neotamia/ntacorn-contracts";
 
 export { PAAS_YAML_MAX_BYTES, parsePaasYaml } from "./parse";
 export { configFieldMeta, precedenceOf } from "./meta";
 export { mergeConfig, type MergeInput, type MergeOutput } from "./merge";
 export { PREVIEW_URL_VARIABLE, VARIABLE_SECRET_PROVIDER, resolveInheritance } from "./resolve";
+export { bindingPort, bindingPrefix, bindingVariables } from "./bindings";
 export { APP_NETWORK_KEY, DEFAULT_RESTART, deriveDeploymentSpec } from "./derive";
 export { canonicalJson, canonicalize, specHash } from "./hash";

@@ -25,6 +25,7 @@ import {
   type ResourceLimitsSpec,
   type TlsDefaults,
 } from "@neotamia/ntacorn-contracts";
+import { resolveBindings } from "./bindings";
 import { mergeConfig } from "./merge";
 import { clone, compareStrings, forEachLeaf, sortKeys, valueAt } from "./tree";
 
@@ -71,7 +72,8 @@ const inherited = (level: InheritanceLevel): FieldSource => ({ kind: "inherited"
  * to the most general: resource, environment, project, instance for the strategy and the limits
  * (each limit field on its own); environment, project, instance for TLS (each field on its own, the
  * domain's own `tls` first); project then instance for the network scope (NTA-80). Variables of the
- * resource override those of its environment. Throws an AcornError when the result is invalid.
+ * resource override those of its environment. Bindings resolve against the linked resources of the
+ * context (NTA-83). Throws an AcornError when the result is invalid.
  */
 export function resolveInheritance(input: ResolveInput): ResolveResult {
   const { instance, project, environment, resource } = input;
@@ -180,6 +182,8 @@ export function resolveInheritance(input: ResolveInput): ResolveResult {
   }
 
   const variables = resolveVariables(input, warnings, sources);
+  const bound = resolveBindings(input, spec, sources);
+  if (bound.issues.length > 0) fail(bound.issues, "");
 
   const config: EffectiveConfig = {
     schemaVersion: 1,
@@ -190,6 +194,7 @@ export function resolveInheritance(input: ResolveInput): ResolveResult {
     tls,
     domains,
     variables,
+    ...(bound.bindings ? { bindings: bound.bindings } : {}),
     sources: sortKeys(sources),
     conflicts: merged.conflicts,
   };

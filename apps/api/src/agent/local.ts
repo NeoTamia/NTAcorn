@@ -16,6 +16,7 @@ export function createLocalAgent(runtime: RuntimeAdapter): AgentClient {
     stop: ref => runtime.stop(ref),
     remove: (ref, options) => runtime.remove(ref, options),
     logs: (ref, options) => runtime.logs(ref, options),
+    reconcile: (desired, ctx) => runtime.reconcile(desired, ctx),
     async health() {
       return { ok: true, runtime: runtime.kind };
     },

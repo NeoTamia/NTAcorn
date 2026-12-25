@@ -1,7 +1,7 @@
 // Public API of @neotamia/ntacorn-build-image (lot D, NTA-16): resolves and pulls an image
 // reference, returns its digest. Throws AcornError IMAGE_PULL_FAILED on a missing image.
 import { AcornError, type Artifact, type Builder } from "@neotamia/ntacorn-contracts";
-import { run, type RunResult } from "./process";
+import { run, type RunResult } from "@neotamia/ntacorn-process";
 import { parseImageReference, selectDigest } from "./reference";
 
 export { familiarName, parseImageReference, selectDigest, type ImageReference } from "./reference";

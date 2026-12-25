@@ -7,8 +7,8 @@
 //   bun run test:acceptance [--keep] [--skip-checks] [--report <file.md>]
 //
 // Everything the run creates carries the label of a fresh NTAcorn instance or belongs to the
-// Compose project `ntacorn-poc`, and is removed at the end unless --keep is given. acorn-caddy is
-// removed only when this run started it.
+// Compose project `ntacorn-poc` (POC_COMPOSE_PROJECT), and is removed at the end unless --keep is
+// given. acorn-caddy is removed only when this run started it.
 import { randomBytes } from "node:crypto";
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,6 +35,9 @@ const REDIS_PORT = env.POC_REDIS_PORT ?? "56390";
 const API_PORT = env.POC_API_PORT ?? "18495";
 const EDGE_CONTAINER = env.ACORN_EDGE_CONTAINER ?? "acorn-caddy";
 const EDGE_HTTPS_PORT = env.ACORN_EDGE_HTTPS_PORT ?? "18444";
+// Compose projects of the run: overridable so that parallel runs on one daemon never share one.
+const POC_PROJECT = env.POC_COMPOSE_PROJECT ?? "ntacorn-poc";
+const EDGE_PROJECT = env.POC_EDGE_COMPOSE_PROJECT ?? "ntacorn-edge";
 const BASE_DOMAIN = "ntacorn.localhost";
 const WHOAMI = "traefik/whoami:v1.11";
 const LABEL = "re.neotamia.acorn";
@@ -244,16 +247,16 @@ async function startPlatform(): Promise<void> {
   console.info("Compiling the acorn CLI");
   await must(["bun", "build", "apps/cli/src/index.ts", "--compile", "--outfile", cli]);
 
-  console.info("Starting PostgreSQL and Redis (Compose project ntacorn-poc)");
-  await must(["docker", "compose", "-f", POC_COMPOSE, "up", "-d", "--wait"]);
+  console.info(`Starting PostgreSQL and Redis (Compose project ${POC_PROJECT})`);
+  await must(["docker", "compose", "-p", POC_PROJECT, "-f", POC_COMPOSE, "up", "-d", "--wait"]);
 
   const existing = await exec(["docker", "inspect", EDGE_CONTAINER, "--format", "{{.State.Running}}"]);
   if (existing.code === 0 && existing.stdout.trim() === "true") {
     console.info(`Reusing the running ${EDGE_CONTAINER}`);
   } else {
-    console.info(`Starting ${EDGE_CONTAINER} (deploy/edge/compose.yaml)`);
+    console.info(`Starting ${EDGE_CONTAINER} (deploy/edge/compose.yaml, Compose project ${EDGE_PROJECT})`);
     startedEdge = true;
-    await must(["docker", "compose", "-f", EDGE_COMPOSE, "up", "-d", "--build", "--wait"]);
+    await must(["docker", "compose", "-p", EDGE_PROJECT, "-f", EDGE_COMPOSE, "up", "-d", "--build", "--wait"]);
   }
 
   console.info(`Starting the API on ${apiUrl}`);
@@ -323,7 +326,7 @@ async function cleanup(): Promise<void> {
     await Promise.race([api.exited, sleep(30_000)]);
   }
   if (flags.keep) {
-    console.info(`\n--keep: leaving the containers of instance ${instanceId ?? "?"}, ntacorn-poc and ${scratch}`);
+    console.info(`\n--keep: leaving the containers of instance ${instanceId ?? "?"}, ${POC_PROJECT} and ${scratch}`);
     return;
   }
   console.info("\nCleaning up");
@@ -343,8 +346,8 @@ async function cleanup(): Promise<void> {
     const images = lines(await quiet(["docker", "image", "ls", "-q", "--filter", filter]));
     if (images.length > 0) await quiet(["docker", "image", "rm", "-f", ...new Set(images)]);
   }
-  await quiet(["docker", "compose", "-f", POC_COMPOSE, "down", "--volumes", "--remove-orphans"]);
-  if (startedEdge) await quiet(["docker", "compose", "-f", EDGE_COMPOSE, "down", "--volumes"]);
+  await quiet(["docker", "compose", "-p", POC_PROJECT, "-f", POC_COMPOSE, "down", "--volumes", "--remove-orphans"]);
+  if (startedEdge) await quiet(["docker", "compose", "-p", EDGE_PROJECT, "-f", EDGE_COMPOSE, "down", "--volumes"]);
   await rm(scratch, { recursive: true, force: true });
 }
 

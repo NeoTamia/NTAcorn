@@ -10,6 +10,7 @@ import {
   type DeploymentQueue,
   type DeploymentSpec,
   type DeriveInput,
+  type DesiredRuntimeState,
   type EdgeProvider,
   type FetchedSource,
   type GitSource,
@@ -17,6 +18,7 @@ import {
   type LogLine,
   type PaasConfigV1,
   type QueuedDeployment,
+  type ReconcileReport,
   type ResolveInput,
   type ResolveResult,
   type ResourceStatus,
@@ -53,10 +55,26 @@ const HEALTHY: ApplyResult & VerifyResult = {
   services: [],
 };
 
+/** A report where nothing changed. */
+export function emptyReconcileReport(): ReconcileReport {
+  return {
+    networksCreated: [],
+    networksRemoved: [],
+    edgeAttached: [],
+    edgeDetached: [],
+    orphanProjectsRemoved: [],
+    errors: [],
+  };
+}
+
 export interface FakeAgent extends AgentClient {
   deployed: DeploymentSpec[];
   /** What the next deploy calls do. Emits the verify step before answering. */
   behaviour: Behaviour<ApplyResult & VerifyResult>;
+  /** Desired states received by reconcile. */
+  reconciled: DesiredRuntimeState[];
+  /** What the next reconcile calls do. */
+  reconcileBehaviour: Behaviour<ReconcileReport>;
 }
 
 export function createFakeAgent(behaviour: Behaviour<ApplyResult & VerifyResult> = HEALTHY): FakeAgent {
@@ -74,6 +92,12 @@ export function createFakeAgent(behaviour: Behaviour<ApplyResult & VerifyResult>
     async *logs(): AsyncIterable<LogLine> {},
     async health(): Promise<AgentHealth> {
       return { ok: true, runtime: "docker" };
+    },
+    reconciled: [],
+    reconcileBehaviour: emptyReconcileReport(),
+    async reconcile(desired, ctx) {
+      agent.reconciled.push(desired);
+      return play(agent.reconcileBehaviour, ctx.signal);
     },
   };
   return agent;
@@ -136,6 +160,7 @@ export function createFakeEdge(containerName = "acorn-caddy"): EdgeProvider {
 export interface FakeRuntime extends RuntimeAdapter {
   applied: DeploymentSpec[];
   removed: RuntimeResourceRef[];
+  reconciled: DesiredRuntimeState[];
 }
 
 export function createFakeRuntime(): FakeRuntime {
@@ -143,6 +168,7 @@ export function createFakeRuntime(): FakeRuntime {
     kind: "docker",
     applied: [],
     removed: [],
+    reconciled: [],
     capabilities: () => ({ strategies: ["recreate"], resourceTypes: ["application", "container"], secrets: false }),
     async apply(spec) {
       runtime.applied.push(spec);
@@ -160,15 +186,9 @@ export function createFakeRuntime(): FakeRuntime {
       runtime.removed.push(ref);
     },
     async *logs(): AsyncIterable<LogLine> {},
-    async reconcile() {
-      return {
-        networksCreated: [],
-        networksRemoved: [],
-        edgeAttached: [],
-        edgeDetached: [],
-        orphanProjectsRemoved: [],
-        errors: [],
-      };
+    async reconcile(desired) {
+      runtime.reconciled.push(desired);
+      return emptyReconcileReport();
     },
   };
   return runtime;

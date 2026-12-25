@@ -151,6 +151,39 @@ describe("deployments through the queue and the worker", () => {
     const view = (await h.api("GET", `/resources/${resource.id}/effective-config`)).body;
     expect(view).toMatchObject({ pendingChanges: false, currentSpecHash: view.activeSpecHash });
   });
+
+  test("a recreate deployment keeps the previous specHash as the reference until it is active (NTA-85)", async () => {
+    const { resource } = await seed(h);
+    const first = await deploy(resource.id);
+    await settled(first.body.id, "active");
+    const before = (await h.api("GET", `/resources/${resource.id}/effective-config`)).body;
+    expect(before.pendingChanges).toBe(false);
+
+    // The runtime holds the second deployment once the previous one was superseded (recreate).
+    const healthy = h.agent.behaviour;
+    let release: (() => void) | undefined;
+    h.agent.behaviour = async () => {
+      await new Promise<void>(resolve => (release = resolve));
+      return { networksCreated: [], edgeAttached: [], containers: [], healthy: true, services: [] };
+    };
+    try {
+      const second = await deploy(resource.id);
+      await until(() => release !== undefined);
+      expect(await statusOf(second.body.id)).toBe("verifying");
+      expect(await statusOf(first.body.id)).toBe("superseded");
+      const during = (await h.api("GET", `/resources/${resource.id}/effective-config`)).body;
+      expect(during).toMatchObject({ pendingChanges: false, activeSpecHash: before.activeSpecHash });
+
+      release?.();
+      await settled(second.body.id, "active");
+      const after = (await h.api("GET", `/resources/${resource.id}/effective-config`)).body;
+      const active = (await h.api("GET", `/deployments/${second.body.id}`)).body;
+      expect(after).toMatchObject({ pendingChanges: false, activeSpecHash: active.specHash });
+    } finally {
+      release?.();
+      h.agent.behaviour = healthy;
+    }
+  });
 });
 
 describe("cancellation", () => {

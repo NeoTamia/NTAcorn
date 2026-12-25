@@ -39,7 +39,7 @@ Instance (singleton: instanceId, baseDomain, defaults)
 | `edge.ts`            | TLS strategies, domains, edge routes, `validateEdgeRoute`                                                                        |
 | `network.ts`         | Network scope defaults                                                                                                           |
 | `paas.ts`            | `paas.yaml` v1 schema and rules                                                                                                  |
-| `config.ts`          | `EffectiveConfig`, `FieldSource`, `ConfigConflict`, precedences                                                                  |
+| `config.ts`          | `EffectiveConfig`, `FieldSource`, `ConfigConflict`, precedences, `ResolvedBinding`, `DeploymentContext` and `LinkedResource`     |
 | `ports.ts`           | `RuntimeAdapter`, `ConfigEmitter`, `EdgeProvider`, `Builder`, `SourceFetcher`, `AgentClient`, `Authenticator`                    |
 | `events.ts`          | Bus event names and payloads                                                                                                     |
 | `errors.ts`          | Stable error codes, titles and HTTP statuses, `AcornError`                                                                       |

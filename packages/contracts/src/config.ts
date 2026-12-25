@@ -1,5 +1,5 @@
 import { Type, type Static } from "typebox";
-import { DeploymentStrategySchema, NetworkScopeSchema, type Issue } from "./common";
+import { DeploymentStrategySchema, EnvKeySchema, IdSchema, NetworkScopeSchema, type Issue } from "./common";
 import type { Artifact, EnvironmentDefaults, EnvironmentKind, InstanceSettings, ProjectDefaults } from "./domain";
 import type { PaasConfigV1 } from "./paas";
 import { EnvEntrySchema, ResourceLimitsSpecSchema } from "./deployment-spec";
@@ -46,6 +46,24 @@ export const ConfigConflictSchema = Type.Object(
 export type ConfigConflict = Static<typeof ConfigConflictSchema>;
 
 /**
+ * A binding of the resource to another resource of its environment, resolved (NTA-83). The
+ * deployment gets `<prefix>_HOST` (and `<prefix>_PORT` when the target has a port).
+ */
+export const ResolvedBindingSchema = Type.Object(
+  {
+    resourceId: IdSchema,
+    /** Variable prefix: the binding alias, else the target slug, upper-cased with `-` as `_`. */
+    prefix: EnvKeySchema,
+    /** Internal network alias of the target, `<resource>.<environment>`. */
+    host: Type.String({ minLength: 1 }),
+    /** Exposed port of the target, else its first declared port, else its engine default. */
+    port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+  },
+  { additionalProperties: false }
+);
+export type ResolvedBinding = Static<typeof ResolvedBindingSchema>;
+
+/**
  * Configuration a deployment runs with, frozen at the resolve step (I6). Stored as JSONB: no dates.
  * Secret variables are references, never clear values (Q8).
  */
@@ -63,6 +81,8 @@ export const EffectiveConfigSchema = Type.Object(
     domains: Type.Array(DomainAttachmentSchema),
     /** User variables, environment then resource level, sorted by name. ACORN_* are added later. */
     variables: Type.Array(EnvEntrySchema),
+    /** Bindings to other resources, sorted by prefix. Absent when the resource has none. */
+    bindings: Type.Optional(Type.Array(ResolvedBindingSchema)),
     /** JSON pointer of each leaf field to its source. */
     sources: Type.Record(Type.String(), FieldSourceSchema),
     conflicts: Type.Array(ConfigConflictSchema),
@@ -91,6 +111,19 @@ export interface DeploymentContext {
   /** Attached domains, the platform hostname included when the resource is exposed. */
   domains: DomainAttachment[];
   variables: ConfigVariable[];
+  /**
+   * Resources named by `resource.spec.bindings` that exist, in any environment: the configuration
+   * engine refuses a missing target and a target outside the environment. Absent without bindings.
+   */
+  linkedResources?: LinkedResource[] | undefined;
+}
+
+/** A resource another one binds to, as loaded by the API (NTA-83). */
+export interface LinkedResource {
+  id: string;
+  slug: string;
+  environmentId: string;
+  spec: ResourceSpec;
 }
 
 export interface MergeResult {
