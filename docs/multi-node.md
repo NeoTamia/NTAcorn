@@ -148,9 +148,23 @@ token node-2` issues a new one and revokes the previous. Treat the token as a se
    `ACORN_AGENT_ENDPOINT` is the address the control plane calls; its host becomes the SAN of the
    agent certificate, so it must not change afterwards (a change means a new join). Set
    `ACORN_AGENT_IMAGE` to the published `agent` image digest of the release rather than `latest`.
-   The token stays in the container's environment (`docker inspect`) after the join; it is spent by
-   then, but recreate the container without it (`ACORN_JOIN_TOKEN=` on the next `up`) to keep it
-   out of inspections.
+
+   Given as `ACORN_JOIN_TOKEN`, the token stays in the container's environment (`docker inspect`)
+   after the join, spent by then. To keep it out, write it to a file on the node, readable by the
+   agent's user (uid 1000), and give its path instead; the file wins over `ACORN_JOIN_TOKEN`, is read
+   once at start and never logged:
+
+   ```bash
+   (umask 077 && printf '%s\n' '<token>' > /root/acorn-join-token) && chown 1000 /root/acorn-join-token
+   DOCKER_GID=$(stat -c %g /var/run/docker.sock) \
+   ACORN_CONTROL_PLANE_URL=https://api.acorn.example.com ACORN_JOIN_TOKEN_FILE=/root/acorn-join-token \
+   ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=<public IP> \
+   docker compose -f deploy/agent/compose.yaml up -d
+   ```
+
+   Compose mounts it as the secret `/run/secrets/acorn_join_token`, so only that path shows in
+   `docker inspect`. Once the agent is `online`, delete the file and recreate the container without
+   it (the same command without `ACORN_JOIN_TOKEN_FILE`): later starts need no token.
 
 4. Check the join: `docker compose -f deploy/agent/compose.yaml logs acorn-agent` shows
    `agent.joined` then `agent.listening`, and `acorn server list` shows `node-2` `online` with its
