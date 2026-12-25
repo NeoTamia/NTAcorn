@@ -1,4 +1,10 @@
+<script setup lang="ts">
+  useHead({ titleTemplate: title => (title ? `${title} | NTAcorn` : "NTAcorn") });
+</script>
+
 <template>
   <NuxtRouteAnnouncer />
-  <NuxtPage />
+  <NuxtLayout>
+    <NuxtPage />
+  </NuxtLayout>
 </template>
