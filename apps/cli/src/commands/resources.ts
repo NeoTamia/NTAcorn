@@ -93,6 +93,35 @@ export const resourceDelete: Command = {
   },
 };
 
+/** `resource restart` and `resource stop`: the runtime of the resource's server acts in the background. */
+function lifecycleCommand(action: "restart" | "stop", summary: string, done: string): Command {
+  return {
+    name: `resource ${action}`,
+    usage: `acorn resource ${action} <resource>`,
+    summary,
+    async run(context) {
+      const [resourceRef, ...extra] = context.args.positionals;
+      if (!resourceRef) throw usageError("Missing <resource>.");
+      if (extra.length > 0) throw usageError(`Unexpected argument: ${extra[0]}`);
+      const resource = await resolveResource(context, resourceRef);
+      const client = await context.client();
+      const accepted = await unwrap(client.api.v1.resources({ resourceId: resource.id })[action].post());
+      emit(context, { resource, accepted }, () => `${done} resource ${resource.slug} (${resource.id}).\n`);
+    },
+  };
+}
+
+export const resourceRestart = lifecycleCommand(
+  "restart",
+  "Restart the containers of a resource on its server, without a new deployment",
+  "Restarting"
+);
+export const resourceStop = lifecycleCommand(
+  "stop",
+  "Stop the containers of a resource on its server; deploy it again to start it",
+  "Stopping"
+);
+
 export const resourceConfig: Command = {
   name: "config",
   usage: "acorn config <resource>",
