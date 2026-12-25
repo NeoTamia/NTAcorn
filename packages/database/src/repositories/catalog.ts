@@ -25,9 +25,21 @@ import type {
   UpdateServer,
   Variable,
   VariableInput,
+  VariableProfile,
 } from "@neotamia/ntacorn-contracts";
 import type { Database } from "../client";
 import type { SecretCipher } from "./cipher";
+import {
+  createGitRepositories,
+  type DeployTriggerRepository,
+  type ExternalDeploymentRepository,
+  type GitAppRepository,
+  type GitInstallationRepository,
+  type PendingTriggerRepository,
+  type PreviewPolicyRepository,
+  type RepositoryLinkRepository,
+  type WebhookDeliveryRepository,
+} from "./git";
 import { createDeploymentHistoryRepository } from "./history";
 import { createEnvironmentRepository, createInstanceRepository, createProjectRepository } from "./projects";
 import { createDomainRepository, createResourceRepository } from "./resources";
@@ -201,6 +213,8 @@ export interface JoinTokenRepository {
 export interface VariableScope {
   environmentId: string;
   resourceId?: string | undefined;
+  /** M3 (NTA-25). Absent: `default`. */
+  profile?: VariableProfile | undefined;
 }
 
 export interface VariableRepository {
@@ -260,10 +274,22 @@ export interface Repositories {
   deployments: DeploymentHistoryRepository;
   servers: ServerRepository;
   joinTokens: JoinTokenRepository;
+  // M3 (spec M3 2). Only webhookDeliveries is implemented by the foundation; lot Q implements the others.
+  gitApps: GitAppRepository;
+  gitInstallations: GitInstallationRepository;
+  repositoryLinks: RepositoryLinkRepository;
+  deployTriggers: DeployTriggerRepository;
+  previewPolicies: PreviewPolicyRepository;
+  pendingTriggers: PendingTriggerRepository;
+  externalDeployments: ExternalDeploymentRepository;
+  webhookDeliveries: WebhookDeliveryRepository;
 }
 
 export interface RepositoryOptions {
-  /** Encrypts secret variables. Without it, secret variables are refused with UNSUPPORTED. */
+  /**
+   * Encrypts secret variables and the secrets of the Git integration (Q8, M3-C). Without it, they
+   * are refused with UNSUPPORTED.
+   */
   cipher?: SecretCipher | undefined;
 }
 
@@ -278,5 +304,6 @@ export function createRepositories(db: Database, options: RepositoryOptions = {}
     deployments: createDeploymentHistoryRepository(db),
     servers: createServerRepository(db),
     joinTokens: createJoinTokenRepository(db),
+    ...createGitRepositories(db, options.cipher),
   };
 }

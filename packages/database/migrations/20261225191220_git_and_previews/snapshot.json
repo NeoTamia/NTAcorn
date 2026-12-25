@@ -1,0 +1,2692 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "6abf58f2-1edf-488b-b384-5eb1f302298a",
+  "prevIds": [
+    "b2d500f6-c9d6-46a9-8946-30360748a595"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "deploy_triggers"
+      ],
+      "writes": [
+        "s|tbl|public.deploy_triggers",
+        "n|tbl|public.deploy_triggers",
+        "e|tbl|public.deploy_triggers",
+        "n|rel|public.deploy_triggers",
+        "n|type|public.deploy_triggers",
+        "n|rel|public.deploy_triggers_pkey",
+        "n|rel|public.deploy_triggers_resource_pattern_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "external_deployments"
+      ],
+      "writes": [
+        "s|tbl|public.external_deployments",
+        "n|tbl|public.external_deployments",
+        "e|tbl|public.external_deployments",
+        "n|rel|public.external_deployments",
+        "n|type|public.external_deployments",
+        "n|rel|public.external_deployments_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "git_apps"
+      ],
+      "writes": [
+        "s|tbl|public.git_apps",
+        "n|tbl|public.git_apps",
+        "e|tbl|public.git_apps",
+        "n|rel|public.git_apps",
+        "n|type|public.git_apps",
+        "n|rel|public.git_apps_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "git_installations"
+      ],
+      "writes": [
+        "s|tbl|public.git_installations",
+        "n|tbl|public.git_installations",
+        "e|tbl|public.git_installations",
+        "n|rel|public.git_installations",
+        "n|type|public.git_installations",
+        "n|rel|public.git_installations_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "pending_triggers"
+      ],
+      "writes": [
+        "s|tbl|public.pending_triggers",
+        "n|tbl|public.pending_triggers",
+        "e|tbl|public.pending_triggers",
+        "n|rel|public.pending_triggers",
+        "n|type|public.pending_triggers",
+        "n|rel|public.pending_triggers_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "preview_policies"
+      ],
+      "writes": [
+        "s|tbl|public.preview_policies",
+        "n|tbl|public.preview_policies",
+        "e|tbl|public.preview_policies",
+        "n|rel|public.preview_policies",
+        "n|type|public.preview_policies",
+        "n|rel|public.preview_policies_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "repository_links"
+      ],
+      "writes": [
+        "s|tbl|public.repository_links",
+        "n|tbl|public.repository_links",
+        "e|tbl|public.repository_links",
+        "n|rel|public.repository_links",
+        "n|type|public.repository_links",
+        "n|rel|public.repository_links_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "webhook_deliveries"
+      ],
+      "writes": [
+        "s|tbl|public.webhook_deliveries",
+        "n|tbl|public.webhook_deliveries",
+        "e|tbl|public.webhook_deliveries",
+        "n|rel|public.webhook_deliveries",
+        "n|type|public.webhook_deliveries",
+        "n|rel|public.webhook_deliveries_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "variables",
+        "profile"
+      ],
+      "writes": [
+        "s|col|public.variables.profile",
+        "n|col|public.variables.profile",
+        "e|col|public.variables.profile"
+      ],
+      "reads": [
+        "n|tbl|public.variables",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "variables"
+      ],
+      "writes": [
+        "s|uq|public.variables.variables_scope_key"
+      ],
+      "reads": [
+        "n|tbl|public.variables",
+        "n|sch|public",
+        "n|col|public.variables.environment_id",
+        "n|col|public.variables.resource_id",
+        "n|col|public.variables.profile",
+        "n|col|public.variables.key",
+        "e|col|public.variables.environment_id",
+        "e|col|public.variables.resource_id",
+        "e|col|public.variables.key"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.variables.environment_id.key.resource_id"
+      ],
+      "sqlHash": "8f0fae9abcae1a72"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "git_apps",
+        "git_apps_provider_key"
+      ],
+      "writes": [
+        "s|idx|public.git_apps_provider_key",
+        "n|idx|public.git_apps_provider_key",
+        "e|idx|public.git_apps_provider_key",
+        "n|rel|public.git_apps_provider_key"
+      ],
+      "reads": [
+        "n|tbl|public.git_apps",
+        "n|sch|public",
+        "n|col|public.git_apps.provider"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "git_installations",
+        "git_installations_installation_key"
+      ],
+      "writes": [
+        "s|idx|public.git_installations_installation_key",
+        "n|idx|public.git_installations_installation_key",
+        "e|idx|public.git_installations_installation_key",
+        "n|rel|public.git_installations_installation_key"
+      ],
+      "reads": [
+        "n|tbl|public.git_installations",
+        "n|sch|public",
+        "n|col|public.git_installations.installation_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "git_installations",
+        "git_installations_app_idx"
+      ],
+      "writes": [
+        "s|idx|public.git_installations_app_idx",
+        "n|idx|public.git_installations_app_idx",
+        "e|idx|public.git_installations_app_idx",
+        "n|rel|public.git_installations_app_idx"
+      ],
+      "reads": [
+        "n|tbl|public.git_installations",
+        "n|sch|public",
+        "n|col|public.git_installations.git_app_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "pending_triggers",
+        "pending_triggers_resource_ref_key"
+      ],
+      "writes": [
+        "s|idx|public.pending_triggers_resource_ref_key",
+        "n|idx|public.pending_triggers_resource_ref_key",
+        "e|idx|public.pending_triggers_resource_ref_key",
+        "n|rel|public.pending_triggers_resource_ref_key"
+      ],
+      "reads": [
+        "n|tbl|public.pending_triggers",
+        "n|sch|public",
+        "n|col|public.pending_triggers.resource_id",
+        "n|col|public.pending_triggers.ref"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "pending_triggers",
+        "pending_triggers_commit_idx"
+      ],
+      "writes": [
+        "s|idx|public.pending_triggers_commit_idx",
+        "n|idx|public.pending_triggers_commit_idx",
+        "e|idx|public.pending_triggers_commit_idx",
+        "n|rel|public.pending_triggers_commit_idx"
+      ],
+      "reads": [
+        "n|tbl|public.pending_triggers",
+        "n|sch|public",
+        "n|col|public.pending_triggers.commit_sha"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "pending_triggers",
+        "pending_triggers_expiry_idx"
+      ],
+      "writes": [
+        "s|idx|public.pending_triggers_expiry_idx",
+        "n|idx|public.pending_triggers_expiry_idx",
+        "e|idx|public.pending_triggers_expiry_idx",
+        "n|rel|public.pending_triggers_expiry_idx"
+      ],
+      "reads": [
+        "n|tbl|public.pending_triggers",
+        "n|sch|public",
+        "n|col|public.pending_triggers.expires_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "repository_links",
+        "repository_links_resource_key"
+      ],
+      "writes": [
+        "s|idx|public.repository_links_resource_key",
+        "n|idx|public.repository_links_resource_key",
+        "e|idx|public.repository_links_resource_key",
+        "n|rel|public.repository_links_resource_key"
+      ],
+      "reads": [
+        "n|tbl|public.repository_links",
+        "n|sch|public",
+        "n|col|public.repository_links.resource_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "repository_links",
+        "repository_links_repo_idx"
+      ],
+      "writes": [
+        "s|idx|public.repository_links_repo_idx",
+        "n|idx|public.repository_links_repo_idx",
+        "e|idx|public.repository_links_repo_idx",
+        "n|rel|public.repository_links_repo_idx"
+      ],
+      "reads": [
+        "n|tbl|public.repository_links",
+        "n|sch|public",
+        "n|col|public.repository_links.repo_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "repository_links",
+        "repository_links_installation_idx"
+      ],
+      "writes": [
+        "s|idx|public.repository_links_installation_idx",
+        "n|idx|public.repository_links_installation_idx",
+        "e|idx|public.repository_links_installation_idx",
+        "n|rel|public.repository_links_installation_idx"
+      ],
+      "reads": [
+        "n|tbl|public.repository_links",
+        "n|sch|public",
+        "n|col|public.repository_links.installation_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "webhook_deliveries",
+        "webhook_deliveries_received_idx"
+      ],
+      "writes": [
+        "s|idx|public.webhook_deliveries_received_idx",
+        "n|idx|public.webhook_deliveries_received_idx",
+        "e|idx|public.webhook_deliveries_received_idx",
+        "n|rel|public.webhook_deliveries_received_idx"
+      ],
+      "reads": [
+        "n|tbl|public.webhook_deliveries",
+        "n|sch|public",
+        "n|col|public.webhook_deliveries.received_at"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "deploy_triggers"
+      ],
+      "writes": [
+        "s|fk|public.deploy_triggers.deploy_triggers_resource_id_resources_id_fkey",
+        "n|fk|public.deploy_triggers.deploy_triggers_resource_id_resources_id_fkey",
+        "e|fk|public.deploy_triggers.deploy_triggers_resource_id_resources_id_fkey",
+        "n|con|public.deploy_triggers.deploy_triggers_resource_id_resources_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.deploy_triggers",
+        "n|sch|public",
+        "n|tbl|public.resources",
+        "n|sch|public",
+        "n|col|public.deploy_triggers.resource_id",
+        "n|col|public.resources.id",
+        "e|uniqueness|public.resources.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "deploy_triggers"
+      ],
+      "writes": [
+        "s|fk|public.deploy_triggers.deploy_triggers_environment_id_environments_id_fkey",
+        "n|fk|public.deploy_triggers.deploy_triggers_environment_id_environments_id_fkey",
+        "e|fk|public.deploy_triggers.deploy_triggers_environment_id_environments_id_fkey",
+        "n|con|public.deploy_triggers.deploy_triggers_environment_id_environments_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.deploy_triggers",
+        "n|sch|public",
+        "n|tbl|public.environments",
+        "n|sch|public",
+        "n|col|public.deploy_triggers.environment_id",
+        "n|col|public.environments.id",
+        "e|uniqueness|public.environments.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "external_deployments"
+      ],
+      "writes": [
+        "s|fk|public.external_deployments.external_deployments_deployment_id_deployments_id_fkey",
+        "n|fk|public.external_deployments.external_deployments_deployment_id_deployments_id_fkey",
+        "e|fk|public.external_deployments.external_deployments_deployment_id_deployments_id_fkey",
+        "n|con|public.external_deployments.external_deployments_deployment_id_deployments_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.external_deployments",
+        "n|sch|public",
+        "n|tbl|public.deployments",
+        "n|sch|public",
+        "n|col|public.external_deployments.deployment_id",
+        "n|col|public.deployments.id",
+        "e|uniqueness|public.deployments.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "git_installations"
+      ],
+      "writes": [
+        "s|fk|public.git_installations.git_installations_git_app_id_git_apps_id_fkey",
+        "n|fk|public.git_installations.git_installations_git_app_id_git_apps_id_fkey",
+        "e|fk|public.git_installations.git_installations_git_app_id_git_apps_id_fkey",
+        "n|con|public.git_installations.git_installations_git_app_id_git_apps_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.git_installations",
+        "n|sch|public",
+        "n|tbl|public.git_apps",
+        "n|sch|public",
+        "n|col|public.git_installations.git_app_id",
+        "n|col|public.git_apps.id",
+        "e|uniqueness|public.git_apps.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "pending_triggers"
+      ],
+      "writes": [
+        "s|fk|public.pending_triggers.pending_triggers_resource_id_resources_id_fkey",
+        "n|fk|public.pending_triggers.pending_triggers_resource_id_resources_id_fkey",
+        "e|fk|public.pending_triggers.pending_triggers_resource_id_resources_id_fkey",
+        "n|con|public.pending_triggers.pending_triggers_resource_id_resources_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.pending_triggers",
+        "n|sch|public",
+        "n|tbl|public.resources",
+        "n|sch|public",
+        "n|col|public.pending_triggers.resource_id",
+        "n|col|public.resources.id",
+        "e|uniqueness|public.resources.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "pending_triggers"
+      ],
+      "writes": [
+        "s|fk|public.pending_triggers.pending_triggers_trigger_id_deploy_triggers_id_fkey",
+        "n|fk|public.pending_triggers.pending_triggers_trigger_id_deploy_triggers_id_fkey",
+        "e|fk|public.pending_triggers.pending_triggers_trigger_id_deploy_triggers_id_fkey",
+        "n|con|public.pending_triggers.pending_triggers_trigger_id_deploy_triggers_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.pending_triggers",
+        "n|sch|public",
+        "n|tbl|public.deploy_triggers",
+        "n|sch|public",
+        "n|col|public.pending_triggers.trigger_id",
+        "n|col|public.deploy_triggers.id",
+        "e|uniqueness|public.deploy_triggers.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "pending_triggers"
+      ],
+      "writes": [
+        "s|fk|public.pending_triggers.pending_triggers_environment_id_environments_id_fkey",
+        "n|fk|public.pending_triggers.pending_triggers_environment_id_environments_id_fkey",
+        "e|fk|public.pending_triggers.pending_triggers_environment_id_environments_id_fkey",
+        "n|con|public.pending_triggers.pending_triggers_environment_id_environments_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.pending_triggers",
+        "n|sch|public",
+        "n|tbl|public.environments",
+        "n|sch|public",
+        "n|col|public.pending_triggers.environment_id",
+        "n|col|public.environments.id",
+        "e|uniqueness|public.environments.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "preview_policies"
+      ],
+      "writes": [
+        "s|fk|public.preview_policies.preview_policies_project_id_projects_id_fkey",
+        "n|fk|public.preview_policies.preview_policies_project_id_projects_id_fkey",
+        "e|fk|public.preview_policies.preview_policies_project_id_projects_id_fkey",
+        "n|con|public.preview_policies.preview_policies_project_id_projects_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.preview_policies",
+        "n|sch|public",
+        "n|tbl|public.projects",
+        "n|sch|public",
+        "n|col|public.preview_policies.project_id",
+        "n|col|public.projects.id",
+        "e|uniqueness|public.projects.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "preview_policies"
+      ],
+      "writes": [
+        "s|fk|public.preview_policies.preview_policies_template_environment_id_environments_id_fkey",
+        "n|fk|public.preview_policies.preview_policies_template_environment_id_environments_id_fkey",
+        "e|fk|public.preview_policies.preview_policies_template_environment_id_environments_id_fkey",
+        "n|con|public.preview_policies.preview_policies_template_environment_id_environments_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.preview_policies",
+        "n|sch|public",
+        "n|tbl|public.environments",
+        "n|sch|public",
+        "n|col|public.preview_policies.template_environment_id",
+        "n|col|public.environments.id",
+        "e|uniqueness|public.environments.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "repository_links"
+      ],
+      "writes": [
+        "s|fk|public.repository_links.repository_links_resource_id_resources_id_fkey",
+        "n|fk|public.repository_links.repository_links_resource_id_resources_id_fkey",
+        "e|fk|public.repository_links.repository_links_resource_id_resources_id_fkey",
+        "n|con|public.repository_links.repository_links_resource_id_resources_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.repository_links",
+        "n|sch|public",
+        "n|tbl|public.resources",
+        "n|sch|public",
+        "n|col|public.repository_links.resource_id",
+        "n|col|public.resources.id",
+        "e|uniqueness|public.resources.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "repository_links"
+      ],
+      "writes": [
+        "s|fk|public.repository_links.repository_links_installation_fkey",
+        "n|fk|public.repository_links.repository_links_installation_fkey",
+        "e|fk|public.repository_links.repository_links_installation_fkey",
+        "n|con|public.repository_links.repository_links_installation_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.repository_links",
+        "n|sch|public",
+        "n|tbl|public.git_installations",
+        "n|sch|public",
+        "n|col|public.repository_links.installation_id",
+        "n|col|public.git_installations.installation_id",
+        "e|uniqueness|public.git_installations.installation_id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "variables"
+      ],
+      "writes": [
+        "s|ck|public.variables.variables_profile_valid",
+        "n|ck|public.variables.variables_profile_valid",
+        "e|ck|public.variables.variables_profile_valid",
+        "n|con|public.variables.variables_profile_valid"
+      ],
+      "reads": [
+        "n|tbl|public.variables",
+        "n|sch|public",
+        "n|col|public.variables.profile"
+      ]
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "deployments"
+      ],
+      "writes": [
+        "s|ck|public.deployments.deployments_trigger_valid"
+      ],
+      "reads": [
+        "n|tbl|public.deployments",
+        "n|sch|public",
+        "n|col|public.deployments.trigger",
+        "e|col|public.deployments.trigger"
+      ],
+      "sqlHash": "8d911926e45f3523"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "deploy_triggers",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "external_deployments",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "git_apps",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "git_installations",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "pending_triggers",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "preview_policies",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "repository_links",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "webhook_deliveries",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "resource_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "pattern",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "environment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "require_ci_pass",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "deployment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "external_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "environment_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "last_state",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "app_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "slug",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "html_url",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "client_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "owner_login",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "private_key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "webhook_secret",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "client_secret",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "git_app_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "installation_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "account_login",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "account_type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "suspended_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "repositories",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "resource_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "trigger_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "environment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pr_number",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "commit_sha",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "ref",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "waiting_for",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'ci'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "project_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "enabled",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "template_environment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "ttl",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'168h'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "basic_auth",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "require_ci_pass",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "max_concurrent",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "10",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "resource_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "installation_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "owner",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "repo",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "repo_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "default_branch",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "path",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "variables",
+        "name": "profile",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'default'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "delivery_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "event",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "received_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "git_apps_provider_key",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "provider",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "git_installations_installation_key",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "installation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "git_installations_app_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "git_app_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_resource_ref_key",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "resource_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "ref",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_commit_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "commit_sha",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_expiry_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "repository_links_resource_key",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "resource_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "repository_links_repo_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "repo_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "repository_links_installation_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "installation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "webhook_deliveries_received_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "received_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "deploy_triggers_resource_id_resources_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "resource_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "resources",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "deploy_triggers_environment_id_environments_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "environment_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "environments",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "external_deployments_deployment_id_deployments_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "deployment_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "deployments",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "git_installations_git_app_id_git_apps_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "git_app_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "git_apps",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_resource_id_resources_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "resource_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "resources",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_trigger_id_deploy_triggers_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "trigger_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "deploy_triggers",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_environment_id_environments_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "environment_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "environments",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "preview_policies_project_id_projects_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "projects",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "preview_policies_template_environment_id_environments_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "template_environment_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "environments",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "repository_links_resource_id_resources_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "resource_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "resources",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "repository_links_installation_fkey",
+        "nameExplicit": true,
+        "columns": [
+          "installation_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "git_installations",
+        "columnsTo": [
+          "installation_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "external_deployments_pkey",
+        "columns": [
+          "deployment_id",
+          "provider"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "deploy_triggers_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "git_apps_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "git_installations_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "preview_policies_pkey",
+        "columns": [
+          "project_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "repository_links",
+        "name": "repository_links_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "webhook_deliveries_pkey",
+        "columns": [
+          "delivery_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "deploy_triggers_resource_pattern_key",
+        "nameExplicit": true,
+        "columns": [
+          "resource_id",
+          "kind",
+          "pattern"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "deploy_triggers_kind_valid",
+        "value": "\"kind\" in ('branch', 'tag')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deploy_triggers",
+        "name": "deploy_triggers_pattern_length",
+        "value": "length(\"pattern\") between 1 and 255",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "external_deployments_provider_valid",
+        "value": "\"provider\" in ('github')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "external_deployments",
+        "name": "external_deployments_state_valid",
+        "value": "\"last_state\" in ('queued', 'pending', 'in_progress', 'success', 'failure', 'error', 'inactive')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "git_apps_provider_valid",
+        "value": "\"provider\" in ('github')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_apps",
+        "name": "git_apps_secrets_encrypted",
+        "value": "\"private_key\" like 'enc:v1:%' and \"webhook_secret\" like 'enc:v1:%' and \"client_secret\" like 'enc:v1:%'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "git_installations",
+        "name": "git_installations_account_type_valid",
+        "value": "\"account_type\" in ('User', 'Organization')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_reason_valid",
+        "value": "\"reason\" in ('push', 'tag', 'pull_request')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_waiting_for_valid",
+        "value": "\"waiting_for\" in ('ci', 'approval')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_commit_format",
+        "value": "\"commit_sha\" ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_target",
+        "value": "(\"environment_id\" is null) <> (\"pr_number\" is null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "pending_triggers",
+        "name": "pending_triggers_pr_reason",
+        "value": "(\"pr_number\" is not null) = (\"reason\" = 'pull_request')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "preview_policies_ttl_format",
+        "value": "\"ttl\" ~ '^[0-9]+(ms|s|m|h)$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "preview_policies_max_concurrent_range",
+        "value": "\"max_concurrent\" between 1 and 100",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_policies",
+        "name": "preview_policies_basic_auth_encrypted",
+        "value": "\"basic_auth\" is null or \"basic_auth\" like 'enc:v1:%'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "variables",
+        "name": "variables_profile_valid",
+        "value": "\"profile\" in ('default', 'preview')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "webhook_deliveries_provider_valid",
+        "value": "\"provider\" in ('github')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "uniques\u0000[\"public\",\"variables\",\"variables_scope_key\"]",
+      "set": {
+        "columns": [
+          "environment_id",
+          "resource_id",
+          "profile",
+          "key"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"deployments\",\"deployments_trigger_valid\"]",
+      "set": {
+        "value": "\"trigger\" in ('manual', 'cli', 'api', 'redeploy', 'rollback', 'git_push', 'pull_request', 'git_tag')"
+      }
+    }
+  ]
+}

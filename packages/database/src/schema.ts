@@ -6,6 +6,7 @@ import type {
   DeploymentSpec,
   EffectiveConfig,
   EnvironmentDefaults,
+  GitRepository,
   GitSource,
   InstanceDefaults,
   PreviewInfo,
@@ -22,6 +23,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -263,7 +265,7 @@ export const deployments = pgTable(
     ),
     check(
       "deployments_trigger_valid",
-      sql`${t.trigger} in ('manual', 'cli', 'api', 'redeploy', 'rollback', 'git_push', 'pull_request')`
+      sql`${t.trigger} in ('manual', 'cli', 'api', 'redeploy', 'rollback', 'git_push', 'pull_request', 'git_tag')`
     ),
     check(
       "deployments_snapshot_before_start",
@@ -344,13 +346,234 @@ export const variables = pgTable(
     // Q8: secret values are encrypted by the repository before they reach this column (lot F).
     value: text("value").notNull(),
     isSecret: boolean("is_secret").notNull().default(false),
+    // M3 (NTA-25): `preview` variables apply over `default` ones in preview environments.
+    profile: text("profile").notNull().default("default"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   t => [
-    unique("variables_scope_key").on(t.environmentId, t.resourceId, t.key).nullsNotDistinct(),
+    unique("variables_scope_key").on(t.environmentId, t.resourceId, t.profile, t.key).nullsNotDistinct(),
+    check("variables_profile_valid", sql`${t.profile} in ('default', 'preview')`),
     // I14
     check("variables_key_format", sql`${t.key} ~ '^[A-Za-z_][A-Za-z0-9_]*$'`),
     check("variables_key_not_reserved", sql`${t.key} !~ '^ACORN_'`),
+  ]
+);
+
+// Git integration of M3 (spec M3 2). Secret columns hold `enc:v1:` ciphertexts of the instance key
+// (Q8, M3-C): the repositories encrypt them with `gitSecretContext` as associated data. GitHub ids
+// are bigint. Rows below the App cascade: removing the App disconnects its installations and the
+// repositories linked through them.
+
+const SHA = sql.raw(`'^[0-9a-f]{40}([0-9a-f]{24})?$'`);
+
+export const gitApps = pgTable(
+  "git_apps",
+  {
+    id: uuid("id").primaryKey(),
+    provider: text("provider").notNull(),
+    appId: bigint("app_id", { mode: "number" }).notNull(),
+    slug: text("slug").notNull(),
+    htmlUrl: text("html_url").notNull(),
+    clientId: text("client_id").notNull(),
+    ownerLogin: text("owner_login"),
+    // Encrypted (M3-C).
+    privateKey: text("private_key").notNull(),
+    webhookSecret: text("webhook_secret").notNull(),
+    clientSecret: text("client_secret").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    // One App per provider and instance (M3-A).
+    uniqueIndex("git_apps_provider_key").on(t.provider),
+    check("git_apps_provider_valid", sql`${t.provider} in ('github')`),
+    check(
+      "git_apps_secrets_encrypted",
+      sql`${t.privateKey} like 'enc:v1:%' and ${t.webhookSecret} like 'enc:v1:%' and ${t.clientSecret} like 'enc:v1:%'`
+    ),
+  ]
+);
+
+export const gitInstallations = pgTable(
+  "git_installations",
+  {
+    id: uuid("id").primaryKey(),
+    gitAppId: uuid("git_app_id")
+      .notNull()
+      .references(() => gitApps.id, { onDelete: "cascade" }),
+    // GitHub installation id.
+    installationId: bigint("installation_id", { mode: "number" }).notNull(),
+    accountLogin: text("account_login").notNull(),
+    accountType: text("account_type").notNull(),
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    // Cache of the installation's repositories, refreshed by the installation webhooks.
+    repositories: jsonb("repositories")
+      .$type<GitRepository[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    uniqueIndex("git_installations_installation_key").on(t.installationId),
+    index("git_installations_app_idx").on(t.gitAppId),
+    check("git_installations_account_type_valid", sql`${t.accountType} in ('User', 'Organization')`),
+  ]
+);
+
+export const repositoryLinks = pgTable(
+  "repository_links",
+  {
+    id: uuid("id").primaryKey(),
+    resourceId: uuid("resource_id")
+      .notNull()
+      .references(() => resources.id, { onDelete: "cascade" }),
+    // GitHub installation id (I30: a resource has one repository).
+    installationId: bigint("installation_id", { mode: "number" }).notNull(),
+    owner: text("owner").notNull(),
+    repo: text("repo").notNull(),
+    // GitHub repository id, stable across renames: webhooks find the links through it.
+    repoId: bigint("repo_id", { mode: "number" }).notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    path: text("path"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    // I30: one repository per resource, several resources per repository (M3-K).
+    uniqueIndex("repository_links_resource_key").on(t.resourceId),
+    // Uninstalling the App from an account disconnects the repositories it gave access to.
+    foreignKey({
+      name: "repository_links_installation_fkey",
+      columns: [t.installationId],
+      foreignColumns: [gitInstallations.installationId],
+    }).onDelete("cascade"),
+    index("repository_links_repo_idx").on(t.repoId),
+    index("repository_links_installation_idx").on(t.installationId),
+  ]
+);
+
+export const deployTriggers = pgTable(
+  "deploy_triggers",
+  {
+    id: uuid("id").primaryKey(),
+    resourceId: uuid("resource_id")
+      .notNull()
+      .references(() => resources.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    // Glob on the short branch or tag name (validateTriggerPattern).
+    pattern: text("pattern").notNull(),
+    environmentId: uuid("environment_id")
+      .notNull()
+      .references(() => environments.id, { onDelete: "cascade" }),
+    requireCiPass: boolean("require_ci_pass").notNull().default(true),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    unique("deploy_triggers_resource_pattern_key").on(t.resourceId, t.kind, t.pattern),
+    check("deploy_triggers_kind_valid", sql`${t.kind} in ('branch', 'tag')`),
+    check("deploy_triggers_pattern_length", sql`length(${t.pattern}) between 1 and 255`),
+  ]
+);
+
+export const previewPolicies = pgTable(
+  "preview_policies",
+  {
+    projectId: uuid("project_id")
+      .primaryKey()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(false),
+    // null: `staging` when it exists, otherwise `production` (M3-F).
+    templateEnvironmentId: uuid("template_environment_id").references(() => environments.id, {
+      onDelete: "set null",
+    }),
+    ttl: text("ttl").notNull().default("168h"),
+    // Encrypted JSON { user, password } (M3-C).
+    basicAuth: text("basic_auth"),
+    requireCiPass: boolean("require_ci_pass").notNull().default(true),
+    maxConcurrent: integer("max_concurrent").notNull().default(10),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    check("preview_policies_ttl_format", sql`${t.ttl} ~ '^[0-9]+(ms|s|m|h)$'`),
+    check("preview_policies_max_concurrent_range", sql`${t.maxConcurrent} between 1 and 100`),
+    check("preview_policies_basic_auth_encrypted", sql`${t.basicAuth} is null or ${t.basicAuth} like 'enc:v1:%'`),
+  ]
+);
+
+export const pendingTriggers = pgTable(
+  "pending_triggers",
+  {
+    id: uuid("id").primaryKey(),
+    resourceId: uuid("resource_id")
+      .notNull()
+      .references(() => resources.id, { onDelete: "cascade" }),
+    triggerId: uuid("trigger_id").references(() => deployTriggers.id, { onDelete: "cascade" }),
+    environmentId: uuid("environment_id").references(() => environments.id, { onDelete: "cascade" }),
+    prNumber: integer("pr_number"),
+    commitSha: text("commit_sha").notNull(),
+    // Full ref: refs/heads/<branch>, refs/tags/<tag> or refs/pull/<n>/head.
+    ref: text("ref").notNull(),
+    reason: text("reason").notNull(),
+    waitingFor: text("waiting_for").notNull().default("ci"),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  t => [
+    // I35: a new push of the same ref replaces the pending trigger (upsert on this key).
+    uniqueIndex("pending_triggers_resource_ref_key").on(t.resourceId, t.ref),
+    // CI events find the triggers waiting on their commit.
+    index("pending_triggers_commit_idx").on(t.commitSha),
+    index("pending_triggers_expiry_idx").on(t.expiresAt),
+    check("pending_triggers_reason_valid", sql`${t.reason} in ('push', 'tag', 'pull_request')`),
+    check("pending_triggers_waiting_for_valid", sql`${t.waitingFor} in ('ci', 'approval')`),
+    check("pending_triggers_commit_format", sql`${t.commitSha} ~ ${SHA}`),
+    // A branch or tag trigger deploys an environment, a pull request a preview.
+    check("pending_triggers_target", sql`(${t.environmentId} is null) <> (${t.prNumber} is null)`),
+    check("pending_triggers_pr_reason", sql`(${t.prNumber} is not null) = (${t.reason} = 'pull_request')`),
+  ]
+);
+
+export const externalDeployments = pgTable(
+  "external_deployments",
+  {
+    deploymentId: uuid("deployment_id")
+      .notNull()
+      .references(() => deployments.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    // GitHub deployment id.
+    externalId: text("external_id").notNull(),
+    environmentName: text("environment_name").notNull(),
+    lastState: text("last_state").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    primaryKey({ name: "external_deployments_pkey", columns: [t.deploymentId, t.provider] }),
+    check("external_deployments_provider_valid", sql`${t.provider} in ('github')`),
+    check(
+      "external_deployments_state_valid",
+      sql`${t.lastState} in ('queued', 'pending', 'in_progress', 'success', 'failure', 'error', 'inactive')`
+    ),
+  ]
+);
+
+// I31: a webhook is handled once. Deliveries are kept WEBHOOK_DELIVERY_RETENTION_MS (7 days); an older
+// id counts as new again, then the purge removes it.
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    deliveryId: text("delivery_id").primaryKey(),
+    provider: text("provider").notNull(),
+    event: text("event").notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  t => [
+    index("webhook_deliveries_received_idx").on(t.receivedAt),
+    check("webhook_deliveries_provider_valid", sql`${t.provider} in ('github')`),
   ]
 );
