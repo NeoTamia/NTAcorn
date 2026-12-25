@@ -185,6 +185,7 @@
       },
       "devDependencies": {
         "@neotamia/ntacorn-config": "workspace:*",
+        "@neotamia/ntacorn-test-utils": "workspace:*",
         "@types/bun": "catalog:",
         "typescript": "catalog:",
       },
