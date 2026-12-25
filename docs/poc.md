@@ -20,10 +20,21 @@ Prerequisites: Docker with the Compose and Buildx plugins, Git, curl, and free l
 with `POC_POSTGRES_PORT`, `POC_REDIS_PORT`, `POC_API_PORT`, `ACORN_EDGE_HTTP_PORT` and
 `ACORN_EDGE_HTTPS_PORT`. Nothing reads `.env` or `~/.acorn`.
 
+To run next to another run, or next to a development edge, on the same Docker daemon, also move
+the Compose projects and the edge container: `POC_COMPOSE_PROJECT` (default `ntacorn-poc`),
+`POC_EDGE_COMPOSE_PROJECT` (default `ntacorn-edge`, used only when the run starts the edge) and
+`ACORN_EDGE_CONTAINER` (default `acorn-caddy`). For instance, lot J ran:
+
+```bash
+POC_COMPOSE_PROJECT=ntacorn-lotj-poc POC_EDGE_COMPOSE_PROJECT=ntacorn-lotj-edge \
+ACORN_EDGE_CONTAINER=acorn-caddy-lotj ACORN_EDGE_HTTP_PORT=18501 ACORN_EDGE_HTTPS_PORT=18502 \
+POC_POSTGRES_PORT=55481 POC_REDIS_PORT=56401 POC_API_PORT=18500 bun run test:acceptance
+```
+
 [`tests/poc/acceptance.ts`](../tests/poc/acceptance.ts) then:
 
 1. compiles the CLI (`bun build --compile`) and runs it with its own `HOME`;
-2. starts PostgreSQL and Redis in the Compose project `ntacorn-poc` ([`tests/poc/compose.yaml`](../tests/poc/compose.yaml));
+2. starts PostgreSQL and Redis in the Compose project `ntacorn-poc` ([`tests/poc/compose.yaml`](../tests/poc/compose.yaml)), or `POC_COMPOSE_PROJECT`;
 3. starts `acorn-caddy` from [`deploy/edge/compose.yaml`](../deploy/edge/compose.yaml), or reuses a running one;
 4. starts the API on the host (`bun apps/api/src/index.ts`) with a fresh administrator token, a fresh
    secret key and `ACORN_GIT_ALLOW_FILE_URLS=true`, so that it clones the
