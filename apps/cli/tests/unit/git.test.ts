@@ -7,7 +7,7 @@ import { manifestPage, manifestPagePath, normalizeRepositoryPath, parseRepositor
 import { parseTtl } from "@/commands/previews";
 import { writeConfig } from "@/config";
 import { CliError, describeError } from "@/errors";
-import { createGitService, type GitService } from "../../../api/src/control-plane/git";
+import type { GitService } from "../../../api/src/control-plane/git";
 import { createFakeApi, makeIo, withHome } from "./support/fake-api";
 import { TOKEN, addResource, createInMemoryApi, createState, type FakeState } from "./support/fake-control-plane";
 import {
@@ -28,18 +28,12 @@ const quiet = [spyOn(console, "info"), spyOn(console, "error")];
 beforeAll(() => quiet.forEach(spy => spy.mockImplementation(() => {})));
 afterAll(() => quiet.forEach(spy => spy.mockRestore()));
 
-/**
- * A logged-in CLI against the API app in memory, with the fake Git service, or with the 501 skeleton
- * of `dev` when `skeleton` is set.
- */
-function session(
-  body: (context: { state: FakeState; git: GitState; home: string; acorn: Acorn }) => Promise<void>,
-  { skeleton = false } = {}
-) {
+/** A logged-in CLI against the API app in memory, with the fake Git service. */
+function session(body: (context: { state: FakeState; git: GitState; home: string; acorn: Acorn }) => Promise<void>) {
   return withHome(async home => {
     const state = createState();
     const git = createGitState();
-    const service = skeleton ? createGitService({} as never) : (createFakeGitService(state, git) as GitService);
+    const service = createFakeGitService(state, git) as GitService;
     const fetcher = createInMemoryApi(state, { git: service });
     await writeConfig(home, { url: "http://acorn.test", token: TOKEN });
     const acorn: Acorn = async (...argv) => {
@@ -438,32 +432,6 @@ describe("acorn preview", () => {
       expect(destroyed).toEqual({ projectId: project(state), pullRequest: 12, accepted: { status: "accepted" } });
       expect(git.previews.find(item => item.pullRequest === 12)?.state).toBe("deleting");
     }));
-});
-
-describe("against the M3 skeleton of dev", () => {
-  test("the Git routes answer 501, explained", () =>
-    session(
-      async ({ state, acorn }) => {
-        addResource(state, production(state), "api");
-        const results = await Promise.all(
-          [
-            ["git", "app", "show"],
-            ["trigger", "list", "api"],
-            ["preview", "list"],
-            ["resource", "repo", "api"],
-          ].map(argv => acorn(...argv))
-        );
-        for (const result of results) {
-          expect(result.code).toBe(1);
-          expect(result.err).toContain("Not implemented yet (NOT_IMPLEMENTED)");
-          expect(result.err).toContain("does not serve it yet");
-        }
-        // `?profile=preview` reaches the route, which answers 501 until lot Q.
-        const profiled = await acorn("var", "list", "--profile", "preview");
-        expect(profiled.err).toContain("The preview variable profile is not implemented yet");
-      },
-      { skeleton: true }
-    ));
 });
 
 describe("acorn var --profile", () => {
