@@ -418,7 +418,7 @@ export const gitInstallations = pgTable(
   t => [
     uniqueIndex("git_installations_installation_key").on(t.installationId),
     index("git_installations_app_idx").on(t.gitAppId),
-    check("git_installations_account_type_valid", sql`${t.accountType} in ('User', 'Organization')`),
+    check("git_installations_account_type_valid", sql`${t.accountType} in ('User', 'Organization', 'Enterprise')`),
   ]
 );
 
