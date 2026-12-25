@@ -1,22 +1,19 @@
+import type { RemoteAgent, RemoteAgentOptions } from "@neotamia/ntacorn-agent-client";
 import {
-  AGENT_PATHS,
   AcornError,
-  CertificateCsrResponseSchema,
-  InstalledCertificateSchema,
   agentSubject,
   controlPlaneSubject,
   type AgentClient,
   type CertificateAuthority,
   type Server,
 } from "@neotamia/ntacorn-contracts";
-import type { Static, TSchema } from "typebox";
-import { Value } from "typebox/value";
+import type { MtlsFetch, MtlsFetchOptions } from "@neotamia/ntacorn-transport-mtls";
 import type { RemoteAgentConnection, RemoteAgentFactory } from "./registry";
 
 // Remote agents (spec M2 4.2, 4.3, I23): the control plane presents a client certificate issued by
 // the instance CA (CN `control-plane:<instanceId>`) and pins each agent's server certificate. The
-// RemoteAgent and the mTLS fetch come from lots L (packages/agent-client, packages/transport/mtls);
-// bootstrap.ts passes them in, so this file only depends on their signatures.
+// RemoteAgent and the mTLS fetch come from lot L (packages/agent-client, packages/transport/mtls);
+// bootstrap.ts passes them in, so tests can replace them and this file only uses their types.
 
 /** The certificate authority, created on first use: the API starts even when openssl is missing. */
 export function lazyCertificateAuthority(create: () => CertificateAuthority): CertificateAuthority {
@@ -43,8 +40,8 @@ export interface ControlPlaneIdentity {
 
 /**
  * Client identity of the control plane, kept in memory: agents check the chain and the CN, never a
- * pinned client certificate, so a restart may simply issue a new one. Reissued after 30 days by
- * default, well before the 90 days of a leaf certificate.
+ * pinned client certificate, so each start issues a new one. Reissued after 30 days by default,
+ * well before the 90 days of a client certificate, so a long-running API never presents an expired one.
  */
 export function createControlPlaneIdentity(options: {
   ca: CertificateAuthority;
@@ -77,29 +74,20 @@ export function createControlPlaneIdentity(options: {
   };
 }
 
-/** Options of the mTLS fetch, as packages/transport/mtls `mtlsFetch` takes them. */
-export interface PinnedFetchOptions {
-  certificatePem: string;
-  keyPem: string;
-  caPem: string;
-  pinnedFingerprint?: string | undefined;
-  expectedSubject?: string | undefined;
-}
-
 export interface RemoteAgentFactoryOptions {
   identity: ControlPlaneIdentity;
   /** ACORN_AGENT_REATTACH_TIMEOUT (M2-H). */
   reattachTimeoutMs: number;
   /** packages/transport/mtls `mtlsFetch`. */
-  mtlsFetch: (options: PinnedFetchOptions) => typeof fetch;
+  mtlsFetch: (options: MtlsFetchOptions) => MtlsFetch;
   /** packages/agent-client `createRemoteAgent`. */
-  createRemoteAgent: (options: { endpoint: string; fetch: typeof fetch; reattachTimeoutMs?: number }) => AgentClient;
+  createRemoteAgent: (options: RemoteAgentOptions) => RemoteAgent;
 }
 
-/** An AgentClient whose calls wait for `load`; a failed load is retried by the next call. */
-export function deferredAgent(load: () => Promise<AgentClient>): AgentClient {
-  let pending: Promise<AgentClient> | undefined;
-  const agent = () => {
+/** Memoizes `load`; a failed load is retried by the next call instead of being kept. */
+function retried<T>(load: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | undefined;
+  return () => {
     if (!pending) {
       const loading = load();
       loading.catch(() => {
@@ -109,6 +97,11 @@ export function deferredAgent(load: () => Promise<AgentClient>): AgentClient {
     }
     return pending;
   };
+}
+
+/** An AgentClient whose calls wait for `load`; a failed load is retried by the next call. */
+export function deferredAgent(load: () => Promise<AgentClient>): AgentClient {
+  const agent = retried(load);
   return {
     deploy: async (spec, ctx) => (await agent()).deploy(spec, ctx),
     restart: async ref => (await agent()).restart(ref),
@@ -124,72 +117,44 @@ export function deferredAgent(load: () => Promise<AgentClient>): AgentClient {
   };
 }
 
-/** Host of an endpoint, as a certificate SAN (IPv6 without its brackets). */
-export function endpointHost(endpoint: string): string {
-  const url = URL.parse(endpoint);
-  if (!url) throw new AcornError("VALIDATION_ERROR", "The agent endpoint is not a URL");
-  return url.hostname.replace(/^\[(.*)\]$/, "$1");
-}
-
-/** JSON answer of an agent route, checked against its schema; any other answer is AGENT_REJECTED. */
-async function agentJson<T extends TSchema>(response: Response, schema: T): Promise<Static<T>> {
-  if (!response.ok) throw new AcornError("AGENT_REJECTED", `The agent answered ${response.status}`);
-  const body: unknown = await response.json().catch(() => undefined);
-  if (!Value.Check(schema, body)) throw new AcornError("AGENT_REJECTED", "The agent answered an unexpected body");
-  return body;
-}
-
 /**
- * RemoteAgentFactory of the control plane: one pinned mTLS fetch per server, built on first use so
- * the client certificate is only issued once a remote server is reached.
+ * RemoteAgentFactory of the control plane: per server, one mTLS fetch pinned to its certificate and
+ * one RemoteAgent, built on first use so the client certificate is only issued once a remote
+ * server is reached. A server that is not online never gets here: the registry fails it first (I24),
+ * since the RemoteAgent itself retries an unreachable agent for `reattachTimeoutMs`.
  */
 export function createRemoteAgentFactory(options: RemoteAgentFactoryOptions): RemoteAgentFactory {
   return (server: Server): RemoteAgentConnection => {
     const endpoint = server.endpoint;
     if (!endpoint || !server.certificateFingerprint)
       throw new AcornError("AGENT_UNREACHABLE", `Server ${server.slug} has not joined yet`);
-    const pinned = async () => {
+    let fetch: MtlsFetch | undefined;
+    let closed = false;
+    const remote = retried(async () => {
       const credentials = await options.identity.get();
-      return options.mtlsFetch({
+      fetch = options.mtlsFetch({
         certificatePem: credentials.certificatePem,
         keyPem: credentials.keyPem,
         caPem: credentials.caCertificatePem,
         pinnedFingerprint: server.certificateFingerprint,
         expectedSubject: agentSubject(server.slug),
       });
-    };
-    let fetcher: Promise<typeof fetch> | undefined;
-    const pinnedFetch = () => {
-      if (!fetcher) {
-        const loading = pinned();
-        loading.catch(() => {
-          if (fetcher === loading) fetcher = undefined;
-        });
-        fetcher = loading;
-      }
-      return fetcher;
-    };
-    const url = (path: string) => new URL(path, endpoint).toString();
-    const agent = deferredAgent(async () =>
-      options.createRemoteAgent({ endpoint, fetch: await pinnedFetch(), reattachTimeoutMs: options.reattachTimeoutMs })
-    );
+      // Closed while the credentials were loading: release the fetch at once.
+      if (closed) fetch.close();
+      return options.createRemoteAgent({
+        endpoint,
+        fetch,
+        serverId: server.id,
+        reattachTimeoutMs: options.reattachTimeoutMs,
+      });
+    });
     return {
-      ...agent,
-      renewal: {
-        async csr() {
-          const response = await (await pinnedFetch())(url(AGENT_PATHS.certificateCsr), { method: "POST" });
-          return (await agentJson(response, CertificateCsrResponseSchema)).csrPem;
-        },
-        async install(certificatePem) {
-          const response = await (
-            await pinnedFetch()
-          )(url(AGENT_PATHS.certificate), {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ certificatePem }),
-          });
-          return agentJson(response, InstalledCertificateSchema);
-        },
+      ...deferredAgent(remote),
+      createCertificateCsr: async () => (await remote()).createCertificateCsr(),
+      installCertificate: async certificatePem => (await remote()).installCertificate(certificatePem),
+      close() {
+        closed = true;
+        fetch?.close();
       },
     };
   };

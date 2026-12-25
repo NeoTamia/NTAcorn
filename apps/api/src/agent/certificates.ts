@@ -14,8 +14,8 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import type { EventBus } from "@neotamia/ntacorn-core";
 import type { ProbeTarget, Repositories } from "@neotamia/ntacorn-database";
+import { endpointSan } from "@neotamia/ntacorn-transport-mtls";
 import { errorFields, log as defaultLog, type Logger } from "../logger";
-import { endpointHost } from "./remote";
 import type { ServerAgents } from "./registry";
 
 // Certificates (NTA-84, M2-G, spec M2 4.3). The poller asks each online server's agent to probe the
@@ -224,13 +224,13 @@ export function createCertificateRenewal(options: CertificateRenewalOptions): Ce
     const remote = agents.remoteOf(server);
     if (!remote || !server.endpoint)
       throw new AcornError("AGENT_UNREACHABLE", `Server ${server.slug} has not joined yet`);
-    const csrPem = await remote.renewal.csr();
+    const { csrPem } = await remote.createCertificateCsr();
     const certificatePem = await ca.signCsr(csrPem, {
       subject: agentSubject(server.slug),
-      sans: [endpointHost(server.endpoint)],
+      sans: [endpointSan(server.endpoint)],
       days: LEAF_CERTIFICATE_DAYS,
     });
-    const installed = await remote.renewal.install(certificatePem);
+    const installed = await remote.installCertificate(certificatePem);
     // The pin is the certificate the control plane signed: the agent must serve exactly that one.
     const fingerprint = ca.fingerprint(certificatePem);
     if (installed.fingerprint !== fingerprint)
@@ -240,6 +240,7 @@ export function createCertificateRenewal(options: CertificateRenewalOptions): Ce
       certificateExpiresAt: new Date(installed.notAfter),
     });
     if (!pinned) throw new AcornError("SERVER_NOT_FOUND", `Server ${server.id} not found`);
+    // The registry closes the connection pinned to the old certificate and builds a new one.
     agents.remember(pinned);
     log("info", "server.certificate_renewed", { serverId: server.id });
     return pinned;

@@ -166,17 +166,18 @@ describe("heartbeat monitor", () => {
 });
 
 describe("certificate renewal", () => {
-  function renewal(install: RemoteAgentConnection["renewal"]["install"]) {
+  function renewal(install: RemoteAgentConnection["installCertificate"]) {
     const { rows, repository } = memoryServers({
       certificateExpiresAt: new Date(Date.now() + 5 * 86_400_000),
     });
     const ca = createFakeCertificateAuthority();
     const remote = {
       ...createFakeAgent(),
-      renewal: {
-        csr: async () => "-----BEGIN CERTIFICATE REQUEST-----\nx\n-----END CERTIFICATE REQUEST-----\n",
-        install,
-      },
+      createCertificateCsr: async () => ({
+        csrPem: "-----BEGIN CERTIFICATE REQUEST-----\nx\n-----END CERTIFICATE REQUEST-----\n",
+      }),
+      installCertificate: install,
+      close: () => undefined,
     } satisfies RemoteAgentConnection;
     const job = createCertificateRenewal({
       repositories: { servers: repository as ServerRepository },
@@ -188,7 +189,7 @@ describe("certificate renewal", () => {
   }
 
   test("signs the CSR for the agent subject and endpoint host, then pins the new fingerprint", async () => {
-    const { rows, ca, job } = renewal(async pem => ({
+    const { rows, ca, job } = renewal(async (pem: string) => ({
       fingerprint: new Bun.CryptoHasher("sha256").update(pem).digest("hex"),
       notAfter: "2027-03-25T00:00:00.000Z",
     }));

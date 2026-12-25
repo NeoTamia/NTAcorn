@@ -7,6 +7,7 @@ import {
   EVENT_NAMES,
   type AcornEvent,
   type Builder,
+  type CertificateAuthority,
   type EventName,
   type RemoveVolumesPolicy,
   type RuntimeResourceRef,
@@ -29,7 +30,7 @@ import {
   createFakeWorkspace,
   type FakeAgent,
 } from "@neotamia/ntacorn-test-utils";
-import { createAgentRegistry, type RemoteAgentConnection } from "@/agent/registry";
+import { createAgentRegistry, type RemoteAgentConnection, type RemoteAgentFactory } from "@/agent/registry";
 import { createServerSupervisor } from "@/agent/supervisor";
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
@@ -59,6 +60,8 @@ export interface FakeRemoteAgent extends FakeAgent, RemoteAgentConnection {
   /** Servers the registry built a connection for (endpoint and pinned fingerprint). */
   connections: Server[];
   installed: string[];
+  /** Connections the registry closed (renewal, removal). */
+  closed: number;
 }
 
 export function createFakeRemoteAgent(): FakeRemoteAgent {
@@ -73,6 +76,7 @@ export function createFakeRemoteAgent(): FakeRemoteAgent {
     down: false,
     connections: [] as Server[],
     installed: [] as string[],
+    closed: 0,
     async health() {
       unreachable();
       return { ...(await health()), agentVersion: "0.1.0-test", dockerVersion: "29.0.0" };
@@ -85,19 +89,20 @@ export function createFakeRemoteAgent(): FakeRemoteAgent {
       unreachable();
       return probe(hosts);
     },
-    renewal: {
-      async csr() {
-        unreachable();
-        return "-----BEGIN CERTIFICATE REQUEST-----\nrenewal\n-----END CERTIFICATE REQUEST-----\n";
-      },
-      async install(certificatePem: string) {
-        unreachable();
-        remote.installed.push(certificatePem);
-        return {
-          fingerprint: new Bun.CryptoHasher("sha256").update(certificatePem).digest("hex"),
-          notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(),
-        };
-      },
+    async createCertificateCsr() {
+      unreachable();
+      return { csrPem: "-----BEGIN CERTIFICATE REQUEST-----\nrenewal\n-----END CERTIFICATE REQUEST-----\n" };
+    },
+    async installCertificate(certificatePem: string) {
+      unreachable();
+      remote.installed.push(certificatePem);
+      return {
+        fingerprint: new Bun.CryptoHasher("sha256").update(certificatePem).digest("hex"),
+        notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+      };
+    },
+    close() {
+      remote.closed += 1;
     },
   });
   return remote;
@@ -113,6 +118,10 @@ export interface HarnessOptions {
   leaseMs?: number | undefined;
   /** Default: the fake configuration engine of test-utils. */
   config?: ConfigEngine | undefined;
+  /** Default: the fake CA of test-utils. */
+  certificateAuthority?: CertificateAuthority | undefined;
+  /** Default: the fake remote agents of `remoteAgent`. */
+  createRemote?: ((context: { instanceId: string; ca: CertificateAuthority }) => RemoteAgentFactory) | undefined;
 }
 
 /**
@@ -143,7 +152,9 @@ export async function createHarness(options: HarnessOptions = {}) {
     bus.on(name as EventName, payload => {
       events.push({ name, payload } as AcornEvent);
     });
-  const ca = createFakeCertificateAuthority();
+  /** The fake CA, unless the test brings its own (then `certificateAuthority`). */
+  const fakeCa = createFakeCertificateAuthority();
+  const ca = options.certificateAuthority ?? fakeCa;
   /** Fake agents of the remote servers, by server id. */
   const remotes = new Map<string, FakeRemoteAgent>();
   const remoteAgent = (serverId: string): FakeRemoteAgent => {
@@ -157,11 +168,13 @@ export async function createHarness(options: HarnessOptions = {}) {
   const agents = createAgentRegistry({
     local: agent,
     directory: repositories,
-    createRemote: server => {
-      const remote = remoteAgent(server.id);
-      remote.connections.push(server);
-      return remote;
-    },
+    createRemote:
+      options.createRemote?.({ instanceId: instance.instanceId, ca }) ??
+      (server => {
+        const remote = remoteAgent(server.id);
+        remote.connections.push(server);
+        return remote;
+      }),
   });
   const supervisor = createServerSupervisor({
     repositories,
@@ -251,7 +264,8 @@ export async function createHarness(options: HarnessOptions = {}) {
     cancellations,
     agent,
     agents,
-    ca,
+    ca: fakeCa,
+    certificateAuthority: ca,
     bus,
     events,
     remoteAgent,

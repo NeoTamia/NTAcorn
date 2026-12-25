@@ -138,7 +138,7 @@ export function bootstrap(options: PlatformOptions): Platform {
     lazyCertificateAuthority(() =>
       createOpensslCertificateAuthority({ dir: options.caDir ?? join(options.stateDir, "ca") })
     );
-  // Lot L: createRemoteAgent and mtlsFetch are the packages' own; nothing else to wire at its merge.
+  // Remote servers: the RemoteAgent of lot L over its pinned mTLS fetch, with the control plane identity.
   const createRemote =
     options.createRemote ??
     createRemoteAgentFactory({

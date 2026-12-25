@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  AGENT_PATHS,
   LOCAL_SERVER_ID,
   agentSubject,
   controlPlaneSubject,
@@ -17,13 +16,13 @@ import {
 } from "@neotamia/ntacorn-test-utils";
 import { bootstrap } from "@/bootstrap";
 import { createAgentRegistry, type RemoteAgentConnection } from "@/agent/registry";
+import type { RemoteAgentOptions } from "@neotamia/ntacorn-agent-client";
+import type { MtlsFetch, MtlsFetchOptions } from "@neotamia/ntacorn-transport-mtls";
 import {
   createControlPlaneIdentity,
   createRemoteAgentFactory,
   deferredAgent,
-  endpointHost,
   lazyCertificateAuthority,
-  type PinnedFetchOptions,
 } from "@/agent/remote";
 import { createLocalAgent } from "@/agent/local";
 
@@ -46,14 +45,20 @@ function remote(patch: Partial<Server> = {}): Server {
   };
 }
 
-function connection(agent: AgentClient = createFakeAgent()): RemoteAgentConnection {
-  return { ...agent, renewal: { csr: async () => "csr", install: async () => ({ fingerprint: "", notAfter: "" }) } };
+function connection(agent: AgentClient = createFakeAgent(), closed: string[] = []): RemoteAgentConnection {
+  return {
+    ...agent,
+    createCertificateCsr: async () => ({ csrPem: "csr" }),
+    installCertificate: async () => ({ fingerprint: "", notAfter: "" }),
+    close: () => closed.push("closed"),
+  };
 }
 
 function setup(options: { local?: AgentClient | null; servers?: Server[]; environmentServer?: string } = {}) {
   const local = options.local === null ? undefined : (options.local ?? createFakeAgent());
   const stored = new Map((options.servers ?? []).map(server => [server.id, server]));
   const built: Server[] = [];
+  const closed: string[] = [];
   const registry = createAgentRegistry({
     local,
     directory: {
@@ -65,10 +70,10 @@ function setup(options: { local?: AgentClient | null; servers?: Server[]; enviro
     },
     createRemote: server => {
       built.push(server);
-      return connection();
+      return connection(createFakeAgent(), closed);
     },
   });
-  return { registry, local, stored, built };
+  return { registry, local, stored, built, closed };
 }
 
 const code = (run: () => unknown) => {
@@ -88,7 +93,7 @@ describe("AgentRegistry (M2)", () => {
   });
 
   test("an online remote server gets its RemoteAgent, built once per endpoint and pinned fingerprint", () => {
-    const { registry, built } = setup();
+    const { registry, built, closed } = setup();
     registry.remember(remote());
     const agent = registry.forServer(REMOTE_ID);
     expect(registry.forServer(REMOTE_ID)).toBe(agent);
@@ -97,6 +102,10 @@ describe("AgentRegistry (M2)", () => {
     registry.remember(remote({ certificateFingerprint: "b".repeat(64) }));
     expect(registry.forServer(REMOTE_ID)).not.toBe(agent);
     expect(built.map(server => server.certificateFingerprint)).toEqual(["a".repeat(64), "b".repeat(64)]);
+    // The connection pinned to the old certificate is closed; so is the last one when the server goes.
+    expect(closed).toHaveLength(1);
+    registry.forget(REMOTE_ID);
+    expect(closed).toHaveLength(2);
   });
 
   test("I24: a server that is not online fails at once with AGENT_UNREACHABLE; an unknown one is not found", () => {
@@ -147,61 +156,70 @@ describe("remote agents", () => {
 
   test("the factory pins the server certificate and presents the control plane identity (I23)", async () => {
     const ca = createFakeCertificateAuthority();
-    const pins: PinnedFetchOptions[] = [];
-    const requests: { url: string; method: string; body?: string }[] = [];
-    const answers: Record<string, unknown> = {
-      [AGENT_PATHS.certificateCsr]: {
-        csrPem: "-----BEGIN CERTIFICATE REQUEST-----\nx\n-----END CERTIFICATE REQUEST-----\n",
-      },
-      [AGENT_PATHS.certificate]: { fingerprint: "c".repeat(64), notAfter: "2027-03-25T10:00:00.000Z" },
-    };
-    const remoteAgents: { endpoint: string; reattachTimeoutMs?: number | undefined }[] = [];
+    const pins: MtlsFetchOptions[] = [];
+    let fetchesClosed = 0;
+    const remoteAgents: RemoteAgentOptions[] = [];
+    const installed: string[] = [];
     const factory = createRemoteAgentFactory({
       identity: createControlPlaneIdentity({ ca, instanceId: INSTANCE_ID }),
       reattachTimeoutMs: 5_000,
       mtlsFetch: options => {
         pins.push(options);
-        return (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = new URL(String(input));
-          requests.push({ url: url.toString(), method: init?.method ?? "GET", body: init?.body as string | undefined });
-          return Response.json(answers[url.pathname] ?? {}, { status: url.pathname in answers ? 200 : 500 });
-        }) as typeof fetch;
+        return Object.assign(async () => new Response(null, { status: 500 }), {
+          close: () => {
+            fetchesClosed += 1;
+          },
+        }) as unknown as MtlsFetch;
       },
       createRemoteAgent: options => {
         remoteAgents.push(options);
-        return createFakeAgent();
+        return {
+          ...createFakeAgent(),
+          status: async () => ({ state: "running", services: [] }),
+          createCertificateCsr: async () => ({ csrPem: "csr" }),
+          installCertificate: async (pem: string) => {
+            installed.push(pem);
+            return { fingerprint: "c".repeat(64), notAfter: "2027-03-25T10:00:00.000Z" };
+          },
+        };
       },
     });
     const agent = factory(remote());
     expect(pins).toHaveLength(0);
     expect(await agent.health()).toMatchObject({ ok: true });
-    expect(remoteAgents).toMatchObject([{ endpoint: "https://10.0.0.2:7443", reattachTimeoutMs: 5_000 }]);
+    expect(remoteAgents).toMatchObject([
+      { endpoint: "https://10.0.0.2:7443", serverId: REMOTE_ID, reattachTimeoutMs: 5_000 },
+    ]);
     expect(pins).toMatchObject([
       { pinnedFingerprint: "a".repeat(64), expectedSubject: agentSubject("node-2"), caPem: expect.any(String) },
     ]);
     expect(ca.issued).toEqual([{ subject: controlPlaneSubject(INSTANCE_ID), sans: [] }]);
 
-    expect(await agent.renewal.csr()).toContain("CERTIFICATE REQUEST");
-    expect(await agent.renewal.install("PEM")).toEqual({
+    expect(await agent.createCertificateCsr()).toEqual({ csrPem: "csr" });
+    expect(await agent.installCertificate("PEM")).toEqual({
       fingerprint: "c".repeat(64),
       notAfter: "2027-03-25T10:00:00.000Z",
     });
-    expect(requests).toEqual([
-      { url: "https://10.0.0.2:7443/v1/certificate/csr", method: "POST", body: undefined },
-      { url: "https://10.0.0.2:7443/v1/certificate", method: "PUT", body: JSON.stringify({ certificatePem: "PEM" }) },
-    ]);
-    // One identity and one pinned fetch per connection.
+    expect(installed).toEqual(["PEM"]);
+    // One identity, one pinned fetch and one RemoteAgent per connection; close releases the fetch.
     expect(pins).toHaveLength(1);
+    expect(remoteAgents).toHaveLength(1);
+    agent.close();
+    expect(fetchesClosed).toBe(1);
   });
 
-  test("an unexpected agent answer is AGENT_REJECTED", async () => {
+  test("a server that has not joined gets no connection", () => {
     const factory = createRemoteAgentFactory({
       identity: createControlPlaneIdentity({ ca: createFakeCertificateAuthority(), instanceId: INSTANCE_ID }),
       reattachTimeoutMs: 1_000,
-      mtlsFetch: () => (async () => Response.json({ nope: true })) as unknown as typeof fetch,
-      createRemoteAgent: () => createFakeAgent(),
+      mtlsFetch: () => {
+        throw new Error("unused");
+      },
+      createRemoteAgent: () => {
+        throw new Error("unused");
+      },
     });
-    await expect(factory(remote()).renewal.csr()).rejects.toMatchObject({ code: "AGENT_REJECTED" });
+    expect(code(() => factory(remote({ certificateFingerprint: undefined })))).toBe("AGENT_UNREACHABLE");
   });
 
   test("the control plane identity is issued once, again after its maximum age, and after a failure", async () => {
@@ -234,11 +252,6 @@ describe("remote agents", () => {
     await ca.ensure();
     ca.fingerprint("x");
     expect(created).toBe(1);
-  });
-
-  test("endpointHost gives the SAN of an endpoint", () => {
-    expect(endpointHost("https://node-2.example.com:7443")).toBe("node-2.example.com");
-    expect(endpointHost("https://[fd00::2]:7443")).toBe("fd00::2");
   });
 });
 

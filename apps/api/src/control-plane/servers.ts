@@ -13,7 +13,7 @@ import {
   type ServerList,
   type UpdateServer,
 } from "@neotamia/ntacorn-contracts";
-import { endpointHost } from "../agent/remote";
+import { endpointSan } from "@neotamia/ntacorn-transport-mtls";
 import type { ControlPlaneDependencies } from "./types";
 
 /** Address of the agent the operator fills in: the control plane learns the endpoint at the join. */
@@ -113,7 +113,7 @@ export function createServerService(dependencies: ControlPlaneDependencies) {
       // token cannot be tried again.
       const certificatePem = await ca.signCsr(request.csrPem, {
         subject: agentSubject(server.slug),
-        sans: [endpointHost(request.endpoint)],
+        sans: [endpointSan(request.endpoint)],
         days: LEAF_CERTIFICATE_DAYS,
       });
       const { caCertificatePem } = await ca.ensure();

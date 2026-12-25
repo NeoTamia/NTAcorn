@@ -3,25 +3,24 @@ import {
   LOCAL_SERVER_ID,
   type AgentClient,
   type AgentRegistry,
+  type CertificateCsrResponse,
   type InstalledCertificate,
   type Server,
 } from "@neotamia/ntacorn-contracts";
 import type { EnvironmentRepository, ServerRepository } from "@neotamia/ntacorn-database";
 
 /**
- * Certificate renewal of a remote agent (spec M2 4.3): `POST /v1/certificate/csr`, then
- * `PUT /v1/certificate`. Not part of the AgentClient port, so the remote connection carries it.
+ * The agent of a joined remote server, pinned to its endpoint and certificate fingerprint: the
+ * RemoteAgent of packages/agent-client, whose certificate renewal (spec M2 4.3) is not part of the
+ * AgentClient port.
  */
-export interface AgentCertificateRenewal {
-  /** A CSR for a fresh key the agent keeps until the certificate comes back. */
-  csr(): Promise<string>;
-  /** Installs the signed certificate; the agent swaps its TLS identity. */
-  install(certificatePem: string): Promise<InstalledCertificate>;
-}
-
-/** The agent of a joined remote server, pinned to its endpoint and certificate fingerprint. */
 export interface RemoteAgentConnection extends AgentClient {
-  renewal: AgentCertificateRenewal;
+  /** Renewal, step 1 (`POST /v1/certificate/csr`): a CSR for a key the agent keeps. */
+  createCertificateCsr(): Promise<CertificateCsrResponse>;
+  /** Renewal, step 2 (`PUT /v1/certificate`): the agent swaps its TLS identity. */
+  installCertificate(certificatePem: string): Promise<InstalledCertificate>;
+  /** Closes the idle pinned connections, once the pin changed or the server is gone. */
+  close(): void;
 }
 
 /**
@@ -81,6 +80,7 @@ export function createAgentRegistry(options: AgentRegistryOptions): ServerAgents
     const key = `${server.endpoint}|${server.certificateFingerprint}|${server.slug}`;
     const cached = connections.get(server.id);
     if (cached?.key === key) return cached.connection;
+    cached?.connection.close();
     const connection = createRemote(server);
     connections.set(server.id, { key, connection });
     return connection;
@@ -120,6 +120,7 @@ export function createAgentRegistry(options: AgentRegistryOptions): ServerAgents
     },
     forget(serverId) {
       servers.delete(serverId);
+      connections.get(serverId)?.connection.close();
       connections.delete(serverId);
     },
     known: () => [...servers.values()],
