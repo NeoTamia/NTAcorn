@@ -16,10 +16,13 @@ function postgresError(error: unknown): PostgresError | undefined {
   return undefined;
 }
 
-/** True when the error is the violation of `constraint` (unique 23505, check 23514, foreign key 23503). */
+/**
+ * True when the error is the violation of `constraint`: unique 23505, check 23514, foreign key 23503,
+ * or 23001 when deleting a row an `ON DELETE RESTRICT` foreign key still references.
+ */
 export function isConstraintViolation(error: unknown, constraint?: string): boolean {
   const pg = postgresError(error);
-  if (!pg || !["23505", "23514", "23503"].includes(pg.code ?? "")) return false;
+  if (!pg || !["23505", "23514", "23503", "23001"].includes(pg.code ?? "")) return false;
   return constraint === undefined || pg.constraint_name === constraint;
 }
 
