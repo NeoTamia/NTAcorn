@@ -15,14 +15,11 @@ export type CertificateProbe = (hosts: string[]) => Promise<CertificateProbeResu
 export interface LocalAgentOptions {
   /** Builders of the control plane, by build type. Without them every build is refused. */
   builders?: Registry<Builder> | undefined;
-  /**
-   * Probe of the local acorn-caddy. Default `pendingProbe`, until bootstrap passes the prober lot K
-   * ships in @neotamia/ntacorn-edge-caddy.
-   */
+  /** Probe of the local acorn-caddy (bootstrap: lot K's prober). Default `pendingProbe`. */
   probeCertificates?: CertificateProbe | undefined;
 }
 
-/** Every host stays `pending`, as in M1: what the local server answers without a prober. */
+/** Every host stays `pending`, as in M1: what a LocalAgent without a prober answers. */
 export const pendingProbe: CertificateProbe = async hosts => {
   const checkedAt = new Date().toISOString();
   return hosts.map(host => ({

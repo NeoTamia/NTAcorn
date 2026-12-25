@@ -54,6 +54,7 @@ const platform = bootstrap({
   localAgent: env.localAgent,
   caDir: env.caDir,
   reattachTimeoutMs: env.reattachTimeoutMs,
+  edgeProbeAddress: env.edgeProbeAddress,
 });
 if (!env.localAgent) log("warn", "agent.local_disabled");
 await syncLocalServer(repositories.servers, env.localAgent);

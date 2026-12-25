@@ -32,6 +32,18 @@ export interface ApiEnv {
   heartbeatMs: number;
   /** ACORN_AGENT_REATTACH_TIMEOUT (ms, M2-H): how long an operation tries to reattach to an unreachable agent. */
   reattachTimeoutMs: number;
+  /** ACORN_EDGE_PROBE_ADDRESS (`host:port`): the local edge's HTTPS listener for certificate probes. */
+  edgeProbeAddress: { host: string; port: number } | undefined;
+}
+
+/** `host:port`, `[ipv6]:port` included. */
+function hostPort(name: string): { host: string; port: number } | undefined {
+  const raw = process.env[name];
+  if (!raw) return undefined;
+  const match = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d{1,5})$/.exec(raw);
+  const port = Number(match?.[2]);
+  if (!match?.[1] || !Number.isInteger(port) || port < 1 || port > 65_535) throw new Error(`${name} must be host:port`);
+  return { host: match[1].replace(/^\[(.*)\]$/, "$1"), port };
 }
 
 /** An integer of milliseconds within bounds, or the default when unset. */
@@ -134,6 +146,7 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     caDir: process.env.ACORN_CA_DIR || join(stateDir, "ca"),
     publicUrl: publicUrl?.replace(/\/$/, ""),
     heartbeatMs: milliseconds("ACORN_AGENT_HEARTBEAT_MS", DEFAULT_HEARTBEAT_MS, 1_000, 3_600_000),
+    edgeProbeAddress: hostPort("ACORN_EDGE_PROBE_ADDRESS"),
     reattachTimeoutMs: milliseconds(
       "ACORN_AGENT_REATTACH_TIMEOUT",
       DEFAULT_AGENT_REATTACH_TIMEOUT_MS,

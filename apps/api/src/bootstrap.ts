@@ -24,11 +24,11 @@ import {
   type Registry,
   type WorkspacePort,
 } from "@neotamia/ntacorn-core";
-import { createCaddyEdge } from "@neotamia/ntacorn-edge-caddy";
+import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
 import { createOpensslCertificateAuthority, mtlsFetch } from "@neotamia/ntacorn-transport-mtls";
-import { createLocalAgent, pendingProbe, type CertificateProbe } from "./agent/local";
+import { createLocalAgent, type CertificateProbe } from "./agent/local";
 import { createAgentRegistry, type AgentDirectory, type RemoteAgentFactory, type ServerAgents } from "./agent/registry";
 import { createControlPlaneIdentity, createRemoteAgentFactory, lazyCertificateAuthority } from "./agent/remote";
 import { createFileWorkspace } from "./worker/workspace";
@@ -64,7 +64,12 @@ export interface PlatformOptions {
   /** Tests: the CA and the remote agents. Default openssl and the mTLS RemoteAgent. */
   certificateAuthority?: CertificateAuthority | undefined;
   createRemote?: RemoteAgentFactory | undefined;
-  /** TLS probe of the local edge. Default: every host pending, until lot K's prober is wired here. */
+  /**
+   * ACORN_EDGE_PROBE_ADDRESS: HTTPS listener of the local edge for certificate probes. Default
+   * `<edgeContainer>:443`, its address on the platform network.
+   */
+  edgeProbeAddress?: { host: string; port: number } | undefined;
+  /** Tests: the TLS probe of the local edge. Default lot K's prober on `edgeProbeAddress`. */
   probeCertificates?: CertificateProbe | undefined;
 }
 
@@ -118,6 +123,9 @@ export function bootstrap(options: PlatformOptions): Platform {
       emitter: createComposeEmitter(),
       instanceId: options.instanceId,
       stateDir: options.stateDir,
+      // I25: the local reconcile and removals only touch the local server's objects, so a remote
+      // agent running on the same daemon is left alone.
+      serverId: LOCAL_SERVER_ID,
     })
   );
 
@@ -128,10 +136,11 @@ export function bootstrap(options: PlatformOptions): Platform {
   const fetchers = createRegistry<SourceFetcher>("fetchers");
   fetchers.register("git", createGitCliFetcher({ allowFileUrls: options.allowFileGitUrls }));
 
-  // Lot K: pass the TLS prober of @neotamia/ntacorn-edge-caddy here (probe of the local acorn-caddy).
+  const probeAddress = options.edgeProbeAddress ?? { host: edges.get("caddy").containerName, port: 443 };
+  const prober = createCertificateProber(probeAddress);
   const agent = createLocalAgent(runtimes.get("docker"), {
     builders,
-    probeCertificates: options.probeCertificates ?? pendingProbe,
+    probeCertificates: options.probeCertificates ?? (hosts => prober.probe(hosts)),
   });
   const certificateAuthority =
     options.certificateAuthority ??

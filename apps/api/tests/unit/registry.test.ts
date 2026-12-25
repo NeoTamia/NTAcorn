@@ -281,3 +281,19 @@ describe("bootstrap (M2)", () => {
     expect(createLocalAgent(createFakeRuntime())).toBeDefined();
   });
 });
+
+describe("local certificate probes (lot K's prober)", () => {
+  test("the LocalAgent probes the edge at ACORN_EDGE_PROBE_ADDRESS: an edge that is not there is failed", async () => {
+    const platform = bootstrap({
+      instanceId: INSTANCE_ID,
+      stateDir: "/tmp/acorn-test",
+      store: createMemoryDeploymentStore(),
+      context: createFakeContextPort(),
+      // A loopback port nothing listens on (lot M's range).
+      edgeProbeAddress: { host: "127.0.0.1", port: 18549 },
+    });
+    expect(await platform.agent.probeCertificates(["web.ntacorn.localhost"])).toMatchObject([
+      { host: "web.ntacorn.localhost", state: "failed" },
+    ]);
+  });
+});
