@@ -8,9 +8,11 @@
   // Projects own everything below them (environments, resources, deployments).
   const sections = computed(() => {
     const onServers = route.path.startsWith("/servers");
+    const onGit = route.path.startsWith("/git");
     return [
-      { label: "Projects", to: "/", active: !onServers },
+      { label: "Projects", to: "/", active: !onServers && !onGit },
       { label: "Servers", to: "/servers", active: onServers },
+      { label: "Git", to: "/git", active: onGit },
     ];
   });
 

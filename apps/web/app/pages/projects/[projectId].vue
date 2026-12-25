@@ -32,7 +32,11 @@
   function refreshAll() {
     void project.refresh();
     void environments.refresh();
-    void refreshNuxtData(sortedEnvironments.value.map(environment => `environment:${environment.id}:resources`));
+    void refreshNuxtData([
+      ...sortedEnvironments.value.map(environment => `environment:${environment.id}:resources`),
+      `project:${projectId.value}:preview-policy`,
+      `project:${projectId.value}:previews`,
+    ]);
   }
 </script>
 
@@ -119,6 +123,15 @@
             </AppPanel>
           </TabsContent>
         </AppTabs>
+      </section>
+
+      <section v-if="project.data.value" aria-labelledby="previews-heading" class="space-y-3">
+        <h2 id="previews-heading" class="text-sm font-semibold text-slate-950">Pull request previews</h2>
+        <AppProjectPreviews
+          :project-id="project.data.value.id"
+          :project-slug="project.data.value.slug"
+          :environments="sortedEnvironments"
+        />
       </section>
     </template>
   </div>

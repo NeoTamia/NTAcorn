@@ -1,7 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Browser tests of the server views (lot N) against the API app over fakes: no database, so they
-// run apart from the root configuration, whose API needs PostgreSQL. Ports reserved for lot N.
+// Browser tests of the server views (lot N) and the Git views (lot R) against the API app over
+// fakes: no database, so they run apart from the root configuration, whose API needs PostgreSQL.
+// The defaults are lot N's ports; lot R ran them with E2E_API_PORT=18600 and E2E_WEB_PORT=18601.
 const apiPort = Number(process.env.E2E_API_PORT ?? 18550);
 const webPort = Number(process.env.E2E_WEB_PORT ?? 18551);
 const apiBaseURL = `http://127.0.0.1:${apiPort}`;
