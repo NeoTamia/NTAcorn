@@ -14,6 +14,7 @@ COPY packages/core/package.json ./packages/core/
 COPY packages/database/package.json ./packages/database/
 COPY packages/edge/caddy/package.json ./packages/edge/caddy/
 COPY packages/git/cli/package.json ./packages/git/cli/
+COPY packages/process/package.json ./packages/process/
 COPY packages/project-config/package.json ./packages/project-config/
 COPY packages/runtime/docker/package.json ./packages/runtime/docker/
 COPY packages/test-utils/package.json ./packages/test-utils/

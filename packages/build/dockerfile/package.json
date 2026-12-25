@@ -15,7 +15,8 @@
     "typecheck": "bun check"
   },
   "dependencies": {
-    "@neotamia/ntacorn-contracts": "workspace:*"
+    "@neotamia/ntacorn-contracts": "workspace:*",
+    "@neotamia/ntacorn-process": "workspace:*"
   },
   "devDependencies": {
     "@neotamia/ntacorn-config": "workspace:*",

@@ -11,7 +11,7 @@ import {
   type Builder,
 } from "@neotamia/ntacorn-contracts";
 import { resolveInside } from "./paths";
-import { run, type RunResult } from "./process";
+import { run, type RunResult } from "@neotamia/ntacorn-process";
 
 export { resolveInside } from "./paths";
 

@@ -1,3 +1,4 @@
+// Public API of @neotamia/ntacorn-process (NTA-81), shared by the builders and the git fetcher.
 // Runs a command without a shell, streaming its output line by line. The caller decides what
 // reaches the build log; the collected tail only serves to classify a failure, never to build an
 // error message.

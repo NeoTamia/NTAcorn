@@ -23,7 +23,7 @@ import {
   revParseArgs,
   type GitCredential,
 } from "./git";
-import { run } from "./process";
+import { run } from "@neotamia/ntacorn-process";
 
 export {
   checkGitUrl,
