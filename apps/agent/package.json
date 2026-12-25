@@ -1,0 +1,37 @@
+{
+  "name": "@neotamia/ntacorn-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "acorn-agent: runs deployments on a Docker node for the control plane, over mutual TLS.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun --dts",
+    "start": "bun dist/index.js",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit tests/integration",
+    "test:integration": "bun test --pass-with-no-tests tests/integration",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@neotamia/ntacorn-build-dockerfile": "workspace:*",
+    "@neotamia/ntacorn-build-image": "workspace:*",
+    "@neotamia/ntacorn-contracts": "workspace:*",
+    "@neotamia/ntacorn-edge-caddy": "workspace:*",
+    "@neotamia/ntacorn-git-cli": "workspace:*",
+    "@neotamia/ntacorn-runtime-docker": "workspace:*",
+    "@neotamia/ntacorn-transport-mtls": "workspace:*",
+    "elysia": "catalog:",
+    "typebox": "catalog:"
+  },
+  "devDependencies": {
+    "@neotamia/ntacorn-config": "workspace:*",
+    "@neotamia/ntacorn-test-utils": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}
