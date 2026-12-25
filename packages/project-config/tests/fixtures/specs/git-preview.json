@@ -1,0 +1,200 @@
+{
+  "deploymentId": "01940000-0000-7000-8000-000000000005",
+  "environment": {
+    "id": "01940000-0000-7000-8000-000000000003",
+    "kind": "preview",
+    "slug": "pr-12"
+  },
+  "instanceId": "01940000-0000-7000-8000-000000000001",
+  "networks": [
+    {
+      "key": "app",
+      "labels": {
+        "re.neotamia.acorn.instance": "01940000-0000-7000-8000-000000000001",
+        "re.neotamia.acorn.kind": "network",
+        "re.neotamia.acorn.managed": "true",
+        "re.neotamia.acorn.network-scope": "project",
+        "re.neotamia.acorn.project": "01940000-0000-7000-8000-000000000002"
+      },
+      "name": "acorn-p-01940000000070008000000000000002",
+      "scope": "project"
+    }
+  ],
+  "project": {
+    "id": "01940000-0000-7000-8000-000000000002",
+    "slug": "shop"
+  },
+  "resource": {
+    "id": "01940000-0000-7000-8000-000000000004",
+    "slug": "web",
+    "type": "application"
+  },
+  "revision": 7,
+  "runtimeProject": "acorn-r-01940000000070008000000000000004",
+  "schemaVersion": 1,
+  "secrets": [],
+  "services": [
+    {
+      "command": ["bun", "run", "start"],
+      "edge": {
+        "basicAuth": {
+          "passwordHash": "$2y$10$abcdefghijklmnopqrstuv",
+          "user": "preview"
+        },
+        "customLabels": {
+          "caddy.header": "X-Preview true"
+        },
+        "domains": [
+          {
+            "host": "pr-12.shop.example.com",
+            "origin": "custom",
+            "primary": true,
+            "redirectPermanent": true,
+            "tls": "auto_http01"
+          },
+          {
+            "host": "web-pr-12-shop.preview.ntacorn.localhost",
+            "origin": "platform",
+            "redirectPermanent": true,
+            "redirectTo": "pr-12.shop.example.com",
+            "tls": "auto_http01"
+          }
+        ],
+        "servicePort": 3000,
+        "tlsDefault": "auto_http01"
+      },
+      "env": [
+        {
+          "name": "ACORN_DEPLOYMENT_ID",
+          "value": "01940000-0000-7000-8000-000000000005"
+        },
+        {
+          "name": "ACORN_ENVIRONMENT",
+          "value": "pr-12"
+        },
+        {
+          "name": "ACORN_GIT_SHA",
+          "value": "0123456789abcdef0123456789abcdef01234567"
+        },
+        {
+          "name": "ACORN_REVISION",
+          "value": "7"
+        },
+        {
+          "name": "ACORN_URL",
+          "value": "https://pr-12.shop.example.com"
+        },
+        {
+          "name": "LOG_LEVEL",
+          "value": "debug"
+        },
+        {
+          "name": "NODE_ENV",
+          "value": "preview"
+        },
+        {
+          "name": "PREVIEW_URL",
+          "value": "https://pr-12.shop.example.com"
+        },
+        {
+          "name": "STRIPE_KEY",
+          "secretRef": {
+            "key": "resource/01940000-0000-7000-8000-000000000004/STRIPE_KEY",
+            "provider": "acorn"
+          }
+        }
+      ],
+      "healthCheck": {
+        "interval": "10s",
+        "path": "/health",
+        "port": 3000,
+        "retries": 3,
+        "startPeriod": "10s",
+        "timeout": "5s",
+        "type": "http"
+      },
+      "image": {
+        "digest": "sha256:abababababababababababababababababababababababababababababababab",
+        "ref": "acorn.local/01940000000070008000000000000004:01940000000070008000000000000005"
+      },
+      "key": "web",
+      "labels": {
+        "re.neotamia.acorn.deployment": "01940000-0000-7000-8000-000000000005",
+        "re.neotamia.acorn.environment": "01940000-0000-7000-8000-000000000003",
+        "re.neotamia.acorn.instance": "01940000-0000-7000-8000-000000000001",
+        "re.neotamia.acorn.kind": "service",
+        "re.neotamia.acorn.managed": "true",
+        "re.neotamia.acorn.network-scope": "project",
+        "re.neotamia.acorn.project": "01940000-0000-7000-8000-000000000002",
+        "re.neotamia.acorn.resource": "01940000-0000-7000-8000-000000000004",
+        "re.neotamia.acorn.revision": "7",
+        "team": "payments"
+      },
+      "limits": {
+        "cpus": 0.5,
+        "memoryMb": 256
+      },
+      "networks": [
+        {
+          "aliases": ["web.pr-12"],
+          "key": "app"
+        }
+      ],
+      "ports": [
+        {
+          "containerPort": 3000,
+          "name": "web",
+          "protocol": "http"
+        },
+        {
+          "containerPort": 9229,
+          "name": "debug",
+          "protocol": "tcp"
+        }
+      ],
+      "restart": "on-failure",
+      "secrets": [],
+      "volumes": [
+        {
+          "key": "uploads",
+          "mountPath": "/data/uploads"
+        },
+        {
+          "key": "cache",
+          "mountPath": "/var/cache/app"
+        }
+      ]
+    }
+  ],
+  "strategy": "start-first",
+  "volumes": [
+    {
+      "key": "uploads",
+      "labels": {
+        "re.neotamia.acorn.environment": "01940000-0000-7000-8000-000000000003",
+        "re.neotamia.acorn.instance": "01940000-0000-7000-8000-000000000001",
+        "re.neotamia.acorn.kind": "volume",
+        "re.neotamia.acorn.managed": "true",
+        "re.neotamia.acorn.project": "01940000-0000-7000-8000-000000000002",
+        "re.neotamia.acorn.resource": "01940000-0000-7000-8000-000000000004",
+        "re.neotamia.acorn.retention": "delete"
+      },
+      "name": "acorn-v-01940000000070008000000000000004-uploads",
+      "retention": "delete"
+    },
+    {
+      "key": "cache",
+      "labels": {
+        "re.neotamia.acorn.environment": "01940000-0000-7000-8000-000000000003",
+        "re.neotamia.acorn.instance": "01940000-0000-7000-8000-000000000001",
+        "re.neotamia.acorn.kind": "volume",
+        "re.neotamia.acorn.managed": "true",
+        "re.neotamia.acorn.project": "01940000-0000-7000-8000-000000000002",
+        "re.neotamia.acorn.resource": "01940000-0000-7000-8000-000000000004",
+        "re.neotamia.acorn.retention": "retain"
+      },
+      "name": "acorn-v-01940000000070008000000000000004-cache",
+      "retention": "retain"
+    }
+  ]
+}
