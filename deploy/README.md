@@ -17,9 +17,10 @@ Concurrent API starts wait up to 60 seconds for the migration lock. Failed migra
 ## Production
 
 1. Publish the API and web images with the OCI workflow. Pull requests build and scan without publishing. Publication requires successful format, lint, type and build checks.
-2. Copy `deploy/production.env.example` to `deploy/production.env`, fill in both image digests, the registry and public origins.
-3. Create `deploy/secrets/database_url` and `deploy/secrets/postgres_password` with restricted filesystem permissions. The database URL must use the `postgres` hostname, database `app`, user `app`, and the same password (URL-encoded in the URL).
-4. Put an HTTPS reverse proxy on the Compose `edge` network, routing the frontend to `web:3000` and the API to `api:8080`. This Compose file intentionally publishes no host ports. Set the browser API URL and CORS origin to those public HTTPS origins.
+2. Start the edge once per host: `docker compose -f deploy/edge/compose.yaml up -d --wait`. It runs `acorn-caddy` and creates the `acorn-platform` network that `compose.production.yaml` joins. Its ports are bound to loopback; a public host publishes 80 and 443 through an override file (see [docs/poc.md](../docs/poc.md)).
+3. Copy `deploy/production.env.example` to `deploy/production.env` and fill in both image digests, the registry, the public hostnames (`ACORN_API_HOST`, `ACORN_WEB_HOST`, `ACORN_BASE_DOMAIN`) and `DOCKER_GID`, the group that owns `/var/run/docker.sock` on the host.
+4. Create the secrets under `deploy/secrets/`, readable by uid 1000 (the `bun` user of the images) and nobody else: `database_url` and `postgres_password` (the URL uses the `postgres` hostname, database `app`, user `app` and the same password, URL-encoded), `admin_token` and `secret_key` (each `openssl rand -hex 32`).
+
 5. Deploy from the repository root:
 
 ```sh
@@ -28,6 +29,8 @@ docker compose --env-file deploy/production.env -f compose.production.yaml up -d
 docker compose --env-file deploy/production.env -f compose.production.yaml ps
 docker compose --env-file deploy/production.env -f compose.production.yaml logs --tail=100 api
 ```
+
+The API mounts the Docker socket and drives the host's engine (M1 `LocalAgent`): it is root-equivalent access, removed in M2 when the agent takes over. `acorn-caddy` routes the API and the web app from their `caddy` labels; this Compose file publishes no host port.
 
 Keep `deploy/production.env` and `deploy/secrets/` outside version control. Health checks report readiness; JSON API logs include a server-generated request ID also returned in `x-request-id` and error responses. Only explicit operational fields are logged, not payloads or raw exception messages.
 

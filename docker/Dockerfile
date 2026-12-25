@@ -41,6 +41,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 FROM api-runtime AS api
+# Worker state (ACORN_STATE_DIR in compose.production.yaml): a named volume mounted here starts with
+# this ownership, so the bun user can write to it.
+RUN mkdir -p /var/lib/acorn && chown bun:bun /var/lib/acorn
 COPY --from=api-build --chown=bun:bun /app/apps/api/dist ./dist
 COPY --from=api-build --chown=bun:bun /app/packages/database/migrations ./migrations
 USER bun
