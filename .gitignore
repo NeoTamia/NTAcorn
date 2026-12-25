@@ -25,3 +25,6 @@ deploy/production.env
 
 # Local NTAcorn worker state (clones, build logs)
 .acorn-state/
+
+# Report of `bun run test:acceptance --report` (CI uploads it as an artifact)
+acceptance-report.md
