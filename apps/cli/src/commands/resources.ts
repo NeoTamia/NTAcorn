@@ -148,7 +148,7 @@ export const domainAdd: Command = {
 export const domainList: Command = {
   name: "domain list",
   usage: "acorn domain list <resource>",
-  summary: "List the domains of a resource with their certificate status",
+  summary: "List the domains of a resource with their certificate status, issuer and expiry",
   async run(context) {
     const [resourceRef] = context.args.positionals;
     if (!resourceRef) throw usageError("Missing <resource>.");
@@ -157,13 +157,15 @@ export const domainList: Command = {
     const { items } = await unwrap(client.api.v1.resources({ resourceId: resource.id }).domains.get());
     emit(context, items, () =>
       renderTable(
-        ["HOST", "ORIGIN", "PRIMARY", "TLS", "CERTIFICATE", "ID"],
+        ["HOST", "ORIGIN", "PRIMARY", "TLS", "CERTIFICATE", "ISSUER", "EXPIRES", "ID"],
         items.map(domain => [
           domain.host,
           domain.origin,
           domain.primary ? "yes" : "no",
           domain.tls ?? "inherited",
           domain.certificate.status,
+          domain.certificate.issuer ?? "-",
+          formatDate(domain.certificate.notAfter),
           domain.id,
         ]),
         "No domain."

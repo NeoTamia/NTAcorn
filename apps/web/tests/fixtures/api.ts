@@ -1,12 +1,14 @@
-import type {
-  DeploymentDetail,
-  DeploymentEvent,
-  Domain,
-  EffectiveConfigView,
-  Environment,
-  Project,
-  Resource,
-  Variable,
+import {
+  LOCAL_SERVER_ID,
+  type DeploymentDetail,
+  type DeploymentEvent,
+  type Domain,
+  type EffectiveConfigView,
+  type Environment,
+  type Project,
+  type Resource,
+  type Server,
+  type Variable,
 } from "@neotamia/ntacorn-contracts";
 
 // Fake API data shaped by the contracts, for unit tests and for previewing the UI against a stub
@@ -23,6 +25,8 @@ export const ids = {
   deployment1: "0194f5a0-0000-7000-8000-000000000011",
   deployment2: "0194f5a0-0000-7000-8000-000000000012",
   deployment3: "0194f5a0-0000-7000-8000-000000000013",
+  node2: "0194f5a0-0000-7000-8000-000000000031",
+  node3: "0194f5a0-0000-7000-8000-000000000032",
 } as const;
 
 export const project: Project = {
@@ -46,6 +50,7 @@ export const environments: Environment[] = [
     kind: "permanent",
     status: "active",
     defaults: {},
+    serverId: ids.node2,
     createdAt: at("2026-12-21T10:00:00Z"),
     updatedAt: at("2026-12-21T10:00:00Z"),
   },
@@ -57,8 +62,49 @@ export const environments: Environment[] = [
     kind: "permanent",
     status: "active",
     defaults: { tls: { strategy: "auto_http01" } },
+    serverId: LOCAL_SERVER_ID,
     createdAt: at("2026-12-20T09:12:00Z"),
     updatedAt: at("2026-12-20T09:12:00Z"),
+  },
+];
+
+export const servers: Server[] = [
+  {
+    id: LOCAL_SERVER_ID,
+    slug: "local",
+    name: "Local",
+    kind: "local",
+    status: "online",
+    agentVersion: "0.1.0",
+    dockerVersion: "27.3.1",
+    lastSeenAt: at("2026-12-25T09:59:45Z"),
+    createdAt: at("2026-12-20T09:00:00Z"),
+    updatedAt: at("2026-12-25T09:59:45Z"),
+  },
+  {
+    id: ids.node2,
+    slug: "node-2",
+    name: "Node 2",
+    kind: "remote",
+    status: "online",
+    endpoint: "https://10.0.0.2:7443",
+    baseDomain: "node-2.example.com",
+    certificateFingerprint: "3f6c1d2e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
+    certificateExpiresAt: at("2027-03-21T10:00:00Z"),
+    agentVersion: "0.2.0",
+    dockerVersion: "28.0.1",
+    lastSeenAt: at("2026-12-25T09:59:50Z"),
+    createdAt: at("2026-12-21T09:00:00Z"),
+    updatedAt: at("2026-12-25T09:59:50Z"),
+  },
+  {
+    id: ids.node3,
+    slug: "node-3",
+    name: "Node 3",
+    kind: "remote",
+    status: "pending",
+    createdAt: at("2026-12-25T09:00:00Z"),
+    updatedAt: at("2026-12-25T09:00:00Z"),
   },
 ];
 
@@ -263,6 +309,7 @@ const list = (items: unknown[]): FakeRoute => ({ body: { items } });
 export function fakeRoutes(): Record<string, FakeRoute> {
   const routes: Record<string, FakeRoute> = {
     "GET /projects": list([project]),
+    "GET /servers": list(servers),
     [`GET /projects/${ids.project}`]: { body: project },
     [`GET /projects/${ids.project}/environments`]: list(environments),
     [`GET /environments/${ids.production}`]: { body: environments[1] },
@@ -280,6 +327,7 @@ export function fakeRoutes(): Record<string, FakeRoute> {
     [`GET /resources/${ids.api}/variables`]: list([]),
   };
   for (const resource of resources) routes[`GET /resources/${resource.id}`] = { body: resource };
+  for (const server of servers) routes[`GET /servers/${server.id}`] = { body: server };
   for (const deployment of deployments) {
     routes[`GET /deployments/${deployment.id}`] = { body: deployment };
     routes[`GET /deployments/${deployment.id}/events`] = list(deployment.id === ids.deployment3 ? events : []);

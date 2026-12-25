@@ -16,13 +16,16 @@
   },
   "dependencies": {
     "@elysia/eden": "catalog:",
-    "@neotamia/ntacorn-contracts": "workspace:*"
+    "@neotamia/ntacorn-contracts": "workspace:*",
+    "typebox": "catalog:"
   },
   "devDependencies": {
     "@neotamia/ntacorn-agent": "workspace:*",
     "@neotamia/ntacorn-config": "workspace:*",
     "@neotamia/ntacorn-test-utils": "workspace:*",
+    "@neotamia/ntacorn-transport-mtls": "workspace:*",
     "@types/bun": "catalog:",
+    "elysia": "catalog:",
     "typescript": "catalog:"
   }
 }
