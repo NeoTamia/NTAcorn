@@ -33,18 +33,45 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
+# The agent client types its calls with the agent's built declarations (dist/index.d.ts).
 FROM workspace AS api-build
-RUN bun --filter @neotamia/ntacorn-api build
+RUN bun --filter @neotamia/ntacorn-agent build \
+    && bun --filter @neotamia/ntacorn-api build
+
+# Docker's APT signing key, checked in a throwaway stage so that no image carries gpg: the file must
+# hold exactly one primary key, with the fingerprint Docker publishes, before it becomes a keyring.
+FROM runtime AS docker-apt-key
+ARG DOCKER_APT_KEY_FINGERPRINT=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates gpg \
+    && curl --fail --silent --show-error --location https://download.docker.com/linux/debian/gpg --output /tmp/docker.asc \
+    && gpg --show-keys --with-colons /tmp/docker.asc > /tmp/docker.keys \
+    && test "$(grep -c '^pub:' /tmp/docker.keys)" = 1 \
+    && test "$(awk -F: '$1 == "fpr" { print $10; exit }' /tmp/docker.keys)" = "${DOCKER_APT_KEY_FINGERPRINT}" \
+    && gpg --dearmor --output /docker.gpg /tmp/docker.asc
 
 # The control plane drives the local Docker engine (LocalAgent) and acorn-agent the engine of its node
 # (M2): both need the Docker CLI with the Compose and Buildx plugins to apply emitted Compose files and
 # build, git to fetch sources, and openssl for the instance CA and the agent key and CSR (M2-C). The
-# socket itself is mounted at run time. /var/lib/acorn holds the API worker state (ACORN_STATE_DIR in
-# compose.production.yaml) or the agent key, certificates and runtime state: a named volume mounted
-# there starts with the bun user's ownership.
+# Docker tools come from Docker's APT repository at pinned versions (NTA-89): Debian's lag behind the
+# minimum API version of current engines. The socket itself is mounted at run time. /var/lib/acorn
+# holds the API worker state (ACORN_STATE_DIR in compose.production.yaml) or the agent key,
+# certificates and runtime state: a named volume mounted there starts with the bun user's ownership.
 FROM runtime AS docker-runtime
+ARG DOCKER_CLI_VERSION=5:29.10.2-1~debian.13~trixie
+ARG DOCKER_COMPOSE_VERSION=5.8.1-1~debian.13~trixie
+ARG DOCKER_BUILDX_VERSION=0.39.1-1~debian.13~trixie
+COPY --from=docker-apt-key /docker.gpg /etc/apt/keyrings/docker.gpg
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates docker-buildx docker-cli docker-compose git openssl \
+    && apt-get install --yes --no-install-recommends ca-certificates git openssl \
+    && . /etc/os-release \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable" \
+        > /etc/apt/sources.list.d/docker.list \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends \
+        "docker-ce-cli=${DOCKER_CLI_VERSION}" \
+        "docker-compose-plugin=${DOCKER_COMPOSE_VERSION}" \
+        "docker-buildx-plugin=${DOCKER_BUILDX_VERSION}" \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /var/lib/acorn \
     && chown bun:bun /var/lib/acorn

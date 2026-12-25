@@ -22,8 +22,10 @@ with `POC_POSTGRES_PORT`, `POC_REDIS_PORT`, `POC_API_PORT`, `ACORN_EDGE_HTTP_POR
 
 To run next to another run, or next to a development edge, on the same Docker daemon, also move
 the Compose projects and the edge container: `POC_COMPOSE_PROJECT` (default `ntacorn-poc`),
-`POC_EDGE_COMPOSE_PROJECT` (default `ntacorn-edge`, used only when the run starts the edge) and
-`ACORN_EDGE_CONTAINER` (default `acorn-caddy`). For instance, lot J ran:
+`POC_EDGE_COMPOSE_PROJECT` (default `ntacorn-edge`, used only when the run starts the edge),
+`ACORN_EDGE_CONTAINER` (default `acorn-caddy`), `ACORN_PLATFORM_NETWORK` (default `acorn-platform`,
+the network of `deploy/edge/compose.yaml`) and `ACORN_CADDY_IMAGE` (default `acorn-caddy:local`, the
+tag the run builds the edge under). For instance, lot J ran:
 
 ```bash
 POC_COMPOSE_PROJECT=ntacorn-lotj-poc POC_EDGE_COMPOSE_PROJECT=ntacorn-lotj-edge \
@@ -54,7 +56,7 @@ the report; the `quality` and `integration` jobs are criterion 9.
 
 | #   | Criterion (spec 1.2)                                                              | What the script does and checks                                                                                                                                                                                                                                  |
 | --- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `acorn-caddy` runs; the API runs on the same host with the Docker socket          | `acorn-caddy` is running, healthy and on `acorn-platform`; the API answers `/ready`; `acorn login` accepts the token                                                                                                                                             |
+| 1   | `acorn-caddy` runs; the API runs on the same host with the Docker socket          | `acorn-caddy` is running, healthy and on `acorn-platform` (`ACORN_PLATFORM_NETWORK`); the API answers `/ready`; `acorn login` accepts the token                                                                                                                  |
 | 2   | Project `shop`, resource `web` from `traefik/whoami` on port 80, deploy           | `acorn project create shop` (lists `production`), `acorn resource create web --image traefik/whoami:v1.11 --port 80`, `acorn deploy web --wait` ends `active`                                                                                                    |
 | 3   | Platform hostname and a custom domain over HTTPS, Caddy not restarted             | `https://web-production-shop.ntacorn.localhost` answers 200; `acorn domain add web www.shop.localhost`, redeploy, `https://www.shop.localhost` answers 200; `acorn-caddy` keeps its start time and restart count                                                 |
 | 4   | Resource `api` from a Git repository with a Dockerfile passes its health check    | `acorn resource create api --git file://… --port 3000`; the deployment builds `acorn.local/<resource>:<deployment>`, `acorn config api` shows the `http /health` check from `paas.yaml`, and the app answers over HTTPS with its own deployment id               |

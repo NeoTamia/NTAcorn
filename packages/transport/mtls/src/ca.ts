@@ -11,10 +11,16 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { certificateFingerprint, certificateMatchesKey, inspectCertificate } from "./certificate";
 import { assertSubject, sanEntry } from "./names";
-import { caCertificateArgs, csrArgs, leafExtensions, runOpenssl, signArgs, verifyCsrArgs } from "./openssl";
+import { CA_CONFIG, caCertificateArgs, csrArgs, leafExtensions, runOpenssl, signArgs, verifyCsrArgs } from "./openssl";
 
 const generateKeyPairAsync = promisify(generateKeyPair);
 const MAX_LEAF_DAYS = 3_650;
+const DAY_MS = 86_400_000;
+/**
+ * Issued certificates start this long before their signature, so a node whose clock runs a little
+ * behind the control plane's accepts a fresh certificate. Their expiry still counts from now.
+ */
+export const CERTIFICATE_BACKDATE_MS = 5 * 60_000;
 
 /** Fresh ECDSA P-256 private key, PKCS#8 PEM. */
 export async function generateEcKey(): Promise<string> {
@@ -67,11 +73,11 @@ function assertDays(days: number): number {
   return days;
 }
 
-/** Random positive 128-bit serial (RFC 5280: at most 20 octets, positive). */
+/** Random positive 128-bit serial in hex, the `openssl ca` serial file (RFC 5280: at most 20 octets). */
 function randomSerial(): string {
   const bytes = randomBytes(16);
   bytes[0] = (bytes[0] ?? 0) & 0x7f;
-  return `0x${bytes.toString("hex")}`;
+  return bytes.toString("hex");
 }
 
 async function readIfPresent(path: string): Promise<string | undefined> {
@@ -135,7 +141,7 @@ export function createOpensslCertificateAuthority(
       throw error;
     }));
 
-  /** Signs a CSR whose self-signature openssl verified, with the extensions written to a temp file. */
+  /** Signs a CSR whose self-signature openssl verified, in a throwaway `openssl ca` directory. */
   async function sign(
     csrPem: string,
     input: { subject: string; sans: string[]; days: number; usage: "server" | "client" }
@@ -143,21 +149,31 @@ export function createOpensslCertificateAuthority(
     await ensure();
     const work = await mkdtemp(join(tmpdir(), "acorn-ca-"));
     try {
+      const configPath = join(work, "ca.cnf");
       const extensionsPath = join(work, "extensions.cnf");
-      await writeFile(extensionsPath, leafExtensions({ usage: input.usage, sans: input.sans }), { mode: 0o600 });
+      await Promise.all([
+        writeFile(configPath, CA_CONFIG, { mode: 0o600 }),
+        writeFile(join(work, "index.txt"), "", { mode: 0o600 }),
+        writeFile(join(work, "serial"), `${randomSerial()}\n`, { mode: 0o600 }),
+        writeFile(extensionsPath, leafExtensions({ usage: input.usage, sans: input.sans }), { mode: 0o600 }),
+      ]);
+      // Whole seconds, as stored in the certificate.
+      const now = Math.floor(Date.now() / 1000) * 1000;
       const certificatePem = await runOpenssl(
         openssl,
         signArgs({
           caCertificatePath: paths.certificate,
           caKeyPath: paths.key,
+          configPath,
           extensionsPath,
           subject: input.subject,
-          days: input.days,
-          serial: randomSerial(),
+          notBefore: new Date(now - CERTIFICATE_BACKDATE_MS),
+          notAfter: new Date(now + input.days * DAY_MS),
         }),
-        csrPem
+        csrPem,
+        work
       );
-      // Safety net for an openssl that would ignore `-subj` on `x509 -req`.
+      // Safety net for an openssl that would ignore `-subj` on `ca`.
       const issued = inspectCertificate(certificatePem);
       if (issued.subject !== input.subject)
         throw new AcornError("INTERNAL_ERROR", "openssl did not apply the certificate subject");

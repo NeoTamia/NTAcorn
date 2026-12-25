@@ -11,8 +11,8 @@
 //
 //   host engine                                   node 2 (docker:dind, Compose project ntacorn-m2-node2)
 //   ntacorn-m2: postgres 55510, redis 56430       ntacorn-agent (deploy/agent/compose.yaml):
-//               acorn-caddy-m2 18564/18565          acorn-agent (image built from docker/Dockerfile)
-//               network acorn-platform-m2             published 127.0.0.1:18561
+//   ntacorn-m2-edge (deploy/edge/compose.yaml):     acorn-agent (image built from docker/Dockerfile)
+//     acorn-caddy-m2 18564/18565, acorn-platform-m2   published 127.0.0.1:18561
 //   API on the host, 127.0.0.1:18560                acorn-caddy, published 127.0.0.1:18562/18563
 //     `--mTLS--> https://127.0.0.1:18561            `-- POST /api/v1/agents/join, once, through the
 //   join relay <node gateway>:18560 <-----------------  relay (the node cannot reach the host loopback)
@@ -46,6 +46,7 @@ import {
 } from "./harness";
 
 const CONTROL_PLANE_COMPOSE = join(ROOT, "tests/poc/m2/compose.yaml");
+const EDGE_COMPOSE = join(ROOT, "deploy/edge/compose.yaml");
 const NODE_COMPOSE = join(ROOT, "tests/poc/m2/node2.compose.yaml");
 const AGENT_COMPOSE = join(ROOT, "deploy/agent/compose.yaml");
 const AGENT_OVERRIDE = join(ROOT, "tests/poc/m2/agent.override.yaml");
@@ -71,12 +72,15 @@ const EDGE_HTTPS_PORT = env.M2_EDGE_HTTPS_PORT ?? "18565";
 const EDGE_CONTAINER = env.M2_EDGE_CONTAINER ?? "acorn-caddy-m2";
 const PLATFORM_NETWORK = env.M2_PLATFORM_NETWORK ?? "acorn-platform-m2";
 const CONTROL_PLANE_PROJECT = env.M2_COMPOSE_PROJECT ?? "ntacorn-m2";
+/** The edge of the local server: deploy/edge/compose.yaml as shipped, in its own Compose project. */
+const EDGE_PROJECT = env.M2_EDGE_COMPOSE_PROJECT ?? `${CONTROL_PLANE_PROJECT}-edge`;
 const NODE_PROJECT = env.M2_NODE_COMPOSE_PROJECT ?? "ntacorn-m2-node2";
 const NODE_CONTAINER = env.M2_NODE_CONTAINER ?? "ntacorn-m2-node2";
-// Images of the run. Giving M2_AGENT_IMAGE or M2_CADDY_IMAGE reuses an existing image: the run then
-// neither builds nor removes it.
-const AGENT_IMAGE = env.M2_AGENT_IMAGE ?? "ntacorn-m2/agent:local";
-const CADDY_IMAGE = env.M2_CADDY_IMAGE ?? "ntacorn-m2/acorn-caddy:local";
+// Images of the run, named after the control plane project so that parallel runs never share a tag.
+// Giving M2_AGENT_IMAGE or M2_CADDY_IMAGE reuses an existing image: the run then neither builds nor
+// removes it.
+const AGENT_IMAGE = env.M2_AGENT_IMAGE ?? `${CONTROL_PLANE_PROJECT}/agent:local`;
+const CADDY_IMAGE = env.M2_CADDY_IMAGE ?? `${CONTROL_PLANE_PROJECT}/acorn-caddy:local`;
 const BASE_DOMAIN = "ntacorn.localhost";
 const NODE_SLUG = "node-2";
 // M2-F: the platform hostnames of the node's environments use their own base domain.
@@ -103,6 +107,8 @@ const stateDir = join(scratch, "state");
 const caDir = join(scratch, "ca");
 const pkiDir = join(scratch, "pki");
 const tokenFile = join(scratch, "admin-token");
+/** The join token, written at the same path on node 2 for ACORN_JOIN_TOKEN_FILE (NTA-88). */
+const joinTokenFile = join(scratch, "join-token");
 const repo = join(scratch, "sample-app");
 const socketDir = join(scratch, "node2");
 const nodeSocket = join(socketDir, "docker.sock");
@@ -118,6 +124,7 @@ let gateway = "";
 let instanceId: string | undefined;
 const builtImages: string[] = [];
 let controlPlaneStarted = false;
+let edgeStarted = false;
 let nodeStarted = false;
 
 /** The Docker engine of node 2, through the socket it exposes on the host. */
@@ -311,6 +318,19 @@ function nodeEnv(extra: Record<string, string> = {}): Record<string, string> {
   };
 }
 
+/** `docker compose` of deploy/edge/compose.yaml for the local server, on the run's names and ports. */
+function edgeCompose(args: string[]): Promise<string> {
+  return must(["docker", "compose", "-p", EDGE_PROJECT, "-f", EDGE_COMPOSE, ...args], {
+    env: {
+      ACORN_CADDY_IMAGE: CADDY_IMAGE,
+      ACORN_EDGE_CONTAINER: EDGE_CONTAINER,
+      ACORN_EDGE_HTTP_PORT: EDGE_HTTP_PORT,
+      ACORN_EDGE_HTTPS_PORT: EDGE_HTTPS_PORT,
+      ACORN_PLATFORM_NETWORK: PLATFORM_NETWORK,
+    },
+  });
+}
+
 /** `docker compose` of deploy/agent/compose.yaml, run against node 2's engine. */
 function agentCompose(args: string[], extra: Record<string, string> = {}): Promise<string> {
   return must(["docker", "compose", "-p", AGENT_PROJECT, "-f", AGENT_COMPOSE, "-f", AGENT_OVERRIDE, ...args], {
@@ -358,19 +378,14 @@ async function startPlatform(): Promise<void> {
   await ensureImage(CADDY_IMAGE, ["deploy/caddy"]);
   await createSampleRepository(repo);
 
-  console.info(`Starting PostgreSQL, Redis and ${EDGE_CONTAINER} (Compose project ${CONTROL_PLANE_PROJECT})`);
+  console.info(`Starting PostgreSQL and Redis (Compose project ${CONTROL_PLANE_PROJECT})`);
   controlPlaneStarted = true;
   await must(["docker", "compose", "-p", CONTROL_PLANE_PROJECT, "-f", CONTROL_PLANE_COMPOSE, "up", "-d", "--wait"], {
-    env: {
-      M2_POSTGRES_PORT: POSTGRES_PORT,
-      M2_REDIS_PORT: REDIS_PORT,
-      M2_EDGE_HTTP_PORT: EDGE_HTTP_PORT,
-      M2_EDGE_HTTPS_PORT: EDGE_HTTPS_PORT,
-      M2_EDGE_CONTAINER: EDGE_CONTAINER,
-      M2_PLATFORM_NETWORK: PLATFORM_NETWORK,
-      M2_CADDY_IMAGE: CADDY_IMAGE,
-    },
+    env: { M2_POSTGRES_PORT: POSTGRES_PORT, M2_REDIS_PORT: REDIS_PORT },
   });
+  console.info(`Starting ${EDGE_CONTAINER} on ${PLATFORM_NETWORK} (deploy/edge/compose.yaml, project ${EDGE_PROJECT})`);
+  edgeStarted = true;
+  await edgeCompose(["up", "-d", "--no-build", "--pull", "never", "--wait"]);
 
   console.info(`Starting node 2 in Docker-in-Docker (Compose project ${NODE_PROJECT})`);
   nodeStarted = true;
@@ -414,8 +429,8 @@ async function cleanup(): Promise<void> {
   await relay?.stop(true);
   if (flags.keep) {
     console.info(
-      `\n--keep: leaving instance ${instanceId ?? "?"}, the Compose projects ${CONTROL_PLANE_PROJECT} and ` +
-        `${NODE_PROJECT}, the images ${builtImages.join(", ") || "-"} and ${scratch}.\n` +
+      `\n--keep: leaving instance ${instanceId ?? "?"}, the Compose projects ${CONTROL_PLANE_PROJECT}, ` +
+        `${EDGE_PROJECT} and ${NODE_PROJECT}, the images ${builtImages.join(", ") || "-"} and ${scratch}.\n` +
         `Node 2: docker -H ${nodeHost} ps`
     );
     return;
@@ -445,6 +460,14 @@ async function cleanup(): Promise<void> {
     const images = lines(await quiet(["docker", "image", "ls", "-q", "--filter", filter]));
     if (images.length > 0) await quiet(["docker", "image", "rm", "-f", ...new Set(images)]);
   }
+  if (edgeStarted)
+    await quiet(["docker", "compose", "-p", EDGE_PROJECT, "-f", EDGE_COMPOSE, "down", "--volumes"], {
+      env: {
+        ACORN_PLATFORM_NETWORK: PLATFORM_NETWORK,
+        ACORN_EDGE_CONTAINER: EDGE_CONTAINER,
+        ACORN_CADDY_IMAGE: CADDY_IMAGE,
+      },
+    });
   if (controlPlaneStarted)
     await quiet([
       "docker",
@@ -607,10 +630,24 @@ async function criteria(): Promise<void> {
       );
       evidence.push(`join command: ${redact(created.joinCommand)}`);
 
-      // As on a real node: deploy/agent/compose.yaml with the values of the join command.
+      // As on a real node: deploy/agent/compose.yaml with the values of the join command, the token
+      // in a file of the node readable by the agent's user (NTA-88). Compose mounts the secret from
+      // the node's engine: the file goes in through the socket directory node 2 mounts, then sits at
+      // the same path as the host copy. Both go with the run (the host directory, node 2).
+      await writeFile(joinTokenFile, `${joinToken}\n`, { mode: 0o600 });
+      await writeFile(join(socketDir, "join-token"), `${joinToken}\n`, { mode: 0o600 });
+      await docker(
+        "exec",
+        NODE_CONTAINER,
+        "sh",
+        "-c",
+        'install -o 1000 -g 1000 -m 0400 /run/acorn-node2/join-token "$1" && rm /run/acorn-node2/join-token',
+        "sh",
+        joinTokenFile
+      );
       await agentCompose(["up", "-d", "--no-build", "--pull", "never"], {
         ACORN_CONTROL_PLANE_URL: `http://${gateway}:${API_PORT}`,
-        ACORN_JOIN_TOKEN: joinToken,
+        ACORN_JOIN_TOKEN_FILE: joinTokenFile,
       });
       node2 = await waitForStatus(NODE_SLUG, "online", 120_000);
       check(node2.agentVersion && node2.certificateExpiresAt, "node-2 reports no agent version or certificate");
@@ -623,10 +660,27 @@ async function criteria(): Promise<void> {
       local = await server("local");
       evidence.push(`local server: ${local.kind}, ${local.status}`);
 
+      const agentEnv = await nodeDocker("inspect", NODE_AGENT, "--format", "{{json .Config.Env}}");
+      check(!agentEnv.includes(joinToken), "the join token is in the environment of acorn-agent");
+      check(
+        agentEnv.includes("ACORN_JOIN_TOKEN_FILE=/run/secrets/acorn_join_token"),
+        "acorn-agent did not get the join token as a file"
+      );
+      evidence.push("docker inspect acorn-agent: ACORN_JOIN_TOKEN_FILE=/run/secrets/acorn_join_token, no token value");
+
       const openssl = (await nodeDocker("exec", NODE_AGENT, "openssl", "version")).trim();
       const [major, minor] = (/OpenSSL (\d+)\.(\d+)/.exec(openssl) ?? []).slice(1).map(Number);
       check(major !== undefined && minor !== undefined && major >= 3, `the agent image has ${openssl}`);
       evidence.push(`agent image ${AGENT_IMAGE}: ${openssl} (3.0 or later)`);
+      // NTA-89: the Docker CLI and its plugins come from Docker's APT repository, not Debian's.
+      const tools = await Promise.all(
+        [
+          ["docker", "version", "--format", "{{.Client.Version}} (API {{.Client.APIVersion}})"],
+          ["docker", "compose", "version", "--short"],
+          ["docker", "buildx", "version"],
+        ].map(async command => (await nodeDocker("exec", NODE_AGENT, ...command)).trim())
+      );
+      evidence.push(`agent image: Docker CLI ${tools[0]}, Compose ${tools[1]}, ${tools[2]}`);
 
       // A second agent with the same token, from a fresh state, as an operator reusing it would.
       const reuse = await nodeExec(
@@ -948,8 +1002,11 @@ async function criteria(): Promise<void> {
         `com.docker.compose.project=acorn-r-orphan${randomBytes(4).toString("hex")}`,
         WHOAMI,
       ];
-      await docker(...orphan(local.id, "ntacorn-m2-orphan-local"));
-      await nodeDocker(...orphan(node2.id, "ntacorn-m2-orphan-node2"));
+      // Named after the run's project: the host engine may hold another run's orphan.
+      const localOrphan = `${CONTROL_PLANE_PROJECT}-orphan-local`;
+      const nodeOrphan = `${CONTROL_PLANE_PROJECT}-orphan-node2`;
+      await docker(...orphan(local.id, localOrphan));
+      await nodeDocker(...orphan(node2.id, nodeOrphan));
       const before = await runningContainers();
       evidence.push(
         `before: ${before.host.length} running containers of the instance on the local engine, ${before.node.length} on node 2, ` +
@@ -962,10 +1019,7 @@ async function criteria(): Promise<void> {
       await waitForStatus(NODE_SLUG, "online", 120_000);
       await eventually(
         "the orphans to be removed",
-        async () =>
-          (await gone("host", "ntacorn-m2-orphan-local")) && (await gone("node", "ntacorn-m2-orphan-node2"))
-            ? true
-            : undefined,
+        async () => ((await gone("host", localOrphan)) && (await gone("node", nodeOrphan)) ? true : undefined),
         180_000
       );
       const after = await runningContainers();
@@ -1071,12 +1125,16 @@ async function nonRegression(): Promise<void> {
           POC_REDIS_PORT: REDIS_PORT,
           POC_API_PORT: API_PORT,
           POC_COMPOSE_PROJECT: `${CONTROL_PLANE_PROJECT}-poc`,
-          POC_EDGE_COMPOSE_PROJECT: `${CONTROL_PLANE_PROJECT}-edge`,
+          POC_EDGE_COMPOSE_PROJECT: EDGE_PROJECT,
           ACORN_EDGE_CONTAINER: EDGE_CONTAINER,
           ACORN_EDGE_HTTP_PORT: EDGE_HTTP_PORT,
           ACORN_EDGE_HTTPS_PORT: EDGE_HTTPS_PORT,
+          ACORN_PLATFORM_NETWORK: PLATFORM_NETWORK,
+          // The M1 run builds the edge image: under the run's tag, never the shared acorn-caddy:local.
+          ACORN_CADDY_IMAGE: CADDY_IMAGE,
         },
       });
+      if (!flags.keep && builtImages.includes(CADDY_IMAGE)) await quiet(["docker", "image", "rm", CADDY_IMAGE]);
       const table = lines(result.stdout).filter(line => /^\| \d /.test(line));
       for (const row of table) evidence.push(`M1 ${row}`);
       check(

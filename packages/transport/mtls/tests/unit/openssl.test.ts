@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { tlsRejection, verifyPeer } from "@/fetch";
 import { endpointSan, sanEntry, subjectAltName } from "@/names";
-import { caCertificateArgs, csrArgs, leafExtensions, signArgs, verifyCsrArgs } from "@/openssl";
+import { CA_CONFIG, caCertificateArgs, csrArgs, leafExtensions, opensslTime, signArgs, verifyCsrArgs } from "@/openssl";
 
 describe("openssl arguments", () => {
   test("creates the CA as a P-256 key's self-signed CA-only certificate on stdout", () => {
@@ -41,35 +41,44 @@ describe("openssl arguments", () => {
     expect(verifyCsrArgs()).toEqual(["req", "-verify", "-noout", "-in", "/dev/stdin"]);
   });
 
-  test("signs with a forced subject, a random serial and the CA's own extensions", () => {
+  test("signs with openssl ca, a forced subject, explicit dates and the CA's own extensions", () => {
     expect(
       signArgs({
         caCertificatePath: "/ca/ca.pem",
         caKeyPath: "/ca/ca.key",
+        configPath: "/tmp/x/ca.cnf",
         extensionsPath: "/tmp/x/extensions.cnf",
         subject: "agent:node-2",
-        days: 90,
-        serial: "0x01",
+        notBefore: new Date("2026-12-26T09:55:00.000Z"),
+        notAfter: new Date("2027-03-26T10:00:00.000Z"),
       })
     ).toEqual([
-      "x509",
-      "-req",
+      "ca",
+      "-batch",
+      "-notext",
+      "-config",
+      "/tmp/x/ca.cnf",
       "-in",
       "/dev/stdin",
-      "-CA",
+      "-cert",
       "/ca/ca.pem",
-      "-CAkey",
+      "-keyfile",
       "/ca/ca.key",
-      "-set_serial",
-      "0x01",
-      "-days",
-      "90",
-      "-sha256",
+      "-md",
+      "sha256",
       "-subj",
       "/CN=agent:node-2",
+      "-startdate",
+      "20261226095500Z",
+      "-enddate",
+      "20270326100000Z",
       "-extfile",
       "/tmp/x/extensions.cnf",
     ]);
+    expect(opensslTime(new Date("2051-01-02T03:04:05.678Z"))).toBe("20510102030405Z");
+    // Relative paths only, so no directory name meets openssl's `$` expansion; CSR extensions stay out.
+    expect(CA_CONFIG).not.toContain("/tmp");
+    expect(CA_CONFIG).toContain("copy_extensions = none");
   });
 
   test("gives server and client leaves disjoint extended key usages", () => {

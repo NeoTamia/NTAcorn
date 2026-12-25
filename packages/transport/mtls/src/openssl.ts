@@ -4,7 +4,7 @@ import { subjectAltName, subjectArg } from "./names";
 // The openssl CLI behind the CA (M2-C): argument lists are built by pure functions, so the unit
 // tests check them without running openssl. Private keys reach openssl on its standard input
 // (`/dev/stdin`, Linux and macOS) or from the CA directory, never from a temporary file. The
-// arguments need OpenSSL 3.0 or later (`req -addext`, `x509 -req -subj`).
+// arguments need OpenSSL 3.0 or later (`req -addext`, `ca -subj`).
 
 /** `/dev/stdin` as an input path: the key or CSR is piped, never written to a temporary file. */
 export const STDIN = "/dev/stdin";
@@ -57,34 +57,64 @@ export const verifyCsrArgs = (): string[] => ["req", "-verify", "-noout", "-in",
 export interface SignArgs {
   caCertificatePath: string;
   caKeyPath: string;
+  /** CA_CONFIG, written to the directory openssl runs in with the database and serial files. */
+  configPath: string;
   extensionsPath: string;
   subject: string;
-  days: number;
-  /** `0x` and hex digits, random and positive. */
-  serial: string;
+  notBefore: Date;
+  notAfter: Date;
 }
 
+/** `YYYYMMDDHHMMSSZ`, the time format of `openssl ca -startdate` and `-enddate`. */
+export const opensslTime = (date: Date): string => `${date.toISOString().replace(/[-:T]/g, "").slice(0, 14)}Z`;
+
 /**
- * Signs the CSR read on stdin. `-subj` replaces the subject the CSR asks for and `x509` copies no
- * extension from it (`-copy_extensions none` by default): the CA alone decides what it certifies.
+ * Throwaway configuration of `openssl ca`, relative to the directory openssl runs in, which holds an
+ * empty `index.txt` and the `serial` file. Relative paths keep a temporary directory name out of
+ * openssl's `$` expansion. `ca` rather than `x509 -req`: OpenSSL 3.0 only sets an explicit notBefore
+ * there (`x509 -not_before` needs 3.4). The policy keeps the CN only; no CSR extension is copied.
+ */
+export const CA_CONFIG = [
+  "[ca]",
+  "default_ca = acorn_ca",
+  "[acorn_ca]",
+  "database = ./index.txt",
+  "serial = ./serial",
+  "new_certs_dir = .",
+  "policy = acorn_policy",
+  "unique_subject = no",
+  "copy_extensions = none",
+  "[acorn_policy]",
+  "commonName = supplied",
+  "",
+].join("\n");
+
+/**
+ * Signs the CSR read on stdin with `openssl ca`. `-subj` replaces the subject the CSR asks for and
+ * no extension is copied from it: the CA alone decides what it certifies. The validity is explicit,
+ * so the CA can backdate notBefore against clock skew between nodes.
  */
 export function signArgs(input: SignArgs): string[] {
   return [
-    "x509",
-    "-req",
+    "ca",
+    "-batch",
+    "-notext",
+    "-config",
+    input.configPath,
     "-in",
     STDIN,
-    "-CA",
+    "-cert",
     input.caCertificatePath,
-    "-CAkey",
+    "-keyfile",
     input.caKeyPath,
-    "-set_serial",
-    input.serial,
-    "-days",
-    String(input.days),
-    "-sha256",
+    "-md",
+    "sha256",
     "-subj",
     subjectArg(input.subject),
+    "-startdate",
+    opensslTime(input.notBefore),
+    "-enddate",
+    opensslTime(input.notAfter),
     "-extfile",
     input.extensionsPath,
   ];
@@ -107,11 +137,12 @@ export function leafExtensions(input: { usage: "server" | "client"; sans: readon
 }
 
 /** Runs openssl and returns its standard output. Its stderr stays out of the error message. */
-export async function runOpenssl(binary: string, args: string[], stdin?: string): Promise<string> {
+export async function runOpenssl(binary: string, args: string[], stdin?: string, cwd?: string): Promise<string> {
   let child: Bun.Subprocess<"ignore" | Blob, "pipe", "pipe">;
   try {
     child = Bun.spawn([binary, ...args], {
       stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
+      ...(cwd === undefined ? {} : { cwd }),
       stdout: "pipe",
       stderr: "pipe",
     });

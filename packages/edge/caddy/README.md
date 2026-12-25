@@ -111,9 +111,10 @@ expired certificate stays `active` with its `notAfter`; `certificateStatusOf` st
   through `--build-arg EXTRA_MODULES="--with <module>@<version>"`. Published to GHCR by
   `.github/workflows/caddy-image.yaml`; Docker Hub needs an account and a CI secret (owner).
 - Compose: `docker compose -f deploy/edge/compose.yaml up -d --build` starts the project
-  `ntacorn-edge` with the `acorn-platform` network, ports `127.0.0.1:${ACORN_EDGE_HTTP_PORT:-18481}`
-  and `127.0.0.1:${ACORN_EDGE_HTTPS_PORT:-18444}` (Nook owns 80 and 443), the Docker socket read-only
-  and the `caddy_data` and `caddy_config` volumes. `CADDY_INGRESS_NETWORKS` stays unset (NTA-80).
+  `ntacorn-edge` with the `acorn-platform` network (renamed by `ACORN_PLATFORM_NETWORK`), ports
+  `127.0.0.1:${ACORN_EDGE_HTTP_PORT:-18481}` and `127.0.0.1:${ACORN_EDGE_HTTPS_PORT:-18444}` (Nook
+  owns 80 and 443), the Docker socket read-only and the `caddy_data` and `caddy_config` volumes.
+  `CADDY_INGRESS_NETWORKS` stays unset (NTA-80).
 - DNS-01: add `-f deploy/edge/compose.cloudflare.yaml` with `ACORN_EDGE_WILDCARD_ZONE` and
   `ACORN_EDGE_CLOUDFLARE_TOKEN_FILE`; the entrypoint exports the token from the secret file.
 - Local test: `curl --resolve web-production-shop.ntacorn.localhost:18444:127.0.0.1 -k https://web-production-shop.ntacorn.localhost:18444/`.

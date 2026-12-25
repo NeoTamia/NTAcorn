@@ -1,5 +1,7 @@
 # NTAcorn edge (lot C): acorn-caddy and the acorn-platform network. Start it once per host:
 #   docker compose -f deploy/edge/compose.yaml up -d --build
+# ACORN_PLATFORM_NETWORK renames the network (default acorn-platform), as in deploy/agent, so a
+# test run never shares the platform network of another stack on the same engine.
 # Deployments never recreate this container: the runtime only connects it to the networks of
 # exposed resources, and caddy-docker-proxy reloads its configuration from their labels.
 name: ntacorn-edge
@@ -40,7 +42,7 @@ services:
 
 networks:
   acorn-platform:
-    name: acorn-platform
+    name: ${ACORN_PLATFORM_NETWORK:-acorn-platform}
 
 volumes:
   caddy_data:

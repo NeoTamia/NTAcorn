@@ -235,7 +235,8 @@ serverId)` stamps a spec as an agent applies it; the stored spec and its `specHa
 11. **Caddy is not a service of the root `compose.yaml`**: `acorn-caddy` is a custom image owned by
     lot C in `deploy/edge/compose.yaml`; the socle only reserves its port variables.
 12. **The API image** installs Debian's `docker-cli`, `docker-compose`, `docker-buildx` and `git`
-    (Docker 26.1, Compose 2.26, Buildx 0.13) for the in-process `LocalAgent`, and creates
+    (Docker 26.1, Compose 2.26, Buildx 0.13; Docker's own packages since NTA-89, see 57) for the
+    in-process `LocalAgent`, and creates
     `/var/lib/acorn` for the worker state volume of `compose.production.yaml`.
 13. **Release Please** lists every M1 package as a component, libraries included, so no lot edits it.
 14. **The template todo UI is gone**: `apps/web` shows a placeholder home page and its e2e test only
@@ -349,7 +350,9 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     `agentCode` in `details`; the `error` entry of an operation journal keeps its own code.
 45. **Renewal and `status` live on `RemoteAgent`**, not on the `AgentClient` port
     (`createCertificateCsr`, `installCertificate`); the API types them as `RemoteAgentConnection`.
-    An additive optional pair on `AgentClient` can follow.
+    **Resolved (NTA-91)**: `AgentClient` has the optional pair (additive); `RemoteAgentConnection`
+    stays in the API for `close()`, and only makes the pair required. `status` stays on
+    `RemoteAgent`.
 46. **Join order**: the API checks the token, signs the CSR, then consumes the token atomically
     (I22), so a transient 5xx leaves it usable for the agent's retry; a 401 stops the agent. A node
     already registered may join again with a new token, which replaces the pin. The CSR CN is
@@ -366,7 +369,10 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
 50. **Platform domains** follow `servers.baseDomain` when an environment moves to another server;
     changing the base domain of a server or of the instance does not rename attached domains (as in M1).
 51. **`notBefore` is not backdated** in issued certificates: clock skew between nodes may reject a
-    fresh certificate. openssl 3.0 or later is required (keys go through stdin).
+    fresh certificate. openssl 3.0 or later is required (keys go through stdin). **Resolved
+    (NTA-90)**: `signCsr` and `issueClient` sign with `openssl ca` and explicit `-startdate` and
+    `-enddate`, notBefore 5 minutes back (`CERTIFICATE_BACKDATE_MS`), the expiry still `days` from
+    now. `x509 -not_before` would need OpenSSL 3.4.
 52. **CLI and web**: `acorn domain list` stays per resource (no instance-wide route) and shows the
     stored status (`valid`). The server views have their own Playwright config against fakes
     (`apps/web/playwright.config.ts`, run in the Browser E2E job).
@@ -380,9 +386,28 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     from the node network gateway (`ACORN_PUBLIC_URL`). A real node reaches the public URL directly.
 55. **`deploy/edge/compose.yaml` hard-codes the `acorn-platform` network**: the acceptance runs its
     local edge from `tests/poc/m2/compose.yaml` on `acorn-platform-m2`. To make configurable, as in
-    `deploy/agent`.
+    `deploy/agent`. **Resolved (NTA-87)**: `ACORN_PLATFORM_NETWORK` (default `acorn-platform`). The
+    M2 acceptance starts its local edge from `deploy/edge/compose.yaml` as shipped (Compose project
+    `<M2_COMPOSE_PROJECT>-edge`), and its criterion 9 moves the M1 run's network too.
 56. **`ACORN_JOIN_TOKEN` has no `_FILE` variant** in `deploy/agent/compose.yaml`: the spent token stays
-    visible in `docker inspect`.
+    visible in `docker inspect`. **Resolved (NTA-88)**: `ACORN_JOIN_TOKEN_FILE` wins over
+    `ACORN_JOIN_TOKEN`, read once at start, never logged; Compose mounts it as a secret (the file must
+    be readable by uid 1000). The M2 acceptance joins that way and checks `docker inspect`.
 57. **The agent image ships Debian's Docker CLI 26.1** (API 1.45): it would break against a daemon
-    that raises its minimum API version above 1.45.
+    that raises its minimum API version above 1.45. **Resolved (NTA-89)**: the `docker-runtime`
+    stage installs `docker-ce-cli` 29.10.2 (API 1.57), `docker-compose-plugin` 5.8.1 and
+    `docker-buildx-plugin` 0.39.1 from Docker's APT repository, pinned, with its key checked against
+    the published fingerprint in a throwaway stage (no gpg in the images).
 58. **CLI `resource restart` and `resource stop`** were added by lot O (criterion 4).
+
+### Found during lot J2 (M2 follow-ups)
+
+59. **The `api` image did not build**: `packages/agent-client` types its calls with the agent's
+    `dist/index.d.ts`, which the `api-build` stage never built (TS2307 on `dev`). It now builds the
+    agent first.
+60. **The CA certificate itself is not backdated**: `req -x509` has no start date in OpenSSL 3.0. It
+    is created once, at the first start of the instance, usually long before a node joins.
+61. **M2 acceptance names**: the images default to `<M2_COMPOSE_PROJECT>/agent:local` and
+    `.../acorn-caddy:local`, so that parallel runs never share a tag; `M2_EDGE_COMPOSE_PROJECT`
+    moves the local edge's project. The M1 acceptance reads `ACORN_PLATFORM_NETWORK` for its
+    criterion 1 and builds the edge under `ACORN_CADDY_IMAGE`.
