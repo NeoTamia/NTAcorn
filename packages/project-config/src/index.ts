@@ -4,13 +4,11 @@ import type {
   ConfigFieldMeta,
   DeploymentSpec,
   DeriveInput,
-  Issue,
   MergeResult,
   PaasConfigV1,
   ResolveInput,
   ResolveResult,
   ResourceSpec,
-  Result,
 } from "@neotamia/ntacorn-contracts";
 
 // Input and output types live in the contracts (config.ts) so that core and the test fakes share them.
@@ -23,15 +21,11 @@ export type {
   ResolveResult,
 } from "@neotamia/ntacorn-contracts";
 
+export { PAAS_YAML_MAX_BYTES, parsePaasYaml } from "./parse";
+
 const notImplemented = (name: string): never => {
   throw new Error(`project-config: ${name} is not implemented yet (lot E)`);
 };
-
-/** Parses paas.yaml with Bun.YAML, then PaasConfigV1Schema and validatePaasConfig. Issues carry the line when known. */
-export function parsePaasYaml(text: string): Result<PaasConfigV1, Issue[]> {
-  void text;
-  return notImplemented("parsePaasYaml");
-}
 
 /** Precedence of each EffectiveConfig field (NTA-8: build and services from the file, the rest from the UI). */
 export const configFieldMeta: ConfigFieldMeta = {};
