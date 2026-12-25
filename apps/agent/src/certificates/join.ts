@@ -1,0 +1,160 @@
+import {
+  AGENT_JOIN_PATH,
+  AcornError,
+  JoinResponseSchema,
+  agentSubject,
+  controlPlaneSubject,
+  parseWith,
+  type JoinRequest,
+  type JoinResponse,
+} from "@neotamia/ntacorn-contracts";
+import { errorFields, silentLog, type Logger } from "../logger";
+import { certificateMatchesKey, createCsr, inspectCertificate, isIssuedBy } from "../tls";
+import type { AgentIdentity, IdentityStore } from "./identity";
+
+// Join of a node (spec M2 4.3). On the first start the agent makes its key and CSR, then calls
+// AGENT_JOIN_PATH on the control plane with the one-time join token (I22). The answer (certificate,
+// instance CA, expected control plane subject) is saved in the state directory; later starts reuse
+// it and need no token. The token, the key and the response body never reach a log line.
+
+export interface JoinOptions {
+  store: IdentityStore;
+  /** ACORN_CONTROL_PLANE_URL. */
+  controlPlaneUrl: string | undefined;
+  /** ACORN_JOIN_TOKEN. */
+  joinToken: string | undefined;
+  /** ACORN_AGENT_ENDPOINT. */
+  endpoint: string;
+  agentVersion: string;
+  fetch?: typeof fetch | undefined;
+  /** Attempts on a network failure or a 5xx answer. Default 10. */
+  attempts?: number | undefined;
+  /** First delay between attempts, doubled each time up to 30 s. Default 1 s. */
+  retryDelayMs?: number | undefined;
+  log?: Logger | undefined;
+}
+
+const JOIN_TIMEOUT_MS = 30_000;
+const MAX_RETRY_DELAY_MS = 30_000;
+
+/** The host of the endpoint, IPv6 brackets removed: the SAN of the agent certificate. */
+export function endpointHost(endpoint: string): string {
+  return new URL(endpoint).hostname.replace(/^\[(.*)\]$/, "$1");
+}
+
+/** A failed attempt; `retry` when the control plane may answer later. */
+class JoinFailure extends Error {
+  constructor(
+    readonly error: Error,
+    readonly retry: boolean
+  ) {
+    super(error.message);
+  }
+}
+
+async function attemptJoin(fetcher: typeof fetch, url: string, request: JoinRequest): Promise<JoinResponse> {
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(JOIN_TIMEOUT_MS),
+    });
+  } catch {
+    throw new JoinFailure(new AcornError("AGENT_UNREACHABLE", "The control plane could not be reached"), true);
+  }
+  if (response.status === 401)
+    throw new JoinFailure(
+      new AcornError("JOIN_TOKEN_INVALID", "The control plane refused the join token: it is unknown, used or expired"),
+      false
+    );
+  if (!response.ok)
+    throw new JoinFailure(
+      new AcornError("AGENT_REJECTED", `The control plane refused the join (HTTP ${response.status})`, {
+        status: response.status,
+      }),
+      response.status >= 500
+    );
+  const parsed = parseWith(JoinResponseSchema, undefined, await response.json().catch(() => null));
+  if (!parsed.ok) throw new JoinFailure(new AcornError("AGENT_REJECTED", "The join answer is not valid"), false);
+  return parsed.value;
+}
+
+/** Checks what the control plane sent before the agent trusts it. */
+function checkJoinResponse(response: JoinResponse, keyPem: string): void {
+  if (!certificateMatchesKey(response.certificatePem, keyPem))
+    throw new AcornError("AGENT_REJECTED", "The join certificate does not match the agent key");
+  if (!isIssuedBy(response.certificatePem, response.caCertificatePem))
+    throw new AcornError("AGENT_REJECTED", "The join certificate was not issued by the instance CA");
+  if (response.controlPlaneSubject !== controlPlaneSubject(response.instanceId))
+    throw new AcornError("AGENT_REJECTED", "The join answer names an unexpected control plane subject");
+}
+
+/** The saved identity, or a new one from a join with the token. */
+export async function ensureIdentity(options: JoinOptions): Promise<AgentIdentity> {
+  const log = options.log ?? silentLog;
+  const saved = await options.store.load();
+  if (saved) {
+    if (saved.state.endpoint !== options.endpoint)
+      log("warn", "agent.endpoint_changed", { reason: "the saved certificate keeps the endpoint of the join" });
+    log("info", "agent.identity_loaded", { serverId: saved.state.serverId, instanceId: saved.state.instanceId });
+    return saved;
+  }
+  if (!options.joinToken) throw new Error("ACORN_JOIN_TOKEN is required on the first start of the agent");
+  if (!options.controlPlaneUrl) throw new Error("ACORN_CONTROL_PLANE_URL is required on the first start of the agent");
+
+  const host = endpointHost(options.endpoint);
+  // The agent does not know its server slug before the join: the CA sets the CN `agent:<slug>`
+  // when it signs (CertificateAuthority.signCsr), this CN only names the request.
+  const { csrPem, keyPem } = await createCsr({ subject: agentSubject(host), sans: [host] });
+  const url = new URL(AGENT_JOIN_PATH, options.controlPlaneUrl).href;
+  const request: JoinRequest = {
+    token: options.joinToken,
+    csrPem,
+    endpoint: options.endpoint,
+    agentVersion: options.agentVersion,
+  };
+  const attempts = Math.max(1, options.attempts ?? 10);
+  let delay = options.retryDelayMs ?? 1000;
+  let response: JoinResponse | undefined;
+  for (let attempt = 1; response === undefined; attempt++) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- attempts are sequential, with a backoff
+      response = await attemptJoin(options.fetch ?? fetch, url, request);
+    } catch (error) {
+      const failure = error instanceof JoinFailure ? error : new JoinFailure(error as Error, false);
+      log(failure.retry && attempt < attempts ? "warn" : "error", "agent.join_failed", {
+        count: attempt,
+        ...errorFields(failure.error),
+      });
+      if (!failure.retry || attempt >= attempts) throw failure.error;
+      // oxlint-disable-next-line no-await-in-loop -- backoff between two attempts
+      await Bun.sleep(delay);
+      delay = Math.min(delay * 2, MAX_RETRY_DELAY_MS);
+    }
+  }
+  checkJoinResponse(response, keyPem);
+
+  const identity: AgentIdentity = {
+    state: {
+      serverId: response.serverId,
+      instanceId: response.instanceId,
+      controlPlaneSubject: response.controlPlaneSubject,
+      endpoint: options.endpoint,
+      joinedAt: new Date().toISOString(),
+    },
+    keyPem,
+    certificatePem: response.certificatePem,
+    caPem: response.caCertificatePem,
+  };
+  await options.store.save(identity);
+  const info = inspectCertificate(response.certificatePem);
+  log("info", "agent.joined", {
+    serverId: response.serverId,
+    instanceId: response.instanceId,
+    fingerprint: info.fingerprint,
+    notAfter: info.notAfter.toISOString(),
+  });
+  return identity;
+}

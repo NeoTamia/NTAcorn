@@ -1,15 +1,24 @@
-import type {
-  AgentHealth,
-  AgentLogsQuery,
-  CertificateCsrResponse,
-  CertificateProbeResult,
-  InstalledCertificate,
-  RemoveResourceBody,
-  RuntimeRefBody,
-  RuntimeStatus,
-  StartOperationBody,
-  StartOperationResult,
+import {
+  AcornError,
+  validateStartOperation,
+  type AgentHealth,
+  type AgentLogsQuery,
+  type CertificateCsrResponse,
+  type CertificateProbeResult,
+  type InstalledCertificate,
+  type RemoveResourceBody,
+  type RuntimeAdapter,
+  type RuntimeRefBody,
+  type RuntimeResourceRef,
+  type RuntimeStatus,
+  type StartOperationBody,
+  type StartOperationResult,
 } from "@neotamia/ntacorn-contracts";
+import type { CertificateProber } from "@neotamia/ntacorn-edge-caddy";
+import type { CertificateRenewal } from "./certificates";
+import type { NodeHealthProbe } from "./health";
+import type { OperationManager } from "./operations";
+import { sseResponse, type SseMessage } from "./sse";
 
 /**
  * What the routes of the agent delegate to (lot K). Errors are AcornError with a stable code, sent
@@ -31,4 +40,99 @@ export interface AgentService {
   probeCertificates(hosts: string[]): Promise<CertificateProbeResult[]>;
   createCsr(): Promise<CertificateCsrResponse>;
   installCertificate(certificatePem: string): Promise<InstalledCertificate>;
+}
+
+export interface AgentServiceDependencies {
+  serverId: string;
+  instanceId: string;
+  agentVersion: string;
+  edgeContainer: string;
+  runtime: RuntimeAdapter;
+  operations: OperationManager;
+  prober: CertificateProber;
+  renewal: CertificateRenewal;
+  nodeHealth: NodeHealthProbe;
+  /** notAfter of the certificate in use, which changes on renewal. */
+  certificateExpiresAt(): string;
+}
+
+/** The resource reference of a request body, without the fields of other payloads. */
+function refOf(input: RuntimeResourceRef): RuntimeResourceRef {
+  return {
+    instanceId: input.instanceId,
+    projectId: input.projectId,
+    environmentId: input.environmentId,
+    resourceId: input.resourceId,
+    ...(input.serverId === undefined ? {} : { serverId: input.serverId }),
+  };
+}
+
+export function createAgentService(dependencies: AgentServiceDependencies): AgentService {
+  const { runtime, operations, serverId, instanceId } = dependencies;
+
+  /** Refused before any stream starts, so that a bad reference answers a problem, not an event. */
+  function checkRef(ref: RuntimeResourceRef): RuntimeResourceRef {
+    if (ref.instanceId !== instanceId)
+      throw new AcornError("VALIDATION_ERROR", "The resource reference belongs to another NTAcorn instance");
+    if (ref.serverId !== undefined && ref.serverId !== serverId)
+      throw new AcornError("VALIDATION_ERROR", "The resource reference belongs to another server");
+    return refOf(ref);
+  }
+
+  return {
+    async health() {
+      const node = await dependencies.nodeHealth();
+      return {
+        ok: node.dockerReachable,
+        runtime: runtime.kind,
+        ...(node.dockerVersion ? { version: node.dockerVersion, dockerVersion: node.dockerVersion } : {}),
+        edge: { container: dependencies.edgeContainer, running: node.edgeRunning },
+        serverId,
+        agentVersion: dependencies.agentVersion,
+        certificateExpiresAt: dependencies.certificateExpiresAt(),
+      };
+    },
+
+    async startOperation(body) {
+      const issues = validateStartOperation(body);
+      if (issues.length > 0) throw new AcornError("VALIDATION_ERROR", issues[0]?.message ?? "Invalid operation");
+      return operations.start(body);
+    },
+
+    operationEvents(operationId, after, signal) {
+      const events = operations.events(operationId, after, signal);
+      return sseResponse(
+        (async function* (): AsyncGenerator<SseMessage> {
+          for await (const entry of events) yield { id: entry.seq, data: entry };
+        })(),
+        signal
+      );
+    },
+
+    cancelOperation: operationId => operations.cancel(operationId),
+    restart: ref => runtime.restart(checkRef(ref)),
+    stop: ref => runtime.stop(checkRef(ref)),
+    remove: body => runtime.remove(checkRef(body), { volumes: body.volumes }),
+    status: async ref => runtime.status(checkRef(ref)),
+
+    logs(query, signal) {
+      const ref = checkRef(query);
+      const lines = runtime.logs(ref, {
+        ...(query.follow === undefined ? {} : { follow: query.follow }),
+        ...(query.tail === undefined ? {} : { tail: query.tail }),
+        ...(query.since === undefined ? {} : { since: query.since }),
+        ...(query.service === undefined ? {} : { service: query.service }),
+      });
+      return sseResponse(
+        (async function* (): AsyncGenerator<SseMessage> {
+          for await (const line of lines) yield { data: line };
+        })(),
+        signal
+      );
+    },
+
+    probeCertificates: hosts => dependencies.prober.probe(hosts),
+    createCsr: () => dependencies.renewal.createCsr(),
+    installCertificate: certificatePem => dependencies.renewal.install(certificatePem),
+  };
 }
