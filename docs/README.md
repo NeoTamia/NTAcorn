@@ -308,16 +308,16 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     `agentSubject`, the transport defaults (`DEFAULT_HEARTBEAT_MS`, `JOIN_TOKEN_TTL_MS`...),
     `isOnServer`, `withServerLabels`, `withServerState`, `ServerJoinToken` and
     `DeploymentContext.server`.
-34. **The runtime does not filter on the server label yet** (I25): the LocalAgent labels what it
+34. **Resolved by lot K.** The runtime does not filter on the server label yet (I25): the LocalAgent labels what it
     applies, but `createDockerRuntime` has no server option, so its reconcile and removals still
     filter on the instance only. `packages/runtime/docker` has no owner in M2: lot K, its first user,
     should add an optional `serverId` option there, with the pilot's approval. The LocalAgent passes
     the reconcile state as lot J wrote it; networks recreated without the label still belong to the
     local server.
-35. **`serverId` on environments answers 501 for any server but the local one** until lot M: remote
+35. **Resolved by lot M.** `serverId` on environments answers 501 for any server but the local one until lot M: remote
     servers cannot be created yet. `Environment.serverId` is optional in the schema (additive) and
     always returned by the API.
-36. **`DeploymentContext.server` is declared, not filled**: platform hostnames are computed by the API
+36. **Resolved by lot M.** `DeploymentContext.server` is declared, not filled: platform hostnames are computed by the API
     when a resource gets exposed (`platformHost` in `control-plane/catalog.ts`), not by project-config.
     Lot M fills the field and uses `server.baseDomain` there (M2-F).
 37. **Repositories**: beyond the signatures, `joinTokens.issue` is implemented (a rotation revokes the
@@ -326,10 +326,47 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
 38. **The pipeline resolves the agent at the start of the build step**, after resolve (spec M2 4.2):
     an offline server fails there with `AGENT_UNREACHABLE`, after the control plane fetch. Image builds
     go through `agent.build` too.
-39. **API configuration not added**: `ACORN_LOCAL_AGENT`, `ACORN_CA_DIR`, `ACORN_PUBLIC_URL`,
+39. **Resolved by lot M.** API configuration not added: `ACORN_LOCAL_AGENT`, `ACORN_CA_DIR`, `ACORN_PUBLIC_URL`,
     `ACORN_AGENT_HEARTBEAT_MS` and `ACORN_AGENT_REATTACH_TIMEOUT` belong to lot M (`env.ts`,
     `.env.example`). The provisional registry ignores `ACORN_LOCAL_AGENT`.
 40. **Images**: `api` and `agent` share a `docker-runtime` stage; `api` gains openssl for the instance
     CA, and the dev image gains it for the transport tests. `apps/agent` has no `dev` script nor
     `nook.toml`: it needs a join and mTLS, so `bun run dev` is unchanged.
 41. **HTTP 502** (`AGENT_REJECTED`) joins the API's `ERROR_STATUSES` and route responses.
+
+### Found while merging the M2 lots (K, L, M, N)
+
+42. **Agent mTLS server on `node:https`** (lots K and L): `Bun.serve` verifies the client chain but
+    does not give the certificate to the handler, so the CN check of I23 is impossible there.
+    `serveMtls` (transport-mtls) wraps `node:https`, answers 403 `FORBIDDEN` on another CN and
+    streams SSE; `reload` serves certificate renewal. Clients use Bun's `fetch` through `mtlsFetch`.
+43. **SSE liveness**: the agent sends `: ping` every 15 s; `createRemoteAgent` reconnects with
+    `after=<seq>` after 60 s of silence (`streamIdleTimeoutMs`). An agent restart loses its in-memory
+    operations: a resume gets `OPERATION_NOT_FOUND`, mapped to `INTERRUPTED`.
+44. **Agent error mapping**: a problem document from the agent becomes `AGENT_REJECTED` with
+    `agentCode` in `details`; the `error` entry of an operation journal keeps its own code.
+45. **Renewal and `status` live on `RemoteAgent`**, not on the `AgentClient` port
+    (`createCertificateCsr`, `installCertificate`); the API types them as `RemoteAgentConnection`.
+    An additive optional pair on `AgentClient` can follow.
+46. **Join order**: the API checks the token, signs the CSR, then consumes the token atomically
+    (I22), so a transient 5xx leaves it usable for the agent's retry; a 401 stops the agent. A node
+    already registered may join again with a new token, which replaces the pin. The CSR CN is
+    `agent:<endpoint host>` (or `agent:joining`): the CA imposes `agentSubject(slug)`.
+47. **Certificate events**: the poll publishes the existing `certificate.status_changed`, only when
+    the stored status changes, not a new `certificate.updated`. The probe does not verify the chain on
+    purpose; another name gives `failed`, an aborted handshake `pending`.
+48. **Server lifecycle**: `removing` is never stored (removal is refused while environments use the
+    server, then the row goes at once). `ACORN_LOCAL_AGENT=false` moves the local server `offline`.
+    I20 also counts `queued` deployments.
+49. **Reconcile when a server comes back `online` is repair only** (`partial`): the worker runs at
+    that time and a deployment being applied would look orphaned. Orphans of a remote server are
+    removed at API start only.
+50. **Platform domains** follow `servers.baseDomain` when an environment moves to another server;
+    changing the base domain of a server or of the instance does not rename attached domains (as in M1).
+51. **`notBefore` is not backdated** in issued certificates: clock skew between nodes may reject a
+    fresh certificate. openssl 3.0 or later is required (keys go through stdin).
+52. **CLI and web**: `acorn domain list` stays per resource (no instance-wide route) and shows the
+    stored status (`valid`). The server views have their own Playwright config against fakes
+    (`apps/web/playwright.config.ts`, run in the Browser E2E job).
+53. **`database/errors.ts`** maps `ON DELETE RESTRICT` violations (`23001`) to a conflict, so
+    `projects.remove` and `servers.remove` no longer answer 500.
