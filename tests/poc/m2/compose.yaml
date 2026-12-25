@@ -1,6 +1,7 @@
 # Control plane services of the M2 acceptance run (tests/poc/m2.ts), in the Compose project
-# `ntacorn-m2` reserved to lot O: PostgreSQL, Redis and the edge of the `local` server. The API runs
-# on the host, as in the M1 acceptance. Loopback ports only (spec M2 6.4).
+# `ntacorn-m2` reserved to lot O: PostgreSQL and Redis. The API runs on the host, as in the M1
+# acceptance, and the edge of the `local` server is deploy/edge/compose.yaml as shipped, in its own
+# project (`ntacorn-m2-edge`). Loopback ports only (spec M2 6.4).
 name: ntacorn-m2
 
 services:
@@ -33,36 +34,5 @@ services:
       timeout: 5s
       retries: 30
 
-  # Edge of the local server: deploy/edge/compose.yaml with its own container name and platform
-  # network, so the run never shares the acorn-caddy or acorn-platform of a development stack.
-  acorn-caddy:
-    image: ${M2_CADDY_IMAGE:-ntacorn-m2/acorn-caddy:local}
-    container_name: ${M2_EDGE_CONTAINER:-acorn-caddy-m2}
-    ports:
-      - "127.0.0.1:${M2_EDGE_HTTP_PORT:-18564}:80"
-      - "127.0.0.1:${M2_EDGE_HTTPS_PORT:-18565}:443"
-    environment:
-      CADDY_DOCKER_POLLING_INTERVAL: 30s
-    labels:
-      re.neotamia.acorn.kind: edge
-    networks:
-      - platform
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
-      interval: 5s
-      timeout: 3s
-      start_period: 10s
-      retries: 6
-
-networks:
-  platform:
-    name: ${M2_PLATFORM_NETWORK:-acorn-platform-m2}
-
 volumes:
   postgres-data:
-  caddy-data:
-  caddy-config:

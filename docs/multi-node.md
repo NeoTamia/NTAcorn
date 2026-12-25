@@ -30,19 +30,30 @@ container, Git, curl, openssl, and these free loopback ports, each movable with 
 | 18564 | `M2_EDGE_HTTP_PORT`  | `acorn-caddy-m2`, edge of the local server      |
 | 18565 | `M2_EDGE_HTTPS_PORT` | same, HTTPS                                     |
 
-Nothing reads `.env` or `~/.acorn`. The run uses the Compose projects `ntacorn-m2` (control plane)
-and `ntacorn-m2-node2` (node 2), the edge container `acorn-caddy-m2` on the network
-`acorn-platform-m2`, and the images `ntacorn-m2/agent:local` and `ntacorn-m2/acorn-caddy:local`,
-built from the checkout (`M2_AGENT_IMAGE` and `M2_CADDY_IMAGE` reuse existing images instead).
-Criterion 9 then runs the M1 acceptance on the same ports, with the Compose projects
-`ntacorn-m2-poc` and `ntacorn-m2-edge`.
+Nothing reads `.env` or `~/.acorn`. The run uses the Compose projects `ntacorn-m2` (control plane,
+`M2_COMPOSE_PROJECT`), `ntacorn-m2-edge` (edge of the local server, `M2_EDGE_COMPOSE_PROJECT`) and
+`ntacorn-m2-node2` (node 2, `M2_NODE_COMPOSE_PROJECT`, container `M2_NODE_CONTAINER`), the edge
+container `acorn-caddy-m2` (`M2_EDGE_CONTAINER`) on the network `acorn-platform-m2`
+(`M2_PLATFORM_NETWORK`), and the images `<control plane project>/agent:local` and
+`<control plane project>/acorn-caddy:local`, built from the checkout (`M2_AGENT_IMAGE` and
+`M2_CADDY_IMAGE` reuse existing images instead). Criterion 9 then runs the M1 acceptance on the same
+ports, edge container, network and image, with the Compose projects `ntacorn-m2-poc` and
+`ntacorn-m2-edge`. Lot J2 ran it next to other runs on one daemon with:
+
+```bash
+M2_COMPOSE_PROJECT=ntacorn-j2 M2_NODE_COMPOSE_PROJECT=ntacorn-j2-node2 M2_NODE_CONTAINER=ntacorn-j2-node2 \
+M2_EDGE_CONTAINER=acorn-caddy-j2 M2_PLATFORM_NETWORK=acorn-platform-j2 \
+M2_POSTGRES_PORT=55650 M2_REDIS_PORT=56660 M2_API_PORT=18780 M2_AGENT_PORT=18781 \
+M2_NODE_HTTP_PORT=18782 M2_NODE_HTTPS_PORT=18783 M2_EDGE_HTTP_PORT=18784 M2_EDGE_HTTPS_PORT=18785 \
+bun run test:acceptance:m2
+```
 
 ### Layout
 
 ```text
 host Docker engine (server "local")              node 2: docker:29.10.1-dind, privileged
-  ntacorn-m2: postgres, redis,                     deploy/agent/compose.yaml (project ntacorn-agent)
-              acorn-caddy-m2 (acorn-platform-m2)     acorn-agent  <- image built from docker/Dockerfile
+  ntacorn-m2: postgres, redis                      deploy/agent/compose.yaml (project ntacorn-agent)
+  ntacorn-m2-edge: acorn-caddy-m2                    acorn-agent  <- image built from docker/Dockerfile
   API: bun apps/api/src/index.ts, 127.0.0.1:18560    acorn-caddy  <- image built from deploy/caddy
     |                                                 own images, containers, networks, volumes
     `-- mTLS --> https://127.0.0.1:18561 ---------> 7443
@@ -53,8 +64,10 @@ host Docker engine (server "local")              node 2: docker:29.10.1-dind, pr
 
 1. compiles the CLI and runs it with its own `HOME`; builds the `agent` target of
    `docker/Dockerfile` and the `acorn-caddy` image;
-2. starts PostgreSQL, Redis and `acorn-caddy-m2` ([`tests/poc/m2/compose.yaml`](../tests/poc/m2/compose.yaml)),
-   then node 2 ([`tests/poc/m2/node2.compose.yaml`](../tests/poc/m2/node2.compose.yaml)): a
+2. starts PostgreSQL and Redis ([`tests/poc/m2/compose.yaml`](../tests/poc/m2/compose.yaml)), the
+   edge of the local server from [`deploy/edge/compose.yaml`](../deploy/edge/compose.yaml) as
+   shipped, with its container, ports and platform network moved (`ACORN_EDGE_*`,
+   `ACORN_PLATFORM_NETWORK`), then node 2 ([`tests/poc/m2/node2.compose.yaml`](../tests/poc/m2/node2.compose.yaml)): a
    `docker:<pinned version>-dind` container whose engine also listens on a socket in a temporary
    directory of the host, owned by the host user's group, so the script can observe the node with
    `docker -H unix://...` and load the two images and whoami into it;
@@ -62,12 +75,12 @@ host Docker engine (server "local")              node 2: docker:29.10.1-dind, pr
    run's directory, `ACORN_PUBLIC_URL` on the relay, a 5 s heartbeat so criterion 5 does not wait);
 4. replays the criteria below through the CLI, then removes what it created: node 2 and its
    anonymous `/var/lib/docker` volume (which holds every remote object), the objects labelled with
-   the run's instance id on the host, both Compose projects with their volumes, the two images and
-   the temporary directory.
+   the run's instance id on the host, the three Compose projects with their volumes, the two images
+   and the temporary directory.
 
 **Why the agent image runs inside node 2**, rather than `bun apps/agent` on the host pointed at the
-node's socket: it is what an operator runs. The run then covers the `agent` image (Debian Docker
-CLI, Compose and Buildx against a newer engine, openssl, the `bun` user in the socket's group, no
+node's socket: it is what an operator runs. The run then covers the `agent` image (Docker CLI, Compose and Buildx
+from Docker's APT repository against a newer engine, openssl, the `bun` user in the socket's group, no
 SSH), `deploy/agent/compose.yaml` as shipped (only the test-only `file://` clone is added by
 [`agent.override.yaml`](../tests/poc/m2/agent.override.yaml)), and a node that shares nothing with
 the control plane: the Dockerfile build, the certificate probe of the node's edge and the clone all
@@ -90,17 +103,17 @@ and `M1 acceptance` jobs are criterion 9.
 
 ## The criteria and how they are verified
 
-| #   | Criterion (spec M2 6.5)                                                                    | What the script does and checks                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | `acorn server add node-2` gives a one-time token, the agent joins, `server list` online    | `acorn server add node-2 --base-domain node-2.ntacorn.localhost` (`pending`, token never printed); `deploy/agent/compose.yaml` started in node 2 with the values of the join command; `acorn server list` shows `online`, the agent and Docker versions, the certificate expiry and the pinned fingerprint; `openssl version` in `acorn-agent` is 3.0 or later; a second agent started with the same token exits on `JOIN_TOKEN_INVALID` |
-| 2   | mTLS: a direct call without a client certificate or with one of another CA is refused      | `curl` to `https://127.0.0.1:18561/v1/health`, verified against the instance CA: refused during the handshake without a client certificate, and with a certificate of another CA carrying the control plane's CN. Controls: the instance CA with another CN gets 403 (I23), with `control-plane:<instanceId>` 200. No `ssh`, `sshd`, `scp` or `sftp` in the agent image, no `sshd` on node 2, which publishes only 7443, 80 and 443      |
-| 3   | `env create staging --server node-2`: `web` and `api` (built on node 2) over HTTPS         | `production` keeps a whoami on the local server. On `staging`: `web` (`traefik/whoami`) and `api` (sample app from Git, Dockerfile) deploy with `--wait`; the `acorn.local/...` image exists on node 2 and not on the host; the `paas.yaml` health check applies; both platform hostnames answer through node 2's edge, checked against its internal CA; no container or image of `staging` on the host engine                           |
-| 4   | Logs, restart, stop and delete work remotely; delete keeps `retain` volumes                | `acorn logs <api deployment> --stream build` shows the build on the node; `acorn logs ... --follow --stream runtime` streams the app's start line; a `box` resource with `keep:/data:retain` and `scratch:/cache:delete` is restarted (new start time), stopped (container stopped, resource `stopped`) and deleted (no container left, only the `keep` volume on node 2)                                                                |
-| 5   | Agent stopped: `offline` within 60 s, deploys fail at once; restarted: `online`, edge back | `docker stop acorn-agent` in node 2; `acorn server list` shows `offline` (measured); `acorn deploy web --wait` on `staging` fails with `AGENT_UNREACHABLE` within seconds; the node's edge is detached from the staging network by hand; `docker start acorn-agent`: `online` again, the agent logs `agent.identity_loaded` and no join, and the reconcile reattaches the edge                                                           |
-| 6   | Reconcile at API start: active projects of both servers intact, orphans removed            | A container labelled as an orphan Compose project of the instance is started by hand on each engine (with the server label of that engine, I25); the API is restarted; both orphans disappear, every other container of the instance keeps its id on both engines, and both edges still serve their hostnames                                                                                                                            |
-| 7   | `acorn domain list` shows `valid`, with the issuer and the expiry                          | On `web` and `api` of `staging` (probed by the agent on node 2) and `web` of `production` (probed by the API through `ACORN_EDGE_PROBE_ADDRESS`), every domain reaches the stored status `valid` (probe `active`, deviation 29), with the issuer of Caddy's internal CA and `notAfter`                                                                                                                                                   |
-| 8   | I20 and I21 are refused with their codes                                                   | `acorn env update staging --server local` gives `ENVIRONMENT_HAS_DEPLOYMENTS`; `acorn project update --network-scope project` on `shop` (environments on two servers) gives `NETWORK_SCOPE_SPANS_SERVERS`, and so does moving an environment of a project already in scope `project` to `node-2`                                                                                                                                         |
-| 9   | Non-regression                                                                             | `bun run test:acceptance` (M1) on the same ports, including its own `bun run check` and integration tests; skipped by `--skip-checks`                                                                                                                                                                                                                                                                                                    |
+| #   | Criterion (spec M2 6.5)                                                                    | What the script does and checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `acorn server add node-2` gives a one-time token, the agent joins, `server list` online    | `acorn server add node-2 --base-domain node-2.ntacorn.localhost` (`pending`, token never printed); `deploy/agent/compose.yaml` started in node 2 with the values of the join command, the token in a file (`ACORN_JOIN_TOKEN_FILE`, absent from `docker inspect`); `acorn server list` shows `online`, the agent and Docker versions, the certificate expiry and the pinned fingerprint; `openssl version` in `acorn-agent` is 3.0 or later, and the Docker CLI, Compose and Buildx versions are reported; a second agent started with the same token exits on `JOIN_TOKEN_INVALID` |
+| 2   | mTLS: a direct call without a client certificate or with one of another CA is refused      | `curl` to `https://127.0.0.1:18561/v1/health`, verified against the instance CA: refused during the handshake without a client certificate, and with a certificate of another CA carrying the control plane's CN. Controls: the instance CA with another CN gets 403 (I23), with `control-plane:<instanceId>` 200. No `ssh`, `sshd`, `scp` or `sftp` in the agent image, no `sshd` on node 2, which publishes only 7443, 80 and 443                                                                                                                                                 |
+| 3   | `env create staging --server node-2`: `web` and `api` (built on node 2) over HTTPS         | `production` keeps a whoami on the local server. On `staging`: `web` (`traefik/whoami`) and `api` (sample app from Git, Dockerfile) deploy with `--wait`; the `acorn.local/...` image exists on node 2 and not on the host; the `paas.yaml` health check applies; both platform hostnames answer through node 2's edge, checked against its internal CA; no container or image of `staging` on the host engine                                                                                                                                                                      |
+| 4   | Logs, restart, stop and delete work remotely; delete keeps `retain` volumes                | `acorn logs <api deployment> --stream build` shows the build on the node; `acorn logs ... --follow --stream runtime` streams the app's start line; a `box` resource with `keep:/data:retain` and `scratch:/cache:delete` is restarted (new start time), stopped (container stopped, resource `stopped`) and deleted (no container left, only the `keep` volume on node 2)                                                                                                                                                                                                           |
+| 5   | Agent stopped: `offline` within 60 s, deploys fail at once; restarted: `online`, edge back | `docker stop acorn-agent` in node 2; `acorn server list` shows `offline` (measured); `acorn deploy web --wait` on `staging` fails with `AGENT_UNREACHABLE` within seconds; the node's edge is detached from the staging network by hand; `docker start acorn-agent`: `online` again, the agent logs `agent.identity_loaded` and no join, and the reconcile reattaches the edge                                                                                                                                                                                                      |
+| 6   | Reconcile at API start: active projects of both servers intact, orphans removed            | A container labelled as an orphan Compose project of the instance is started by hand on each engine (with the server label of that engine, I25); the API is restarted; both orphans disappear, every other container of the instance keeps its id on both engines, and both edges still serve their hostnames                                                                                                                                                                                                                                                                       |
+| 7   | `acorn domain list` shows `valid`, with the issuer and the expiry                          | On `web` and `api` of `staging` (probed by the agent on node 2) and `web` of `production` (probed by the API through `ACORN_EDGE_PROBE_ADDRESS`), every domain reaches the stored status `valid` (probe `active`, deviation 29), with the issuer of Caddy's internal CA and `notAfter`                                                                                                                                                                                                                                                                                              |
+| 8   | I20 and I21 are refused with their codes                                                   | `acorn env update staging --server local` gives `ENVIRONMENT_HAS_DEPLOYMENTS`; `acorn project update --network-scope project` on `shop` (environments on two servers) gives `NETWORK_SCOPE_SPANS_SERVERS`, and so does moving an environment of a project already in scope `project` to `node-2`                                                                                                                                                                                                                                                                                    |
+| 9   | Non-regression                                                                             | `bun run test:acceptance` (M1) on the same ports, including its own `bun run check` and integration tests; skipped by `--skip-checks`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ## A real second host
 

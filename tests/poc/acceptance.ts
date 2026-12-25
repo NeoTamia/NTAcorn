@@ -51,6 +51,8 @@ const REDIS_PORT = env.POC_REDIS_PORT ?? "56390";
 const API_PORT = env.POC_API_PORT ?? "18495";
 const EDGE_CONTAINER = env.ACORN_EDGE_CONTAINER ?? "acorn-caddy";
 const EDGE_HTTPS_PORT = env.ACORN_EDGE_HTTPS_PORT ?? "18444";
+/** Network of deploy/edge/compose.yaml, which reads the same variable. */
+const PLATFORM_NETWORK = env.ACORN_PLATFORM_NETWORK ?? "acorn-platform";
 // Compose projects of the run: overridable so that parallel runs on one daemon never share one.
 const POC_PROJECT = env.POC_COMPOSE_PROJECT ?? "ntacorn-poc";
 const EDGE_PROJECT = env.POC_EDGE_COMPOSE_PROJECT ?? "ntacorn-edge";
@@ -257,7 +259,7 @@ async function criteria(): Promise<void> {
     check(state === "running" && health === "healthy", `${EDGE_CONTAINER} is ${state}/${health}`);
     edgeAtStart = await edgeState();
     evidence.push(`${EDGE_CONTAINER}: ${state}, ${health}, image ${image}, started ${edgeAtStart.startedAt}`);
-    check((await edgeNetworks()).includes("acorn-platform"), `${EDGE_CONTAINER} is not on acorn-platform`);
+    check((await edgeNetworks()).includes(PLATFORM_NETWORK), `${EDGE_CONTAINER} is not on ${PLATFORM_NETWORK}`);
     evidence.push(`API ready on ${apiUrl}, instance ${instanceId}, Docker socket /var/run/docker.sock`);
     await acorn("login", "--url", apiUrl, "--token-file", tokenFile);
     evidence.push("acorn login accepted the administrator token");
