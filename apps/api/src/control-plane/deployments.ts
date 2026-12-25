@@ -77,6 +77,12 @@ export function createDeploymentService(dependencies: ControlPlaneDependencies, 
       const sourceRef = sourceRefOf(resource, input.ref);
       return enqueue(resource, { trigger: input.trigger ?? "api", triggeredBy: principal.subject, sourceRef });
     },
+    /** A deployment the platform asks for (a Git trigger, M3), with its own trigger and source. */
+    async queue(resourceId: string, input: Omit<EnqueueDeploymentInput, "resourceId">) {
+      const resource = await find.resource(resourceId);
+      ensureActive(resource, "resource");
+      return enqueue(resource, input);
+    },
     async list(resourceId: string) {
       await find.resource(resourceId);
       return { items: (await repositories.deployments.listByResource(resourceId)).map(toDeployment) };

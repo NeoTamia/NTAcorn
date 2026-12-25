@@ -1,5 +1,4 @@
 import {
-  AcornError,
   WEBHOOK_DELIVERY_RETENTION_MS,
   type CreateDeployTrigger,
   type DeployTrigger,
@@ -23,11 +22,23 @@ import { eq, lt, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import { webhookDeliveries } from "../schema";
 import type { SecretCipher } from "./cipher";
+import {
+  createExternalDeploymentRepository,
+  createPendingTriggerRepository,
+  createPreviewPolicyRepository,
+} from "./git-gates";
+import {
+  createDeployTriggerRepository,
+  createGitAppRepository,
+  createGitInstallationRepository,
+  createRepositoryLinkRepository,
+} from "./git-links";
 
-// Repositories of the Git integration (spec M3 2). The foundation S5 implements webhookDeliveries
-// (I31); lot Q implements the others behind these signatures. Secret columns are encrypted with the
-// instance cipher (Q8, M3-C) and `gitSecretContext` as associated data: a ciphertext copied to
-// another row or column no longer decrypts.
+// Repositories of the Git integration (spec M3 2): the App and its installations, repository links
+// and triggers (git-links.ts), preview policies, pending triggers and provider deployments
+// (git-gates.ts), webhook deliveries (I31, below). Secret columns are encrypted with the instance
+// cipher (Q8, M3-C) and `gitSecretContext` as associated data: a ciphertext copied to another row or
+// column no longer decrypts.
 
 /** Associated data of a secret column of the Git tables, for SecretCipher.encrypt and decrypt. */
 export const gitSecretContext = (
@@ -219,21 +230,6 @@ export function createWebhookDeliveryRepository(db: Database): WebhookDeliveryRe
   };
 }
 
-/**
- * A repository whose every method throws NOT_IMPLEMENTED, until lot Q implements it. The proxy
- * keeps the skeleton short and typed by its interface.
- */
-function notImplemented<T extends object>(name: string): T {
-  return new Proxy({} as T, {
-    get(_target, method) {
-      if (typeof method !== "string" || method === "then") return undefined;
-      return async () => {
-        throw new AcornError("NOT_IMPLEMENTED", `${name}.${method} is not implemented yet`);
-      };
-    },
-  });
-}
-
 export interface GitRepositories {
   gitApps: GitAppRepository;
   gitInstallations: GitInstallationRepository;
@@ -245,15 +241,15 @@ export interface GitRepositories {
   webhookDeliveries: WebhookDeliveryRepository;
 }
 
-export function createGitRepositories(db: Database, _cipher: SecretCipher | undefined): GitRepositories {
+export function createGitRepositories(db: Database, cipher: SecretCipher | undefined): GitRepositories {
   return {
-    gitApps: notImplemented<GitAppRepository>("gitApps"),
-    gitInstallations: notImplemented<GitInstallationRepository>("gitInstallations"),
-    repositoryLinks: notImplemented<RepositoryLinkRepository>("repositoryLinks"),
-    deployTriggers: notImplemented<DeployTriggerRepository>("deployTriggers"),
-    previewPolicies: notImplemented<PreviewPolicyRepository>("previewPolicies"),
-    pendingTriggers: notImplemented<PendingTriggerRepository>("pendingTriggers"),
-    externalDeployments: notImplemented<ExternalDeploymentRepository>("externalDeployments"),
+    gitApps: createGitAppRepository(db, cipher),
+    gitInstallations: createGitInstallationRepository(db),
+    repositoryLinks: createRepositoryLinkRepository(db),
+    deployTriggers: createDeployTriggerRepository(db),
+    previewPolicies: createPreviewPolicyRepository(db, cipher),
+    pendingTriggers: createPendingTriggerRepository(db),
+    externalDeployments: createExternalDeploymentRepository(db),
     webhookDeliveries: createWebhookDeliveryRepository(db),
   };
 }

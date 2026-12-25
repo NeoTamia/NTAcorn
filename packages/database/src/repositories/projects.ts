@@ -18,7 +18,7 @@ import {
   type ProjectDefaults,
   platformHostname,
 } from "@neotamia/ntacorn-contracts";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lte, ne, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import { fromJsonb, toJsonb } from "../json";
 import {
@@ -355,6 +355,92 @@ export function createEnvironmentRepository(db: Database): EnvironmentRepository
         () => db.delete(environments).where(eq(environments.id, environmentId)).returning({ id: environments.id })
       );
       return rows.length > 0;
+    },
+    async findBySlug(projectId, slug) {
+      const [row] = await db
+        .select()
+        .from(environments)
+        .where(and(eq(environments.projectId, projectId), eq(environments.slug, slug)))
+        .limit(1);
+      return row ? toEnvironment(row) : null;
+    },
+    async createPreview(projectId, input) {
+      const defaults = toJsonb(EnvironmentDefaultsSchema, input.defaults ?? {}, "defaults");
+      const preview = toJsonb(PreviewInfoSchema, input.preview, "preview");
+      const row = await guarded(
+        {
+          environments_project_slug_key: ["SLUG_TAKEN", `The environment slug "${input.slug}" is already used`],
+          environments_project_id_projects_id_fkey: ["PROJECT_NOT_FOUND", `Project ${projectId} not found`],
+          [SERVER_FK]: ["SERVER_NOT_FOUND", `Server ${input.serverId} not found`],
+        },
+        () =>
+          db.transaction(async tx => {
+            // Under the project lock, two pull requests opened together cannot both take the last slot.
+            const project = await lockProject(tx, projectId);
+            if (!project) throw new AcornError("PROJECT_NOT_FOUND", `Project ${projectId} not found`);
+            const [count] = await tx
+              .select({ previews: sql<number>`count(*)::int` })
+              .from(environments)
+              .where(and(eq(environments.projectId, projectId), eq(environments.kind, "preview")));
+            if ((count?.previews ?? 0) >= input.maxConcurrent)
+              throw new AcornError(
+                "PREVIEW_LIMIT_REACHED",
+                `The project already has ${input.maxConcurrent} preview environments`
+              );
+            await ensureOneServer(tx, project, input.serverId);
+            const [inserted] = await tx
+              .insert(environments)
+              .values({
+                id: Bun.randomUUIDv7(),
+                projectId,
+                slug: input.slug,
+                name: input.name,
+                kind: "preview",
+                defaults,
+                preview,
+                expiresAt: input.expiresAt,
+                serverId: input.serverId,
+              })
+              .returning();
+            return inserted;
+          })
+      );
+      if (!row) throw new AcornError("INTERNAL_ERROR", "Environment insert returned no row");
+      return toEnvironment(row);
+    },
+    async touchPreview(environmentId, input) {
+      const [row] = await db
+        .update(environments)
+        .set({
+          preview: toJsonb(PreviewInfoSchema, input.preview, "preview"),
+          expiresAt: input.expiresAt,
+          updatedAt: sql`now()`,
+        })
+        .where(and(eq(environments.id, environmentId), eq(environments.kind, "preview")))
+        .returning();
+      return row ? toEnvironment(row) : null;
+    },
+    async listPreviews(projectId) {
+      const rows = await db
+        .select()
+        .from(environments)
+        .where(and(eq(environments.projectId, projectId), eq(environments.kind, "preview")))
+        .orderBy(asc(environments.createdAt), asc(environments.id));
+      return rows.map(toEnvironment);
+    },
+    async listExpiredPreviews(now) {
+      const rows = await db
+        .select()
+        .from(environments)
+        .where(
+          and(
+            eq(environments.kind, "preview"),
+            eq(environments.status, "active"),
+            lte(environments.expiresAt, now ?? sql`now()`)
+          )
+        )
+        .orderBy(asc(environments.expiresAt), asc(environments.id));
+      return rows.map(toEnvironment);
     },
     async assignServer(environmentId, serverId) {
       return guarded(

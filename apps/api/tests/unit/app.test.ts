@@ -4,7 +4,6 @@ import { createFakeAgentRegistry, createFakeCertificateAuthority } from "@neotam
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import type { ControlPlane } from "@/control-plane";
-import { createGitService } from "@/control-plane/git";
 import { createServerService } from "@/control-plane/servers";
 import { ERROR_STATUSES } from "@/problem";
 
@@ -21,6 +20,8 @@ const PROJECT = {
 
 /** Webhook requests the Git service received, raw. */
 const webhooks: { event: string | null; body: string }[] = [];
+/** Variable scopes the catalog was asked for. */
+const variableScopes: unknown[] = [];
 
 /** Only what these tests reach; anything else fails loudly. */
 const controlPlane = {
@@ -28,6 +29,10 @@ const controlPlane = {
     async createProject(input: { slug: string }) {
       if (input.slug === "taken") throw new AcornError("SLUG_TAKEN", 'The project slug "taken" is already used');
       return PROJECT;
+    },
+    async listVariables(scope: unknown) {
+      variableScopes.push(scope);
+      return { items: [] };
     },
   },
   // The server service on repositories that know no server and no token.
@@ -40,9 +45,15 @@ const controlPlane = {
     certificateAuthority: createFakeCertificateAuthority(),
     log: () => undefined,
   } as never),
-  // The 501 skeleton of the M3 foundation, except the webhook, which records what it receives.
+  // The Git service as far as the routes reach it; the webhook records what it receives.
   git: {
-    ...createGitService({} as never),
+    previews: async () => ({ items: [] }),
+    createTrigger: async () => {
+      throw new AcornError("RESOURCE_NOT_FOUND", "Resource not found");
+    },
+    completeAppManifest: async () => {
+      throw new AcornError("UNAUTHORIZED", "The manifest state is unknown, expired or already used");
+    },
     async receiveWebhook(request: { headers: Headers; body: Uint8Array }) {
       webhooks.push({ event: request.headers.get("x-github-event"), body: new TextDecoder().decode(request.body) });
       return { status: "accepted" as const };
@@ -202,14 +213,15 @@ describe("API v1", () => {
     expect(webhooks.at(-1)).toEqual({ event: "ping", body });
   });
 
-  test("the M3 routes are guarded, validated, and answer 501 until lot Q", async () => {
+  test("the M3 routes are guarded and validated; the callback and the profile reach the services", async () => {
     const project = "0194d2f0-0000-7000-8000-000000000001";
     expect(await problemFor(new Request(`http://localhost/api/v1/projects/${project}/previews`))).toMatchObject({
       status: 401,
     });
-    expect(
-      await problemFor(new Request(`http://localhost/api/v1/projects/${project}/previews`, { headers: authorized }))
-    ).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
+    const previews = await app().handle(
+      new Request(`http://localhost/api/v1/projects/${project}/previews`, { headers: authorized })
+    );
+    expect(await previews.json()).toEqual({ items: [] });
     const trigger = (body: unknown) =>
       new Request(`http://localhost/api/v1/resources/${project}/triggers`, {
         method: "POST",
@@ -217,13 +229,20 @@ describe("API v1", () => {
         body: JSON.stringify(body),
       });
     expect(await problemFor(trigger({ kind: "commit", pattern: "main" }))).toMatchObject({ status: 422 });
-    expect(await problemFor(trigger({ kind: "branch", pattern: "main" }))).toMatchObject({ status: 501 });
-    // The manifest callback is reached by a browser, without the admin token.
+    expect(await problemFor(trigger({ kind: "branch", pattern: "main" }))).toMatchObject({
+      status: 404,
+      body: { code: "RESOURCE_NOT_FOUND" },
+    });
+    // The manifest callback is reached by a browser, without the admin token: the state decides.
     expect(
       await problemFor(new Request("http://localhost/api/v1/git/github/app/callback?code=c&state=s"))
-    ).toMatchObject({ status: 501 });
+    ).toMatchObject({ status: 401, body: { code: "UNAUTHORIZED" } });
     const variables = `http://localhost/api/v1/environments/${project}/variables?profile=preview`;
-    expect(await problemFor(new Request(variables, { headers: authorized }))).toMatchObject({ status: 501 });
+    expect((await app().handle(new Request(variables, { headers: authorized }))).status).toBe(200);
+    expect(variableScopes.at(-1)).toEqual({ environmentId: project, profile: "preview" });
+    expect(
+      (await problemFor(new Request(`${variables.replace("preview", "staging")}`, { headers: authorized }))).status
+    ).toBe(422);
   });
 
   test("an authenticator without a configured token refuses everything", async () => {

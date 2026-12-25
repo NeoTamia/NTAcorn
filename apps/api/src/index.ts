@@ -14,6 +14,9 @@ import { createStaticTokenAuthenticator } from "./auth/static-token";
 import { bootstrap } from "./bootstrap";
 import { createControlPlane, createDeploymentContextPort } from "./control-plane";
 import { loadApiEnv } from "./env";
+import { createRedisGitEventQueue } from "./git/queue";
+import { createMemoryManifestStateStore, createRedisManifestStateStore } from "./git/states";
+import { createGitWorker, type GitWorker } from "./git/worker";
 import { errorFields, log } from "./logger";
 import { createLocalCancellationChannel, createRedisCancellationChannel } from "./worker/cancellation";
 import { createRedisDeploymentQueue } from "./worker/redis-queue";
@@ -55,6 +58,13 @@ const platform = bootstrap({
   caDir: env.caDir,
   reattachTimeoutMs: env.reattachTimeoutMs,
   edgeProbeAddress: env.edgeProbeAddress,
+  git: {
+    credentials: () => repositories.gitApps.credentials("github"),
+    externalDeployments: repositories.externalDeployments,
+    links: repositories.repositoryLinks,
+    apiUrl: env.githubApiUrl,
+    webUrl: env.githubWebUrl,
+  },
 });
 if (!env.localAgent) log("warn", "agent.local_disabled");
 await syncLocalServer(repositories.servers, env.localAgent);
@@ -74,6 +84,9 @@ const supervisor = createServerSupervisor({
 const queue = env.redisUrl ? createRedisDeploymentQueue(env.redisUrl) : undefined;
 const cancellations = env.redisUrl ? createRedisCancellationChannel(env.redisUrl) : createLocalCancellationChannel();
 if (!queue) log("warn", "queue.disabled");
+// M3: webhooks go through their own Redis list; the manifest states live in Redis, else in memory.
+const gitEvents = env.redisUrl ? createRedisGitEventQueue(env.redisUrl) : undefined;
+const manifestStates = env.redisUrl ? createRedisManifestStateStore(env.redisUrl) : createMemoryManifestStateStore();
 
 const controlPlane = createControlPlane({
   repositories,
@@ -89,6 +102,14 @@ const controlPlane = createControlPlane({
   stateDir: env.stateDir,
   bus: platform.bus,
   log,
+  git: {
+    provider: platform.git.provider,
+    reporter: platform.git.reporter,
+    setup: platform.git.setup,
+    events: gitEvents,
+    states: manifestStates,
+    webUrl: env.githubWebUrl,
+  },
 });
 
 const app = createApp({
@@ -106,6 +127,7 @@ const app = createApp({
 });
 
 let worker: DeploymentWorker | undefined;
+let gitWorker: GitWorker | undefined;
 const starting = new AbortController();
 let stopping = false;
 // Registered before the start-up reconcile, which may take a while: a signal stops it too.
@@ -135,6 +157,20 @@ try {
     });
     await worker.start();
   }
+  // Webhooks, the CI poll and the preview sweeper: once deployments can be taken.
+  if (gitEvents && !stopping) {
+    const engine = controlPlane.git.engine;
+    gitWorker = createGitWorker({
+      queue: gitEvents,
+      handle: event => engine.handle(event),
+      pollCi: () => engine.pollCi(),
+      sweepPreviews: () => controlPlane.previews.sweep(),
+      purgeDeliveries: () => repositories.webhookDeliveries.purge(),
+      sweepMs: env.previewSweepMs,
+      log,
+    });
+    gitWorker.start();
+  }
   // Heartbeat, certificate probes and renewal: after the start-up reconcile, like the worker.
   if (!stopping) supervisor.start();
 } catch (error) {
@@ -152,8 +188,13 @@ async function shutdown(): Promise<void> {
   try {
     await app.stop();
     await supervisor.stop();
+    await gitWorker?.stop();
     await worker?.stop({ timeoutMs: 15_000 });
+    await controlPlane.idle();
+    controlPlane.close();
     queue?.close();
+    gitEvents?.close();
+    manifestStates.close();
     cancellations.close();
     await client.end({ timeout: 5 });
     log("info", "server.stopped");

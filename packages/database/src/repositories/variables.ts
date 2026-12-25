@@ -105,17 +105,46 @@ export function createVariableRepository(db: Database, cipher: SecretCipher | un
           and(
             eq(variables.environmentId, scope.environmentId),
             or(isNull(variables.resourceId), eq(variables.resourceId, scope.resourceId)),
-            // The `preview` profile over `default` in preview environments is lot Q's (NTA-25).
-            eq(variables.profile, "default")
+            scope.preview ? undefined : eq(variables.profile, "default")
           )
         )
         .orderBy(asc(variables.key));
-      return rows.map((row): ConfigVariable => ({
+      // NTA-25: in a preview environment the `preview` profile applies over `default`, level by level.
+      const chosen = new Map<string, VariableRow>();
+      for (const row of rows) {
+        const slot = `${row.resourceId ? "resource" : "environment"}/${row.key}`;
+        const current = chosen.get(slot);
+        if (!current || (current.profile === "default" && row.profile === "preview")) chosen.set(slot, row);
+      }
+      return [...chosen.values()].map((row): ConfigVariable => ({
         key: row.key,
         value: row.isSecret ? decrypt(cipher, row) : row.value,
         isSecret: row.isSecret,
         level: row.resourceId ? "resource" : "environment",
       }));
+    },
+    async copy(from, to) {
+      const rows = await db.select().from(variables).where(scopeFilter(from)).orderBy(asc(variables.key));
+      const copies = rows.map(row => {
+        const target = {
+          id: Bun.randomUUIDv7(),
+          environmentId: to.environmentId,
+          resourceId: to.resourceId ?? null,
+          profile: to.profile ?? "default",
+          key: row.key,
+          isSecret: row.isSecret,
+        };
+        if (!row.isSecret) return { ...target, value: row.value };
+        // The associated data names the scope: a secret is encrypted again for its new one.
+        if (!cipher)
+          throw new AcornError("UNSUPPORTED", "Secret variables need an instance key (ACORN_SECRET_KEY_FILE)");
+        return { ...target, value: cipher.encrypt(decrypt(cipher, row), secretContext(target)) };
+      });
+      await db.transaction(async tx => {
+        await tx.delete(variables).where(scopeFilter(to));
+        if (copies.length > 0) await tx.insert(variables).values(copies);
+      });
+      return copies.length;
     },
   };
 }

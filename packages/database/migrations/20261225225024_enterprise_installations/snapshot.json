@@ -1,0 +1,38 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "757e0ed9-47cf-4287-bf2c-b4092de58909",
+  "prevIds": [
+    "6abf58f2-1edf-488b-b384-5eb1f302298a"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "git_installations"
+      ],
+      "writes": [
+        "s|ck|public.git_installations.git_installations_account_type_valid"
+      ],
+      "reads": [
+        "n|tbl|public.git_installations",
+        "n|sch|public",
+        "n|col|public.git_installations.account_type",
+        "e|col|public.git_installations.account_type"
+      ],
+      "sqlHash": "e29eabb99bf5442e"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"git_installations\",\"git_installations_account_type_valid\"]",
+      "set": {
+        "value": "\"account_type\" in ('User', 'Organization', 'Enterprise')"
+      }
+    }
+  ]
+}
