@@ -2,9 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { eq } from "drizzle-orm";
 import { createDeploymentStore } from "@/repositories/deployments";
 import { createDeploymentHistoryRepository } from "@/repositories/history";
-import { resources } from "@/schema";
+import { environments, resources, servers } from "@/schema";
 import { createTestDatabase, resetTestDatabase } from "@neotamia/ntacorn-database/test-support";
-import { runtimeProjectName, type DeploymentSpec, type DeploymentStore } from "@neotamia/ntacorn-contracts";
+import {
+  LOCAL_SERVER_ID,
+  runtimeProjectName,
+  type DeploymentSpec,
+  type DeploymentStore,
+} from "@neotamia/ntacorn-contracts";
 import { seedResource } from "./fixtures";
 
 // Desired runtime state read at start (NTA-82): which deployments the node should keep running.
@@ -129,5 +134,27 @@ describe("desiredRuntimeState (NTA-82)", () => {
     expect(read.skipped).toEqual([{ deploymentId: foreign.id, reason: "other_instance" }]);
     expect(read.state.partial).toBe(true);
     expect(read.state.deployments).toHaveLength(1);
+  });
+});
+
+describe("desiredRuntimeState per server (M2)", () => {
+  test("keeps only the deployments of the environments on the server, and names it", async () => {
+    const local = await seedResource(database.db);
+    const remote = await seedResource(database.db);
+    const serverId = Bun.randomUUIDv7();
+    await database.db.insert(servers).values({ id: serverId, slug: "node-2", name: "Node 2", kind: "remote" });
+    await database.db.update(environments).set({ serverId }).where(eq(environments.id, remote.environmentId));
+    const onLocal = await deployment(local, "active");
+    const onRemote = await deployment(remote, "active");
+
+    const read = await history.desiredRuntimeState(INSTANCE, { serverId });
+    expect(read.state.serverId).toBe(serverId);
+    expect(read.state.deployments.map(entry => entry.deploymentId)).toEqual([onRemote.id]);
+    const own = await history.desiredRuntimeState(INSTANCE, { serverId: LOCAL_SERVER_ID });
+    expect(own.state.deployments.map(entry => entry.deploymentId)).toEqual([onLocal.id]);
+    // Without a server, every deployment of the instance, as before M2.
+    const all = await history.desiredRuntimeState(INSTANCE);
+    expect(all.state.deployments).toHaveLength(2);
+    expect(all.state).not.toHaveProperty("serverId");
   });
 });

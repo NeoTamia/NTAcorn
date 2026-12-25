@@ -57,17 +57,25 @@ export interface ProjectRepository {
 }
 
 export interface EnvironmentRepository {
+  /**
+   * `input.serverId` (default the local server) must name a server that is not being removed
+   * (SERVER_NOT_FOUND otherwise) and keep a `project` network scope on one server (I21).
+   */
   create(projectId: string, input: CreateEnvironment): Promise<Environment>;
   listByProject(projectId: string): Promise<Environment[]>;
+  /** Environments of a server (M2), by project then creation. */
+  listByServer(serverId: string): Promise<Environment[]>;
   findById(environmentId: string): Promise<Environment | null>;
   update(environmentId: string, input: UpdateEnvironment): Promise<Environment | null>;
   markDeleting(environmentId: string): Promise<Environment | null>;
   /** Fails while resources remain. Variables of the environment cascade. */
   remove(environmentId: string): Promise<boolean>;
   /**
-   * Moves the environment to another server (M2, lot M). Refused with ENVIRONMENT_HAS_DEPLOYMENTS
-   * while it has an active or in-flight deployment (I20), with NETWORK_SCOPE_SPANS_SERVERS when
-   * its project is in `project` network scope and has environments on another server (I21).
+   * Moves the environment to another server (M2). Refused with ENVIRONMENT_HAS_DEPLOYMENTS while it
+   * has an active, queued or in-flight deployment (I20), with NETWORK_SCOPE_SPANS_SERVERS when its
+   * project is in `project` network scope and has environments on another server (I21), with
+   * SERVER_NOT_FOUND when the server is unknown or being removed. The platform domains of its
+   * resources follow the base domain of the new server (M2-F). Null when the environment is unknown.
    */
   assignServer(environmentId: string, serverId: string): Promise<Environment | null>;
 }
@@ -105,7 +113,12 @@ export interface DomainRepository {
   update(domainId: string, input: UpdateDomain): Promise<Domain | null>;
   /** Refused while another domain redirects to this one (I9). */
   detach(domainId: string): Promise<boolean>;
-  /** Certificate state seen by the agent probe (NTA-84, lot M). Null when the host is not attached. */
+  /**
+   * Domains to probe on a server (NTA-84): those of resources with an active deployment in its
+   * environments, except `tls: off` ones, with their lineage for the bus events.
+   */
+  listProbeTargets(serverId: string, options?: { resourceId?: string | undefined }): Promise<ProbeTarget[]>;
+  /** Certificate state seen by the agent probe (NTA-84). Null when the host is not attached. */
   updateCertificate(
     host: string,
     certificate: {
@@ -116,6 +129,13 @@ export interface DomainRepository {
       error?: string | undefined;
     }
   ): Promise<Domain | null>;
+}
+
+/** A domain to probe, with what a `certificate.status_changed` event carries. */
+export interface ProbeTarget {
+  domain: Domain;
+  projectId: string;
+  environmentId: string;
 }
 
 /** Health facts stored by the heartbeat. */
@@ -132,7 +152,15 @@ export interface ServerTransitionPatch {
   certificateExpiresAt?: Date | undefined;
 }
 
-/** Servers (spec M2 2.1, 5). Lot M implements it. */
+/** What a join or a certificate renewal pins on a remote server (I23). */
+export interface ServerIdentity {
+  endpoint?: string | undefined;
+  certificateFingerprint: string;
+  certificateExpiresAt?: Date | undefined;
+  agentVersion?: string | undefined;
+}
+
+/** Servers (spec M2 2.1, 5). */
 export interface ServerRepository {
   /** A `pending` remote server. SLUG_TAKEN when the slug is used. */
   create(input: CreateServer): Promise<Server>;
@@ -143,6 +171,8 @@ export interface ServerRepository {
   update(serverId: string, input: UpdateServer): Promise<Server | null>;
   /** A successful health check: lastSeenAt is now, with what the agent reported. */
   markSeen(serverId: string, seen?: ServerSeen): Promise<Server | null>;
+  /** Pins the agent identity of a remote server, whatever its status. Null for an unknown or local server. */
+  setIdentity(serverId: string, identity: ServerIdentity): Promise<Server | null>;
   /**
    * Moves along SERVER_TRANSITIONS when the current status is `from`; null when it is no longer
    * (a concurrent heartbeat moved it). Throws on a refused transition.
@@ -153,7 +183,7 @@ export interface ServerRepository {
     to: ServerStatus,
     patch?: ServerTransitionPatch
   ): Promise<Server | null>;
-  /** Deletes the server: SERVER_IN_USE while environments use it; the local server is refused. */
+  /** Deletes the server: SERVER_IN_USE while environments use it; the local server is refused (FORBIDDEN). */
   remove(serverId: string): Promise<boolean>;
 }
 
@@ -208,8 +238,10 @@ export interface DeploymentHistoryRepository {
    * deployments, of those the runtime is applying (starting, verifying) and of the last one of a
    * stopped resource, whose containers stay. Networks follow from them, with the edge on those of
    * an exposed service. A missing or invalid snapshot is skipped and makes the state partial.
+   * With `serverId`, only the deployments of the environments on that server (M2), and the state
+   * carries the server id.
    */
-  desiredRuntimeState(instanceId: string): Promise<DesiredRuntimeRead>;
+  desiredRuntimeState(instanceId: string, options?: { serverId?: string | undefined }): Promise<DesiredRuntimeRead>;
   /** Queued and in-flight deployments of the resources, oldest revision first. */
   listPending(resourceIds: string[]): Promise<DeploymentRecord[]>;
   /** Events after `afterId`, in order (at most 1000). */

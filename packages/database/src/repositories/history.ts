@@ -10,7 +10,7 @@ import {
 import { and, asc, desc, eq, gt, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { Value } from "typebox/value";
 import type { Database } from "../client";
-import { deploymentEvents, deployments, resources } from "../schema";
+import { deploymentEvents, deployments, environments, resources } from "../schema";
 import type { DeploymentHistoryRepository, SkippedDeployment } from "./catalog";
 import { toRecord } from "./deployments";
 import { compact, opt } from "./support";
@@ -80,7 +80,7 @@ export function createDeploymentHistoryRepository(db: Database): DeploymentHisto
         .limit(1);
       return row ? toRecord(row) : null;
     },
-    async desiredRuntimeState(instanceId) {
+    async desiredRuntimeState(instanceId, { serverId } = {}) {
       const rows = await db
         .select({
           id: deployments.id,
@@ -92,10 +92,14 @@ export function createDeploymentHistoryRepository(db: Database): DeploymentHisto
         })
         .from(deployments)
         .innerJoin(resources, eq(resources.id, deployments.resourceId))
+        .innerJoin(environments, eq(environments.id, resources.environmentId))
         .where(
-          or(
-            inArray(deployments.status, ["active", "starting", "verifying"]),
-            and(eq(deployments.status, "stopped"), eq(resources.status, "stopped"))
+          and(
+            or(
+              inArray(deployments.status, ["active", "starting", "verifying"]),
+              and(eq(deployments.status, "stopped"), eq(resources.status, "stopped"))
+            ),
+            serverId === undefined ? undefined : eq(environments.serverId, serverId)
           )
         )
         .orderBy(asc(deployments.resourceId), asc(deployments.revision));
@@ -122,6 +126,7 @@ export function createDeploymentHistoryRepository(db: Database): DeploymentHisto
           deployments: specs,
           networks: wantedNetworks(specs),
           ...(skipped.length > 0 ? { partial: true } : {}),
+          ...(serverId === undefined ? {} : { serverId }),
         },
         skipped,
       };
