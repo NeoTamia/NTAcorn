@@ -1,15 +1,18 @@
 import {
   AcornError,
-  type AgentClient,
+  type AgentRegistry,
+  type CertificateAuthority,
   type DeploymentQueue,
   type DeploymentStore,
   type Environment,
   type Project,
   type Resource,
   type RuntimeResourceRef,
+  type Server,
 } from "@neotamia/ntacorn-contracts";
 import type { ConfigEngine, EventBus } from "@neotamia/ntacorn-core";
 import type { Repositories } from "@neotamia/ntacorn-database";
+import type { ServerAgents } from "../agent/registry";
 import type { Logger } from "../logger";
 import type { CancellationChannel } from "../worker/cancellation";
 import type { ContextLoader } from "./context";
@@ -18,7 +21,17 @@ export interface ControlPlaneDependencies {
   repositories: Repositories;
   store: DeploymentStore;
   context: ContextLoader;
-  agent: AgentClient;
+  /**
+   * Agent of each server (M2): resource commands, logs and deletions go to the agent of the
+   * resource's environment. `remember` and `forget` keep its view of the servers current.
+   */
+  agents: AgentRegistry & Partial<Pick<ServerAgents, "remember" | "forget">>;
+  /** Instance CA (M2-C): signs the agents' CSRs at their join. Without it, joins are refused. */
+  certificateAuthority?: CertificateAuthority | undefined;
+  /** ACORN_PUBLIC_URL, written in the join command. */
+  publicUrl?: string | undefined;
+  /** A remote server joined: the heartbeat checks it at once. Not awaited. */
+  onServerJoined?: ((server: Server) => void) | undefined;
   /** Absent without REDIS_URL: deployments are refused with RUNTIME_UNAVAILABLE. */
   queue?: DeploymentQueue | undefined;
   cancellations: CancellationChannel;
@@ -85,7 +98,13 @@ export function createLookups(repositories: Repositories) {
     const instance = await repositories.instance.get();
     if (!instance) throw new AcornError("INTERNAL_ERROR", "The instance settings are not initialized");
     const { environment: env } = await lineage(target);
-    return { instanceId: instance.instanceId, projectId: env.projectId, environmentId: env.id, resourceId: target.id };
+    return {
+      instanceId: instance.instanceId,
+      projectId: env.projectId,
+      environmentId: env.id,
+      resourceId: target.id,
+      ...(env.serverId ? { serverId: env.serverId } : {}),
+    };
   };
   return { project, environment, resource, lineage, runtimeRef };
 }

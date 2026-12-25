@@ -129,6 +129,11 @@ export function v1Routes({
         { params: ServerParamsSchema, response: responses({ 200: ServerSchema }) },
         ({ params }) => servers.get(params.serverId)
       )
+      .get(
+        "/servers/:serverId/environments",
+        { params: ServerParamsSchema, response: responses({ 200: EnvironmentListSchema }) },
+        ({ params }) => servers.environments(params.serverId)
+      )
       .patch(
         "/servers/:serverId",
         { params: ServerParamsSchema, body: UpdateServerSchema, response: responses({ 200: ServerSchema }) },
@@ -172,7 +177,7 @@ export function v1Routes({
         async ({ params, status }) => status(202, await deletion.deleteProject(params.projectId))
       )
 
-      // Environments. `serverId` other than the local server answers 501 until remote servers ship.
+      // Environments. Moving one to another server (`serverId`) checks I20 and I21.
       .get(
         "/projects/:projectId/environments",
         {

@@ -11,6 +11,7 @@ import {
   type DeploymentContext,
   type EffectiveConfig,
   type EffectiveConfigView,
+  type Environment,
   type Issue,
   type PaasConfigV1,
   type Resource,
@@ -53,29 +54,22 @@ export function paasFromEffectiveConfig(effective: EffectiveConfig): PaasConfigV
   return used ? (paas as unknown as PaasConfigV1) : undefined;
 }
 
-/**
- * Until remote servers exist (lot M), an environment can only name the local server: any other
- * serverId answers 501 rather than being stored for a server no agent serves.
- */
-function ensureLocalServer(serverId: string | undefined): void {
-  if (serverId !== undefined && serverId !== LOCAL_SERVER_ID)
-    throw new AcornError("NOT_IMPLEMENTED", "Environments can only use the local server until remote servers ship");
-}
-
 /** Projects, environments, resources, domains, variables, instance settings and configuration views. */
 export function createCatalogService(dependencies: ControlPlaneDependencies, find: Lookups) {
   const { repositories, bus, config, context } = dependencies;
 
+  /** The base domain of the environment's server wins over the instance one (M2-F). */
   const platformHost = async (environmentId: string, resourceSlug: string): Promise<string> => {
     const environment = await find.environment(environmentId);
     const project = await find.project(environment.projectId);
     const instance = await repositories.instance.get();
     if (!instance) throw new AcornError("INTERNAL_ERROR", "The instance settings are not initialized");
+    const server = await repositories.servers.get(environment.serverId ?? LOCAL_SERVER_ID);
     return platformHostname({
       resource: resourceSlug,
       environment: environment.slug,
       project: project.slug,
-      baseDomain: instance.baseDomain,
+      baseDomain: server?.baseDomain ?? instance.baseDomain,
     });
   };
 
@@ -146,16 +140,22 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     },
     async createEnvironment(projectId: string, input: CreateEnvironment) {
       ensureActive(await find.project(projectId), "project");
-      ensureLocalServer(input.serverId);
+      // The repository checks the server exists and I21.
       const environment = await repositories.environments.create(projectId, input);
       await bus?.emit("environment.created", { projectId, environmentId: environment.id, slug: environment.slug });
       return environment;
     },
     environment: (environmentId: string) => find.environment(environmentId),
     async updateEnvironment(environmentId: string, input: UpdateEnvironment) {
-      ensureActive(await find.environment(environmentId), "environment");
-      ensureLocalServer(input.serverId);
-      const updated = await repositories.environments.update(environmentId, input);
+      const current = await find.environment(environmentId);
+      ensureActive(current, "environment");
+      const { serverId, ...fields } = input;
+      let updated: Environment | null = current;
+      // Moving first: a refused move (I20, I21) changes nothing else.
+      if (serverId !== undefined && serverId !== current.serverId)
+        updated = await repositories.environments.assignServer(environmentId, serverId);
+      if (updated && (fields.name !== undefined || fields.defaults !== undefined))
+        updated = await repositories.environments.update(environmentId, fields);
       if (!updated) throw new AcornError("ENVIRONMENT_NOT_FOUND", `Environment ${environmentId} not found`);
       return updated;
     },

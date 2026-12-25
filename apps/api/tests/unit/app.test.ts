@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AcornError, ERROR_DETAILS } from "@neotamia/ntacorn-contracts";
+import { createFakeAgentRegistry, createFakeCertificateAuthority } from "@neotamia/ntacorn-test-utils";
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import type { ControlPlane } from "@/control-plane";
@@ -25,7 +26,16 @@ const controlPlane = {
       return PROJECT;
     },
   },
-  servers: createServerService({} as never),
+  // The server service on repositories that know no server and no token.
+  servers: createServerService({
+    repositories: {
+      servers: { list: async () => [], get: async () => null },
+      joinTokens: { consume: async () => null },
+    },
+    agents: createFakeAgentRegistry(),
+    certificateAuthority: createFakeCertificateAuthority(),
+    log: () => undefined,
+  } as never),
 } as unknown as ControlPlane;
 
 const app = (ready = true) =>
@@ -113,14 +123,19 @@ describe("API v1", () => {
     expect(paths).toContain("/api/v1/config/validate");
     expect(paths).toContain("/api/v1/servers/{serverId}/join-token");
     expect(paths).toContain("/api/v1/agents/join");
-    expect(paths).toHaveLength(25);
+    expect(paths).toContain("/api/v1/servers/{serverId}/environments");
+    expect(paths).toHaveLength(26);
   });
 
-  test("server routes are guarded and answer 501 until lot M implements them", async () => {
+  test("server routes are guarded", async () => {
     expect(await problemFor(new Request("http://localhost/api/v1/servers"))).toMatchObject({ status: 401 });
-    expect(await problemFor(new Request("http://localhost/api/v1/servers", { headers: authorized }))).toMatchObject({
-      status: 501,
-      body: { code: "NOT_IMPLEMENTED" },
+    const listed = await app().handle(new Request("http://localhost/api/v1/servers", { headers: authorized }));
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toEqual({ items: [] });
+    const unknown = `http://localhost/api/v1/servers/${Bun.randomUUIDv7()}/environments`;
+    expect(await problemFor(new Request(unknown, { headers: authorized }))).toMatchObject({
+      status: 404,
+      body: { code: "SERVER_NOT_FOUND" },
     });
   });
 
@@ -141,7 +156,7 @@ describe("API v1", () => {
       endpoint: "https://10.0.0.2:7443",
       agentVersion: "0.1.0",
     };
-    expect(await problemFor(join(valid))).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
+    expect(await problemFor(join(valid))).toMatchObject({ status: 401, body: { code: "JOIN_TOKEN_INVALID" } });
   });
 
   test("an authenticator without a configured token refuses everything", async () => {

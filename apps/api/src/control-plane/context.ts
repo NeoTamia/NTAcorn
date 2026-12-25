@@ -1,5 +1,6 @@
 import {
   AcornError,
+  LOCAL_SERVER_ID,
   type DeploymentContext,
   type InstanceSettings,
   type LinkedResource,
@@ -39,12 +40,14 @@ export function createDeploymentContextPort(repositories: Repositories): Context
     const project = environment && (await repositories.projects.findById(environment.projectId));
     if (!environment || !project)
       throw new AcornError("INTERNAL_ERROR", `The parents of resource ${resourceId} are missing`);
-    const [instance, domains, variables, linkedResources] = await Promise.all([
+    const [instance, domains, variables, linkedResources, server] = await Promise.all([
       instanceSettings(repositories),
       repositories.domains.listByResource(resourceId),
       repositories.variables.resolve({ environmentId: environment.id, resourceId }),
       linked(resource.spec),
+      repositories.servers.get(environment.serverId ?? LOCAL_SERVER_ID),
     ]);
+    if (!server) throw new AcornError("INTERNAL_ERROR", `The server of environment ${environment.id} is missing`);
     return {
       instance,
       project: { id: project.id, slug: project.slug, defaults: project.defaults },
@@ -55,6 +58,12 @@ export function createDeploymentContextPort(repositories: Repositories): Context
         defaults: environment.defaults,
       },
       resource: { id: resource.id, slug: resource.slug, spec: resource.spec },
+      server: {
+        id: server.id,
+        slug: server.slug,
+        kind: server.kind,
+        ...(server.baseDomain ? { baseDomain: server.baseDomain } : {}),
+      },
       domains: domains.map(toAttachment),
       variables,
       ...(linkedResources ? { linkedResources } : {}),

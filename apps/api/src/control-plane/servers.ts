@@ -1,5 +1,9 @@
 import {
   AcornError,
+  JOIN_TOKEN_TTL_MS,
+  LEAF_CERTIFICATE_DAYS,
+  agentSubject,
+  controlPlaneSubject,
   type CreateServer,
   type CreateServerResult,
   type JoinRequest,
@@ -9,26 +13,128 @@ import {
   type ServerList,
   type UpdateServer,
 } from "@neotamia/ntacorn-contracts";
+import { endpointHost } from "../agent/remote";
 import type { ControlPlaneDependencies } from "./types";
 
-const notImplemented = (): never => {
-  throw new AcornError("NOT_IMPLEMENTED", "Remote servers are not implemented yet");
-};
+/** Address of the agent the operator fills in: the control plane learns the endpoint at the join. */
+const ENDPOINT_PLACEHOLDER = "https://<node-address>:7443";
+const PUBLIC_URL_PLACEHOLDER = "<ACORN_PUBLIC_URL>";
+
+/** The environment deploy/agent/compose.yaml needs for a first start, ready to copy. */
+export function joinCommand(token: string, publicUrl: string | undefined): string {
+  return [
+    `ACORN_CONTROL_PLANE_URL=${publicUrl ?? PUBLIC_URL_PLACEHOLDER}`,
+    `ACORN_JOIN_TOKEN=${token}`,
+    `ACORN_AGENT_ENDPOINT=${ENDPOINT_PLACEHOLDER}`,
+    "docker compose -f deploy/agent/compose.yaml up -d",
+  ].join(" ");
+}
 
 /**
- * Servers and the agent join (spec M2 2, 4.3). Skeleton of the M2 foundation: every operation
- * answers 501 until lot M implements it on the server and join token repositories.
+ * Servers and the agent join (spec M2 2, 4.3). A remote server is created `pending` with a join
+ * token returned once; the agent joins with it (I22), its CSR is signed by the instance CA and the
+ * certificate fingerprint pinned (I23). The heartbeat then turns it online.
  */
-export function createServerService(_dependencies: ControlPlaneDependencies) {
+export function createServerService(dependencies: ControlPlaneDependencies) {
+  const { repositories, agents, log } = dependencies;
+
+  const find = async (serverId: string): Promise<Server> => {
+    const server = await repositories.servers.get(serverId);
+    if (!server) throw new AcornError("SERVER_NOT_FOUND", `Server ${serverId} not found`);
+    return server;
+  };
+
+  const certificateAuthority = () => {
+    if (!dependencies.certificateAuthority)
+      throw new AcornError("UNSUPPORTED", "The instance certificate authority is not configured");
+    return dependencies.certificateAuthority;
+  };
+
+  async function issueToken(server: Server): Promise<RotateJoinTokenResult> {
+    if (server.kind === "local") throw new AcornError("FORBIDDEN", "The local server needs no join token");
+    const { token, record } = await repositories.joinTokens.issue(server.id, { ttlMs: JOIN_TOKEN_TTL_MS });
+    return { joinToken: token, joinCommand: joinCommand(token, dependencies.publicUrl), expiresAt: record.expiresAt };
+  }
+
   return {
-    list: async (): Promise<ServerList> => notImplemented(),
-    create: async (_input: CreateServer): Promise<CreateServerResult> => notImplemented(),
-    get: async (_serverId: string): Promise<Server> => notImplemented(),
-    update: async (_serverId: string, _input: UpdateServer): Promise<Server> => notImplemented(),
+    list: async (): Promise<ServerList> => ({ items: await repositories.servers.list() }),
+
+    async create(input: CreateServer): Promise<CreateServerResult> {
+      const server = await repositories.servers.create(input);
+      agents.remember?.(server);
+      log("info", "server.created", { serverId: server.id });
+      return { server, ...(await issueToken(server)) };
+    },
+
+    get: (serverId: string): Promise<Server> => find(serverId),
+
+    /** Environments on the server, in one request (web server page). */
+    async environments(serverId: string) {
+      await find(serverId);
+      return { items: await repositories.environments.listByServer(serverId) };
+    },
+
+    async update(serverId: string, input: UpdateServer): Promise<Server> {
+      await find(serverId);
+      const updated = await repositories.servers.update(serverId, input);
+      if (!updated) throw new AcornError("SERVER_NOT_FOUND", `Server ${serverId} not found`);
+      agents.remember?.(updated);
+      return updated;
+    },
+
     /** Refused with SERVER_IN_USE while environments use it; the local server cannot go. */
-    remove: async (_serverId: string): Promise<{ status: "accepted" }> => notImplemented(),
-    rotateJoinToken: async (_serverId: string): Promise<RotateJoinTokenResult> => notImplemented(),
-    /** Authenticated by the join token (I22), not by the admin token. */
-    join: async (_request: JoinRequest): Promise<JoinResponse> => notImplemented(),
+    async remove(serverId: string): Promise<{ status: "accepted" }> {
+      const server = await find(serverId);
+      if (server.kind === "local") throw new AcornError("FORBIDDEN", "The local server cannot be removed");
+      // The row goes at once once no environment uses it (the foreign key decides, atomically):
+      // `removing` is never stored, and the join tokens cascade.
+      if (!(await repositories.servers.remove(serverId)))
+        throw new AcornError("SERVER_NOT_FOUND", `Server ${serverId} not found`);
+      agents.forget?.(serverId);
+      log("info", "server.removed", { serverId });
+      return { status: "accepted" };
+    },
+
+    /** A fresh token: the unused ones are revoked. Also how an agent that lost its state joins again. */
+    rotateJoinToken: async (serverId: string): Promise<RotateJoinTokenResult> => issueToken(await find(serverId)),
+
+    /** Authenticated by the join token (I22), not by the admin token. The token is never logged. */
+    async join(request: JoinRequest): Promise<JoinResponse> {
+      const ca = certificateAuthority();
+      const token = await repositories.joinTokens.consume(request.token);
+      if (!token) throw new AcornError("JOIN_TOKEN_INVALID", "The join token is unknown, expired or already used");
+      const server = await repositories.servers.get(token.serverId);
+      if (!server || server.kind !== "remote" || server.status === "removing")
+        throw new AcornError("JOIN_TOKEN_INVALID", "The join token is unknown, expired or already used");
+      const instance = await repositories.instance.get();
+      if (!instance) throw new AcornError("INTERNAL_ERROR", "The instance settings are not initialized");
+
+      // The token is spent before the CSR is read: a rejected CSR needs a new token, so a leaked
+      // token cannot be tried again.
+      const certificatePem = await ca.signCsr(request.csrPem, {
+        subject: agentSubject(server.slug),
+        sans: [endpointHost(request.endpoint)],
+        days: LEAF_CERTIFICATE_DAYS,
+      });
+      const { caCertificatePem } = await ca.ensure();
+      const pinned = await repositories.servers.setIdentity(server.id, {
+        endpoint: request.endpoint.replace(/\/$/, ""),
+        certificateFingerprint: ca.fingerprint(certificatePem),
+        // Until the first heartbeat reports the exact notAfter of the certificate.
+        certificateExpiresAt: new Date(Date.now() + LEAF_CERTIFICATE_DAYS * 86_400_000),
+        agentVersion: request.agentVersion,
+      });
+      if (!pinned) throw new AcornError("JOIN_TOKEN_INVALID", "The join token is unknown, expired or already used");
+      agents.remember?.(pinned);
+      log("info", "server.joined", { serverId: server.id });
+      dependencies.onServerJoined?.(pinned);
+      return {
+        serverId: server.id,
+        instanceId: instance.instanceId,
+        certificatePem,
+        caCertificatePem,
+        controlPlaneSubject: controlPlaneSubject(instance.instanceId),
+      };
+    },
   };
 }

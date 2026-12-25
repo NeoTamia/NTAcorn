@@ -19,7 +19,7 @@ const DRAIN_TIMEOUT_MS = 10 * 60_000;
  * and a failed one leaves them `deleting`, so repeating the DELETE resumes it.
  */
 export function createDeletionService(dependencies: ControlPlaneDependencies, find: Lookups, tasks: BackgroundTasks) {
-  const { repositories, store, agent, bus } = dependencies;
+  const { repositories, store, agents, bus } = dependencies;
   const pollMs = dependencies.deletionPollMs ?? 1_000;
 
   /** Refuses while a deployment runs, then marks the resources deleting and cancels their queued deployments. */
@@ -56,6 +56,8 @@ export function createDeletionService(dependencies: ControlPlaneDependencies, fi
 
   async function cleanupResource(resource: Resource, environment: Environment): Promise<void> {
     await drained(resource.id);
+    // An unreachable server fails the cleanup: the resource stays deleting until a DELETE resumes it.
+    const agent = await agents.forEnvironment(environment.id);
     await agent.remove(await find.runtimeRef(resource), { volumes: "per-retention" });
     await repositories.resources.remove(resource.id);
     await bus?.emit("resource.deleted", {

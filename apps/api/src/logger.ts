@@ -29,6 +29,13 @@ interface LogFields {
   edgeDetached?: number;
   orphanProjectsRemoved?: number;
   errors?: number;
+  /** Servers (M2): ids, statuses and counts only. */
+  serverId?: string;
+  from?: string;
+  missed?: number;
+  hosts?: number;
+  changed?: number;
+  pending?: number;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.

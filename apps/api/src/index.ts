@@ -9,6 +9,7 @@ import {
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { reconcileAtStart } from "./agent/reconcile";
+import { createServerSupervisor, syncLocalServer } from "./agent/supervisor";
 import { createStaticTokenAuthenticator } from "./auth/static-token";
 import { bootstrap } from "./bootstrap";
 import { createControlPlane, createDeploymentContextPort } from "./control-plane";
@@ -49,6 +50,22 @@ const platform = bootstrap({
   allowFileGitUrls: env.allowFileGitUrls,
   store,
   context,
+  directory: repositories,
+  localAgent: env.localAgent,
+  caDir: env.caDir,
+  reattachTimeoutMs: env.reattachTimeoutMs,
+});
+if (!env.localAgent) log("warn", "agent.local_disabled");
+await syncLocalServer(repositories.servers, env.localAgent);
+for (const server of await repositories.servers.list()) platform.agents.remember(server);
+const supervisor = createServerSupervisor({
+  repositories,
+  agents: platform.agents,
+  instanceId: instance.instanceId,
+  certificateAuthority: platform.certificateAuthority,
+  bus: platform.bus,
+  heartbeatMs: env.heartbeatMs,
+  log,
 });
 
 // Redis dispatches deployment ids (Q2). Without it the API still serves the catalog, but refuses
@@ -61,7 +78,10 @@ const controlPlane = createControlPlane({
   repositories,
   store,
   context,
-  agent: platform.agent,
+  agents: platform.agents,
+  certificateAuthority: platform.certificateAuthority,
+  publicUrl: env.publicUrl,
+  onServerJoined: server => supervisor.joined(server),
   queue,
   cancellations,
   config: projectConfigEngine,
@@ -100,7 +120,7 @@ try {
   await reconcileAtStart({
     pipeline: platform.pipeline,
     repositories,
-    agent: platform.agent,
+    agents: platform.agents,
     instanceId: instance.instanceId,
     signal: starting.signal,
   });
@@ -114,6 +134,8 @@ try {
     });
     await worker.start();
   }
+  // Heartbeat, certificate probes and renewal: after the start-up reconcile, like the worker.
+  if (!stopping) supervisor.start();
 } catch (error) {
   log("error", "startup.failed", errorFields(error));
   await client.end();
@@ -128,6 +150,7 @@ async function shutdown(): Promise<void> {
   deadline.unref();
   try {
     await app.stop();
+    await supervisor.stop();
     await worker?.stop({ timeoutMs: 15_000 });
     queue?.close();
     cancellations.close();

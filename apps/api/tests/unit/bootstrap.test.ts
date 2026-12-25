@@ -13,7 +13,6 @@ import {
 } from "@neotamia/ntacorn-test-utils";
 import { bootstrap } from "@/bootstrap";
 import { createLocalAgent } from "@/agent/local";
-import { createLocalAgentRegistry } from "@/agent/registry";
 
 function makeSpec() {
   const context = makeContext();
@@ -102,21 +101,14 @@ describe("LocalAgent", () => {
     });
   });
 
-  test("reports every certificate as pending until probes exist", async () => {
+  test("reports every certificate as pending until a prober is given, then uses it", async () => {
     const agent = createLocalAgent(createFakeRuntime());
     const results = await agent.probeCertificates(["a.ntacorn.localhost"]);
     expect(results).toMatchObject([{ host: "a.ntacorn.localhost", state: "pending" }]);
-  });
-});
-
-describe("provisional AgentRegistry", () => {
-  test("sends every environment to the local agent and knows no other server", async () => {
-    const local = createLocalAgent(createFakeRuntime());
-    const registry = createLocalAgentRegistry(local);
-    expect(await registry.forEnvironment(Bun.randomUUIDv7())).toBe(local);
-    expect(registry.forServer(LOCAL_SERVER_ID)).toBe(local);
-    expect(() => registry.forServer(Bun.randomUUIDv7())).toThrow(
-      expect.objectContaining({ code: "SERVER_NOT_FOUND" }) as never
-    );
+    const probed = createLocalAgent(createFakeRuntime(), {
+      probeCertificates: async hosts =>
+        hosts.map(host => ({ host, state: "active", checkedAt: "2026-12-25T10:00:00Z" })),
+    });
+    expect(await probed.probeCertificates(["b.ntacorn.localhost"])).toMatchObject([{ state: "active" }]);
   });
 });
