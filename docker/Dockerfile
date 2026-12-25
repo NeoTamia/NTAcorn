@@ -33,8 +33,10 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
+# The agent client types its calls with the agent's built declarations (dist/index.d.ts).
 FROM workspace AS api-build
-RUN bun --filter @neotamia/ntacorn-api build
+RUN bun --filter @neotamia/ntacorn-agent build \
+    && bun --filter @neotamia/ntacorn-api build
 
 # The control plane drives the local Docker engine (LocalAgent) and acorn-agent the engine of its node
 # (M2): both need the Docker CLI with the Compose and Buildx plugins to apply emitted Compose files and
