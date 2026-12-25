@@ -39,4 +39,15 @@ describe("LocalAgent", () => {
     expect(events).toEqual(["verify"]);
     expect(await agent.health()).toEqual({ ok: true, runtime: "docker" });
   });
+
+  test("passes reconcile to the runtime", async () => {
+    const runtime = createFakeRuntime();
+    const desired = { instanceId: testIds().instanceId, deployments: [], networks: [], partial: true };
+    const report = await createLocalAgent(runtime).reconcile(desired, {
+      signal: new AbortController().signal,
+      emit: () => undefined,
+    });
+    expect(report.errors).toEqual([]);
+    expect(runtime.reconciled).toEqual([desired]);
+  });
 });

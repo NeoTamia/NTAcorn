@@ -139,6 +139,8 @@ export async function createHarness(options: HarnessOptions = {}) {
     repositories,
     instance,
     store,
+    context,
+    pipeline,
     queue,
     cancellations,
     agent,
