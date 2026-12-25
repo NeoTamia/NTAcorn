@@ -10,15 +10,31 @@
 // Compose project `ntacorn-poc` (POC_COMPOSE_PROJECT), and is removed at the end unless --keep is
 // given. acorn-caddy is removed only when this run started it.
 import { randomBytes } from "node:crypto";
-import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  LABEL,
+  ROOT,
+  WHOAMI,
+  check,
+  compileCli,
+  createReport,
+  createSampleRepository,
+  eventually,
+  exec,
+  httpsOkVia,
+  lines,
+  must,
+  quiet,
+  sleep,
+  waitForApi,
+  type Cli,
+} from "./harness";
 
-const ROOT = resolve(import.meta.dir, "../..");
 const POC_COMPOSE = join(ROOT, "tests/poc/compose.yaml");
 const EDGE_COMPOSE = join(ROOT, "deploy/edge/compose.yaml");
-const FIXTURE = join(ROOT, "tests/fixtures/sample-app");
 
 const { values: flags } = parseArgs({
   args: Bun.argv.slice(2),
@@ -39,92 +55,12 @@ const EDGE_HTTPS_PORT = env.ACORN_EDGE_HTTPS_PORT ?? "18444";
 const POC_PROJECT = env.POC_COMPOSE_PROJECT ?? "ntacorn-poc";
 const EDGE_PROJECT = env.POC_EDGE_COMPOSE_PROJECT ?? "ntacorn-edge";
 const BASE_DOMAIN = "ntacorn.localhost";
-const WHOAMI = "traefik/whoami:v1.11";
-const LABEL = "re.neotamia.acorn";
-
-// --- Processes ------------------------------------------------------------------------------------
-
-interface Run {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-async function exec(cmd: string[], options: { env?: Record<string, string | undefined>; cwd?: string } = {}) {
-  const child = Bun.spawn(cmd, {
-    cwd: options.cwd ?? ROOT,
-    env: { ...env, ...options.env },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  return { code, stdout, stderr } satisfies Run;
-}
-
-async function must(cmd: string[], options?: Parameters<typeof exec>[1]): Promise<string> {
-  const result = await exec(cmd, options);
-  if (result.code !== 0)
-    throw new Error(`${cmd.slice(0, 3).join(" ")} exited with ${result.code}: ${result.stderr.trim().slice(-400)}`);
-  return result.stdout;
-}
 
 const docker = (...args: string[]) => must(["docker", ...args]);
 const dockerJson = async <T>(...args: string[]): Promise<T> => JSON.parse(await docker(...args)) as T;
-const lines = (text: string) => text.split("\n").filter(Boolean);
-const sleep = (ms: number) => Bun.sleep(ms);
 
-async function eventually<T>(what: string, probe: () => Promise<T | undefined>, timeoutMs = 60_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let last: unknown;
-  while (Date.now() < deadline) {
-    try {
-      // Polling: each attempt depends on time passing, sequential on purpose.
-      // oxlint-disable-next-line no-await-in-loop
-      const value = await probe();
-      if (value !== undefined) return value;
-    } catch (error) {
-      last = error;
-    }
-    // oxlint-disable-next-line no-await-in-loop
-    await sleep(1000);
-  }
-  throw new Error(`Timed out waiting for ${what}${last instanceof Error ? ` (${last.message})` : ""}`);
-}
-
-// --- Report ---------------------------------------------------------------------------------------
-
-type Verdict = "OK" | "KO" | "PARTIAL" | "SKIPPED";
-interface Criterion {
-  id: number;
-  title: string;
-  verdict: Verdict;
-  evidence: string[];
-}
-const results: Criterion[] = [];
-
-async function criterion(id: number, title: string, body: (evidence: string[]) => Promise<Verdict | void>) {
-  const evidence: string[] = [];
-  console.info(`\n[${id}] ${title}`);
-  let verdict: Verdict;
-  try {
-    verdict = (await body(evidence)) ?? "OK";
-  } catch (error) {
-    verdict = "KO";
-    evidence.push(`failure: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  for (const line of evidence) console.info(`    ${line}`);
-  console.info(`    => ${verdict}`);
-  results.push({ id, title, verdict, evidence });
-}
-
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Error(message);
-}
+const report = createReport();
+const criterion = report.criterion;
 
 // --- Platform -------------------------------------------------------------------------------------
 
@@ -134,7 +70,7 @@ const stateDir = join(scratch, "state");
 const tokenFile = join(scratch, "admin-token");
 const repo = join(scratch, "sample-app");
 const caFile = join(scratch, "caddy-root.crt");
-const cli = join(scratch, "acorn");
+const cliPath = join(scratch, "acorn");
 const apiUrl = `http://127.0.0.1:${API_PORT}`;
 let api: Bun.Subprocess | undefined;
 let instanceId: string | undefined;
@@ -152,15 +88,15 @@ interface ResourceStatus {
   deployments: Deployment[];
 }
 
-/** Runs the compiled CLI with its own HOME: the developer's ~/.acorn is never read or written. */
-async function acorn(...args: string[]): Promise<string> {
-  const result = await exec([cli, ...args], {
-    env: { HOME: home, ACORN_URL: undefined, ACORN_TOKEN: undefined, ACORN_PROJECT: undefined, ACORN_ENV: undefined },
-  });
-  if (result.code !== 0) throw new Error(`acorn ${args.join(" ")}: ${result.stderr.trim() || result.stdout.trim()}`);
-  return result.stdout;
-}
-const acornJson = async <T>(...args: string[]): Promise<T> => JSON.parse(await acorn("--json", ...args)) as T;
+let cli: Cli | undefined;
+const acorn = (...args: string[]): Promise<string> => {
+  check(cli, "the CLI is not compiled");
+  return cli.acorn(...args);
+};
+const acornJson = <T>(...args: string[]): Promise<T> => {
+  check(cli, "the CLI is not compiled");
+  return cli.acornJson<T>(...args);
+};
 
 async function deployWait(scope: string[], resource: string): Promise<Deployment> {
   const deployment = await acornJson<Deployment>(...scope, "deploy", resource, "--wait", "--timeout", "600");
@@ -198,31 +134,7 @@ async function edgeState(): Promise<{ startedAt: string; restarts: number }> {
 }
 
 /** HTTPS through acorn-caddy, checked against its internal CA (no --insecure). */
-async function https(host: string, path = "/"): Promise<{ status: number; body: string }> {
-  const result = await exec([
-    "curl",
-    "--silent",
-    "--show-error",
-    "--max-time",
-    "10",
-    "--cacert",
-    caFile,
-    "--resolve",
-    `${host}:${EDGE_HTTPS_PORT}:127.0.0.1`,
-    "--write-out",
-    "\n%{http_code}",
-    `https://${host}:${EDGE_HTTPS_PORT}${path}`,
-  ]);
-  if (result.code !== 0) throw new Error(`curl https://${host}: ${result.stderr.trim()}`);
-  const index = result.stdout.lastIndexOf("\n");
-  return { status: Number(result.stdout.slice(index + 1)), body: result.stdout.slice(0, index) };
-}
-
-const httpsOk = (host: string, path?: string) =>
-  eventually(`HTTPS on ${host}`, async () => {
-    const response = await https(host, path);
-    return response.status === 200 ? response : undefined;
-  });
+const httpsOk = (host: string, path?: string) => httpsOkVia({ port: EDGE_HTTPS_PORT, caFile }, host, path);
 
 /** Runs `fetch` inside a container of the sample app (oven/bun: no curl or wget there). */
 async function fetchFrom(container: string, url: string): Promise<string> {
@@ -245,7 +157,7 @@ async function startPlatform(): Promise<void> {
   await writeFile(tokenFile, `${randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
 
   console.info("Compiling the acorn CLI");
-  await must(["bun", "build", "apps/cli/src/index.ts", "--compile", "--outfile", cli]);
+  cli = await compileCli(cliPath, home);
 
   console.info(`Starting PostgreSQL and Redis (Compose project ${POC_PROJECT})`);
   await must(["docker", "compose", "-p", POC_PROJECT, "-f", POC_COMPOSE, "up", "-d", "--wait"]);
@@ -284,41 +196,11 @@ async function startPlatform(): Promise<void> {
     stdout: log,
     stderr: log,
   });
-  instanceId = await eventually("the API", async () => {
-    const ready = await fetch(`${apiUrl}/ready`).catch(() => undefined);
-    if (ready?.status !== 200) return undefined;
-    const started = (await readFile(join(scratch, "api.log"), "utf8"))
-      .split("\n")
-      .map(line => (line.startsWith("{") ? (JSON.parse(line) as { event?: string; instanceId?: string }) : {}))
-      .find(entry => entry.event === "server.started");
-    return started?.instanceId;
-  });
+  instanceId = await waitForApi(apiUrl, join(scratch, "api.log"));
 
   // The sample app as a Git repository, as lot D's fixture README describes.
-  await cp(FIXTURE, repo, { recursive: true });
-  const git = (...args: string[]) =>
-    must(
-      [
-        "git",
-        "-c",
-        "user.name=acorn-poc",
-        "-c",
-        "user.email=poc@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        ...args,
-      ],
-      {
-        cwd: repo,
-      }
-    );
-  await git("init", "--quiet", "--initial-branch=main");
-  await git("add", "--all");
-  await git("commit", "--quiet", "--message", "sample app");
+  await createSampleRepository(repo);
 }
-
-/** Best effort: cleanup goes on when one removal fails. */
-const quiet = (cmd: string[]): Promise<string> => exec(cmd).then(result => result.stdout);
 
 async function cleanup(): Promise<void> {
   if (api) {
@@ -665,30 +547,15 @@ let exitCode = 1;
 try {
   await startPlatform();
   await criteria();
-  exitCode = results.every(result => result.verdict === "OK" || result.verdict === "SKIPPED") ? 0 : 1;
+  exitCode = report.passed() ? 0 : 1;
 } catch (error) {
   console.error(`Acceptance setup failed: ${error instanceof Error ? error.message : String(error)}`);
   const logPath = join(scratch, "api.log");
   if (await Bun.file(logPath).exists())
     console.error((await readFile(logPath, "utf8")).split("\n").slice(-20).join("\n"));
 } finally {
-  const table = [
-    "| # | Criterion | Verdict |",
-    "| - | --------- | ------- |",
-    ...results.toSorted((a, b) => a.id - b.id).map(result => `| ${result.id} | ${result.title} | ${result.verdict} |`),
-  ].join("\n");
-  console.info(`\nM1 acceptance\n\n${table}`);
-  if (flags.report) {
-    const details = results
-      .toSorted((a, b) => a.id - b.id)
-      .map(
-        result =>
-          `### ${result.id}. ${result.title}: ${result.verdict}\n\n${result.evidence.map(line => `- ${line}`).join("\n")}`
-      )
-      .join("\n\n");
-    await writeFile(flags.report, `# M1 acceptance, ${new Date().toISOString()}\n\n${table}\n\n${details}\n`);
-    await chmod(flags.report, 0o644);
-  }
+  console.info(`\nM1 acceptance\n\n${report.table()}`);
+  if (flags.report) await report.write(flags.report, "M1 acceptance");
   await cleanup();
 }
 process.exit(exitCode);

@@ -9,6 +9,8 @@ import {
   resourceConfig,
   resourceCreate,
   resourceDelete,
+  resourceRestart,
+  resourceStop,
   varList,
   varSet,
 } from "./commands/resources";
@@ -32,6 +34,8 @@ export const COMMANDS: readonly Command[] = [
   serverToken,
   resourceCreate,
   resourceDelete,
+  resourceRestart,
+  resourceStop,
   resourceConfig,
   domainAdd,
   domainList,

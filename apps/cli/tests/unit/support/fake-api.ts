@@ -177,6 +177,11 @@ export function createFakeApi(): FakeApi {
       api.domains.push(domain);
       return json(201, domain);
     }
+    if ((params = match("POST /resources/:id/(restart|stop)"))) {
+      const resource = api.resources.find(item => item.id === params?.[0]);
+      if (!resource) return problem(404, "RESOURCE_NOT_FOUND", "Resource not found");
+      return json(202, { status: "accepted" });
+    }
     if ((params = match("POST /resources/:id/deployments")))
       return json(202, view(deployment(String(params[0]), String(input.trigger ?? "api"))));
     if ((params = match("GET /resources/:id/deployments")))
