@@ -5,6 +5,8 @@ import LoginPage from "~/pages/login.vue";
 import ProjectsPage from "~/pages/index.vue";
 import ResourcePage from "~/pages/resources/[resourceId].vue";
 import DeploymentPage from "~/pages/deployments/[deploymentId].vue";
+import GitPage from "~/pages/git/index.vue";
+import ProjectPage from "~/pages/projects/[projectId].vue";
 import { createFakeFetch, fakeRoutes, ids, problem, type FakeRoute } from "../../fixtures/api";
 
 const TOKEN = "t".repeat(40);
@@ -152,5 +154,71 @@ describe("deployment page", () => {
     await settle();
     expect(wrapper.get('[role="alert"]').text()).toContain("did not become healthy");
     expect(wrapper.text()).toContain("at step verify");
+  });
+});
+
+describe("git views", () => {
+  test("the git page shows the App and its installations, never a secret", async () => {
+    serve();
+    const wrapper = await mountSuspended(GitPage);
+    await settle();
+    expect(wrapper.text()).toContain("ntacorn-shop");
+    expect(wrapper.text()).toContain("4242");
+    expect(wrapper.text()).toContain("neotamia/shop");
+    expect(wrapper.text()).toContain("2 accounts, 2 repositories");
+    expect(wrapper.text()).toContain("suspended");
+    expect(wrapper.html()).not.toContain("Iv1.0123456789abcdef");
+  });
+
+  test("the git page teaches the setup command when no App exists", async () => {
+    const missing = problem(409, "GIT_APP_NOT_CONFIGURED", "No Git App is configured");
+    serve({ "GET /git/github/app": missing, "GET /git/installations": missing });
+    const wrapper = await mountSuspended(GitPage);
+    await settle();
+    expect(wrapper.text()).toContain("No GitHub App yet");
+    expect(wrapper.text()).toContain("acorn git app setup");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Installations");
+  });
+
+  test("the resource page shows the linked repository and the triggers", async () => {
+    serve();
+    const wrapper = await mountSuspended(ResourcePage, { route: `/resources/${ids.api}?tab=git` });
+    await settle();
+    expect(wrapper.get('a[href="https://github.com/neotamia/shop/tree/main/api"]').text()).toContain("neotamia/shop");
+    const triggers = wrapper
+      .get('[aria-label="Triggers"]')
+      .findAll("li")
+      .map(item => item.text());
+    expect(triggers[0]).toContain("main");
+    expect(triggers[0]).toContain("waits for the CI");
+    expect(triggers[1]).toContain("v*");
+    expect(triggers[1]).toContain("disabled");
+  });
+
+  test("an unlinked resource teaches the link command", async () => {
+    serve();
+    const wrapper = await mountSuspended(ResourcePage, { route: `/resources/${ids.web}?tab=git` });
+    await settle();
+    expect(wrapper.text()).toContain("Not linked to a repository");
+    expect(wrapper.text()).toContain("acorn resource link web <owner/repo>");
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  test("the project page shows the preview policy and the previews", async () => {
+    serve();
+    const wrapper = await mountSuspended(ProjectPage, { route: `/projects/${ids.project}` });
+    await settle();
+    const policy = wrapper.get('[aria-label="Preview policy"]').text();
+    expect(policy).toContain("Enabled");
+    expect(policy).toContain("Production");
+    expect(policy).toContain("7 days idle");
+    expect(policy).toContain("user preview");
+    const rows = wrapper.get('[aria-label="Previews"]').findAll("li");
+    expect(rows[0]?.text()).toContain("PR #15");
+    expect(rows[0]?.text()).toContain("awaiting_approval");
+    expect(rows[0]?.text()).toContain("acorn preview approve 15");
+    expect(rows[1]?.text()).toContain("api-pr-12-shop.preview.example.com");
+    expect(rows[1]?.find("time").attributes("datetime")).toBe("2027-01-01T09:00:00.000Z");
   });
 });

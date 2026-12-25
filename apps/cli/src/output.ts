@@ -19,6 +19,12 @@ export function renderTable(headers: string[], rows: string[][], empty = "Nothin
   return [line(headers), ...rows.map(line)].join("\n") + "\n";
 }
 
+/** `label  value` lines, aligned. */
+export function renderFields(fields: [string, string][]): string {
+  const width = Math.max(...fields.map(([label]) => label.length));
+  return fields.map(([label, value]) => `${label.padEnd(width)}  ${value}`).join("\n") + "\n";
+}
+
 export function formatDate(value: unknown): string {
   if (value instanceof Date) return value.toISOString().replace(/\.\d{3}Z$/, "Z");
   return typeof value === "string" ? value : "-";

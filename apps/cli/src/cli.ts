@@ -14,7 +14,18 @@ import {
   varList,
   varSet,
 } from "./commands/resources";
+import {
+  gitAppRemove,
+  gitAppSetup,
+  gitAppShow,
+  gitRepos,
+  resourceLink,
+  resourceRepo,
+  resourceUnlink,
+} from "./commands/git";
+import { previewApprove, previewDestroy, previewList, previewPolicy } from "./commands/previews";
 import { serverAdd, serverList, serverRemove, serverShow, serverToken } from "./commands/servers";
+import { triggerAdd, triggerList, triggerRemove } from "./commands/triggers";
 import { validate } from "./commands/validate";
 import { createContext, type Command, type Io } from "./context";
 import { describeError } from "./errors";
@@ -37,6 +48,20 @@ export const COMMANDS: readonly Command[] = [
   resourceRestart,
   resourceStop,
   resourceConfig,
+  resourceLink,
+  resourceUnlink,
+  resourceRepo,
+  gitAppSetup,
+  gitAppShow,
+  gitAppRemove,
+  gitRepos,
+  triggerAdd,
+  triggerList,
+  triggerRemove,
+  previewPolicy,
+  previewList,
+  previewApprove,
+  previewDestroy,
   domainAdd,
   domainList,
   varSet,
@@ -49,6 +74,8 @@ export const COMMANDS: readonly Command[] = [
 ];
 
 const byName = new Map(COMMANDS.map(command => [command.name, command]));
+/** `git app setup` has three words. */
+const MAX_COMMAND_WORDS = Math.max(...COMMANDS.map(command => command.name.split(" ").length));
 
 const GLOBAL_HELP = `Global options:
   --json               Print JSON instead of text
@@ -77,7 +104,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     io.stdout(`${version}\n`);
     return 0;
   }
-  const split = splitCommand(argv, words => byName.has(words.join(" ")));
+  const split = splitCommand(argv, words => byName.has(words.join(" ")), MAX_COMMAND_WORDS);
   const command = split.unknown ? undefined : byName.get(split.words.join(" "));
   if (!command) {
     const typed = split.words.join(" ");

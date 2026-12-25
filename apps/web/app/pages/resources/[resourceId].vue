@@ -22,6 +22,7 @@
     { value: "domains", label: "Domains" },
     { value: "configuration", label: "Configuration" },
     { value: "variables", label: "Variables" },
+    { value: "git", label: "Git" },
   ];
 
   function refreshAll() {
@@ -32,6 +33,8 @@
       `resource:${id}:domains`,
       `resource:${id}:effective-config`,
       `resource:${id}:variables`,
+      `resource:${id}:repository`,
+      `resource:${id}:triggers`,
     ]);
   }
 </script>
@@ -110,6 +113,9 @@
             <AppPanel title="Resource variables" description="Secret values are never returned by the API.">
               <AppVariableList :resource-id="resource.data.value.id" />
             </AppPanel>
+          </TabsContent>
+          <TabsContent value="git" class="mt-4 focus-visible:outline-none">
+            <AppResourceGit :resource-id="resource.data.value.id" :resource-slug="resource.data.value.slug" />
           </TabsContent>
         </AppTabs>
       </template>

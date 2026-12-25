@@ -1,22 +1,45 @@
-// The API app (apps/api createApp) over fake services, for the browser tests of the server views:
-// no PostgreSQL, Redis or Docker, and server routes that answer before lot M implements them. The
-// API package only exports its types, hence the relative imports of its sources.
+// The API app (apps/api createApp) over fake services, for the browser tests of the server and Git
+// views: no PostgreSQL, Redis or Docker, and server and Git routes that answer before lots M and Q
+// implement them. The API package only exports its types, hence the relative imports of its sources.
 import { AcornError } from "@neotamia/ntacorn-contracts";
 import { createApp } from "../../../api/src/app";
 import { createStaticTokenAuthenticator } from "../../../api/src/auth/static-token";
 import type { ControlPlane } from "../../../api/src/control-plane";
-import { environments, project, resources, servers } from "../fixtures/api";
+import {
+  environments as permanentEnvironments,
+  gitApp,
+  installations,
+  previewEnvironment,
+  previewPolicy,
+  previews,
+  project,
+  repositoryLink,
+  resources,
+  servers,
+  triggers,
+} from "../fixtures/api";
 import { E2E_TOKEN } from "./token";
 
 const port = Number(process.env.E2E_API_PORT ?? 18550);
 const webOrigin = process.env.E2E_WEB_ORIGIN ?? "http://127.0.0.1:18551";
 
-function found<T>(item: T | undefined, code: "PROJECT_NOT_FOUND" | "ENVIRONMENT_NOT_FOUND" | "SERVER_NOT_FOUND") {
-  if (item === undefined) throw new AcornError(code, "Not found");
+const environments = [...permanentEnvironments, previewEnvironment];
+
+type NotFoundCode =
+  "PROJECT_NOT_FOUND" | "ENVIRONMENT_NOT_FOUND" | "RESOURCE_NOT_FOUND" | "SERVER_NOT_FOUND" | "NOT_FOUND";
+
+function found<T>(item: T | undefined, code: NotFoundCode, message = "Not found") {
+  if (item === undefined) throw new AcornError(code, message);
   return item;
 }
 
-// Only the reads of the server, project and resource views.
+const resourceById = (resourceId: string) =>
+  found(
+    resources.find(item => item.id === resourceId),
+    "RESOURCE_NOT_FOUND"
+  );
+
+// Only the reads of the server, project, resource and Git views.
 const controlPlane = {
   catalog: {
     listProjects: async () => ({ items: [project] }),
@@ -32,6 +55,35 @@ const controlPlane = {
     listResources: async (environmentId: string) => ({
       items: resources.filter(item => item.environmentId === environmentId),
     }),
+    resource: async (resourceId: string) => resourceById(resourceId),
+  },
+  // The resource page opens on its deployments tab; these resources have none.
+  deployments: {
+    async list(resourceId: string) {
+      resourceById(resourceId);
+      return { items: [] };
+    },
+  },
+  git: {
+    app: async () => gitApp,
+    installations: async () => ({ items: installations }),
+    async repositoryLink(resourceId: string) {
+      resourceById(resourceId);
+      return found(
+        repositoryLink.resourceId === resourceId ? repositoryLink : undefined,
+        "NOT_FOUND",
+        "The resource has no linked repository"
+      );
+    },
+    async triggers(resourceId: string) {
+      resourceById(resourceId);
+      return { items: triggers.filter(item => item.resourceId === resourceId) };
+    },
+    async previewPolicy(projectId: string) {
+      found(projectId === project.id ? project : undefined, "PROJECT_NOT_FOUND");
+      return previewPolicy;
+    },
+    previews: async (projectId: string) => ({ items: previews.filter(item => item.projectId === projectId) }),
   },
   servers: {
     list: async () => ({ items: servers }),
