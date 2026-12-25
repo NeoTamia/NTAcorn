@@ -3,6 +3,7 @@ import { AcornError, ERROR_DETAILS } from "@neotamia/ntacorn-contracts";
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import type { ControlPlane } from "@/control-plane";
+import { createServerService } from "@/control-plane/servers";
 import { ERROR_STATUSES } from "@/problem";
 
 const TOKEN = "t".repeat(40);
@@ -24,6 +25,7 @@ const controlPlane = {
       return PROJECT;
     },
   },
+  servers: createServerService({} as never),
 } as unknown as ControlPlane;
 
 const app = (ready = true) =>
@@ -109,7 +111,37 @@ describe("API v1", () => {
     const paths = Object.keys(document.paths).filter(path => path.startsWith("/api/v1"));
     expect(paths).toContain("/api/v1/resources/{resourceId}/deployments");
     expect(paths).toContain("/api/v1/config/validate");
-    expect(paths).toHaveLength(21);
+    expect(paths).toContain("/api/v1/servers/{serverId}/join-token");
+    expect(paths).toContain("/api/v1/agents/join");
+    expect(paths).toHaveLength(25);
+  });
+
+  test("server routes are guarded and answer 501 until lot M implements them", async () => {
+    expect(await problemFor(new Request("http://localhost/api/v1/servers"))).toMatchObject({ status: 401 });
+    expect(await problemFor(new Request("http://localhost/api/v1/servers", { headers: authorized }))).toMatchObject({
+      status: 501,
+      body: { code: "NOT_IMPLEMENTED" },
+    });
+  });
+
+  test("the agent join needs no administrator token, only a valid body", async () => {
+    const join = (body: unknown) =>
+      new Request("http://localhost/api/v1/agents/join", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    expect(await problemFor(join({ token: "short" }))).toMatchObject({
+      status: 422,
+      body: { code: "VALIDATION_ERROR" },
+    });
+    const valid = {
+      token: "t".repeat(43),
+      csrPem: "-----BEGIN CERTIFICATE REQUEST-----\nMIIB\n-----END CERTIFICATE REQUEST-----\n",
+      endpoint: "https://10.0.0.2:7443",
+      agentVersion: "0.1.0",
+    };
+    expect(await problemFor(join(valid))).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
   });
 
   test("an authenticator without a configured token refuses everything", async () => {

@@ -1,23 +1,59 @@
-import type { AgentClient, RuntimeAdapter } from "@neotamia/ntacorn-contracts";
+import {
+  AcornError,
+  LOCAL_SERVER_ID,
+  withServerLabels,
+  withServerState,
+  type AgentClient,
+  type Builder,
+  type RuntimeAdapter,
+} from "@neotamia/ntacorn-contracts";
+import type { Registry } from "@neotamia/ntacorn-core";
+
+export interface LocalAgentOptions {
+  /** Builders of the control plane, by build type. Without them every build is refused. */
+  builders?: Registry<Builder> | undefined;
+}
 
 /**
- * In-process agent of M1 (Q3): the control plane drives the local Docker engine through the
- * RuntimeAdapter. M2 replaces it with a RemoteAgent speaking the same AgentClient protocol over mTLS.
+ * In-process agent of the `local` server (Q3, M2-E): the control plane drives the local Docker engine
+ * through the RuntimeAdapter. Remote servers get a RemoteAgent speaking the same AgentClient protocol
+ * over mTLS (M2). Every object it creates carries the label of the local server (I25).
  */
-export function createLocalAgent(runtime: RuntimeAdapter): AgentClient {
+export function createLocalAgent(runtime: RuntimeAdapter, { builders }: LocalAgentOptions = {}): AgentClient {
   return {
     async deploy(spec, ctx) {
-      const applied = await runtime.apply(spec, ctx);
+      const labelled = withServerLabels(spec, LOCAL_SERVER_ID);
+      const applied = await runtime.apply(labelled, ctx);
       ctx.emit({ type: "step", message: "Verifying health", data: { step: "verify" } });
-      const verified = await runtime.verify(spec, ctx);
+      const verified = await runtime.verify(labelled, ctx);
       return { ...applied, ...verified };
     },
     restart: ref => runtime.restart(ref),
     stop: ref => runtime.stop(ref),
     remove: (ref, options) => runtime.remove(ref, options),
     logs: (ref, options) => runtime.logs(ref, options),
+    reconcile: (desired, ctx) => runtime.reconcile(withServerState(desired, LOCAL_SERVER_ID), ctx),
     async health() {
-      return { ok: true, runtime: runtime.kind };
+      return { ok: true, runtime: runtime.kind, serverId: LOCAL_SERVER_ID };
+    },
+    // The control plane fetched the source on this same host to read paas.yaml: the local builders
+    // reuse that checkout (request.source.path), so M1 builds are unchanged and nothing is cloned
+    // twice. `ctx.credential` is only for agents that clone themselves.
+    async build(request, ctx) {
+      const builder = builders?.find(request.build.type);
+      if (!builder)
+        throw new AcornError("UNSUPPORTED_BUILD_TYPE", `Builds of type ${request.build.type} are not supported`);
+      return builder.build(request, { signal: ctx.signal, log: ctx.log });
+    },
+    // Stub until the TLS probe of the agent (lot K) is shared: every host stays pending, as in M1.
+    async probeCertificates(hosts) {
+      const checkedAt = new Date().toISOString();
+      return hosts.map(host => ({
+        host,
+        state: "pending" as const,
+        checkedAt,
+        message: "The local server does not probe certificates yet",
+      }));
     },
   };
 }

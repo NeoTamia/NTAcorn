@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Builder, DeploymentStatus, ResourceSpec } from "@neotamia/ntacorn-contracts";
-import { createDeploymentPipeline, createRegistry } from "@neotamia/ntacorn-core";
+import { createDeploymentPipeline } from "@neotamia/ntacorn-core";
 import {
   createFakeAgent,
+  createFakeAgentRegistry,
   createFakeBuilder,
   createFakeConfigEngine,
   createFakeContextPort,
@@ -36,14 +37,14 @@ function setup(options: { spec?: ResourceSpec; builder?: Builder; concurrency?: 
   const cancellations = createLocalCancellationChannel();
   const context = makeContext({ spec: options.spec });
   const contexts = createFakeContextPort(context);
-  const builders = createRegistry<Builder>("builders");
-  builders.register("dockerfile", options.builder ?? createFakeBuilder("dockerfile"));
-  builders.register("image", createFakeBuilder("image"));
+  const builders = {
+    dockerfile: options.builder ?? createFakeBuilder("dockerfile"),
+    image: createFakeBuilder("image"),
+  };
   const pipeline = createDeploymentPipeline({
     store,
     context: contexts,
-    agent: createFakeAgent(),
-    builders,
+    agents: createFakeAgentRegistry(createFakeAgent(undefined, { builders })),
     fetcher: createFakeFetcher(),
     workspace: createFakeWorkspace(),
     config: createFakeConfigEngine(),

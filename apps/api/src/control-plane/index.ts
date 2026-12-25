@@ -1,6 +1,7 @@
 import { createCatalogService } from "./catalog";
 import { createDeletionService } from "./deletion";
 import { createDeploymentService } from "./deployments";
+import { createServerService } from "./servers";
 import { createBackgroundTasks, createLookups, type ControlPlaneDependencies } from "./types";
 
 export { createDeploymentContextPort, type ContextLoader } from "./context";
@@ -14,6 +15,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     catalog: createCatalogService(dependencies, find),
     deployments: createDeploymentService(dependencies, find),
     deletion: createDeletionService(dependencies, find, tasks),
+    servers: createServerService(dependencies),
     /** Resolves once the background deletions are done (tests, shutdown). */
     idle: () => tasks.idle(),
   };
