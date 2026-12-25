@@ -1,6 +1,10 @@
-import { createApiClient } from "@neotamia/ntacorn-api-client";
+import { createApiClient, type ApiClient } from "@neotamia/ntacorn-api-client";
 
-export function useApi() {
+/** Typed API client, authenticated with the stored token unless another one is given. */
+export function useApi(token?: string): ApiClient {
   const config = useRuntimeConfig();
-  return createApiClient(import.meta.server ? config.apiBaseUrl : config.public.apiBaseUrl);
+  const stored = useToken().token.value;
+  return createApiClient(import.meta.server ? config.apiBaseUrl : config.public.apiBaseUrl, {
+    token: token ?? stored ?? undefined,
+  });
 }

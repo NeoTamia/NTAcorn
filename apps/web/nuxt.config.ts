@@ -5,6 +5,9 @@ export default defineNuxtConfig({
   css: ["~/assets/css/main.css"],
   devtools: { enabled: false },
   nitro: { preset: "bun" },
+  // Client rendering only: the administrator token lives in the tab's sessionStorage, so the server
+  // could never render authenticated data.
+  ssr: false,
   runtimeConfig: {
     apiBaseUrl: process.env.NUXT_API_BASE_URL ?? "http://localhost:8080",
     public: {
