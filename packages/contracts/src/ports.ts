@@ -114,6 +114,12 @@ export const DesiredRuntimeStateSchema = Type.Object(
     deployments: Type.Array(DeploymentSpecSchema),
     /** Network names that must exist, with the edge attached when `edge` is true. */
     networks: Type.Array(Type.Object({ name: Type.String(), edge: Type.Boolean() }, { additionalProperties: false })),
+    /**
+     * True when the control plane could not read every deployment it wants (invalid snapshot):
+     * reconcile then only repairs (networks, edge attachments) and removes nothing, since what
+     * looks orphan may be wanted.
+     */
+    partial: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false }
 );
@@ -254,6 +260,8 @@ export interface AgentClient {
   remove(ref: RuntimeResourceRef, options: { volumes: RemoveVolumesPolicy }): Promise<void>;
   logs(ref: RuntimeResourceRef, options: LogOptions): AsyncIterable<LogLine>;
   health(): Promise<AgentHealth>;
+  /** Repairs the node from the desired state (RuntimeAdapter.reconcile), at control plane start. */
+  reconcile(desired: DesiredRuntimeState, ctx: RuntimeContext): Promise<ReconcileReport>;
 }
 
 export interface Authenticator {
