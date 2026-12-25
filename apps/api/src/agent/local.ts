@@ -4,14 +4,31 @@ import {
   withServerLabels,
   type AgentClient,
   type Builder,
+  type CertificateProbeResult,
   type RuntimeAdapter,
 } from "@neotamia/ntacorn-contracts";
 import type { Registry } from "@neotamia/ntacorn-core";
 
+/** TLS probe of the local edge, one result per host (M2-G). */
+export type CertificateProbe = (hosts: string[]) => Promise<CertificateProbeResult[]>;
+
 export interface LocalAgentOptions {
   /** Builders of the control plane, by build type. Without them every build is refused. */
   builders?: Registry<Builder> | undefined;
+  /** Probe of the local acorn-caddy (bootstrap: lot K's prober). Default `pendingProbe`. */
+  probeCertificates?: CertificateProbe | undefined;
 }
+
+/** Every host stays `pending`, as in M1: what a LocalAgent without a prober answers. */
+export const pendingProbe: CertificateProbe = async hosts => {
+  const checkedAt = new Date().toISOString();
+  return hosts.map(host => ({
+    host,
+    state: "pending" as const,
+    checkedAt,
+    message: "The local server does not probe certificates yet",
+  }));
+};
 
 /**
  * In-process agent of the `local` server (Q3, M2-E): the control plane drives the local Docker engine
@@ -19,7 +36,10 @@ export interface LocalAgentOptions {
  * over mTLS (M2). What it deploys carries the label of the local server (I25); objects without the
  * label, such as networks a reconcile recreates, belong to the local server too (isOnServer).
  */
-export function createLocalAgent(runtime: RuntimeAdapter, { builders }: LocalAgentOptions = {}): AgentClient {
+export function createLocalAgent(
+  runtime: RuntimeAdapter,
+  { builders, probeCertificates = pendingProbe }: LocalAgentOptions = {}
+): AgentClient {
   return {
     async deploy(spec, ctx) {
       const labelled = withServerLabels(spec, LOCAL_SERVER_ID);
@@ -45,15 +65,6 @@ export function createLocalAgent(runtime: RuntimeAdapter, { builders }: LocalAge
         throw new AcornError("UNSUPPORTED_BUILD_TYPE", `Builds of type ${request.build.type} are not supported`);
       return builder.build(request, { signal: ctx.signal, log: ctx.log });
     },
-    // Stub until the TLS probe of the agent (lot K) is shared: every host stays pending, as in M1.
-    async probeCertificates(hosts) {
-      const checkedAt = new Date().toISOString();
-      return hosts.map(host => ({
-        host,
-        state: "pending" as const,
-        checkedAt,
-        message: "The local server does not probe certificates yet",
-      }));
-    },
+    probeCertificates: hosts => probeCertificates(hosts),
   };
 }

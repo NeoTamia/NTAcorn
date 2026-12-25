@@ -43,6 +43,7 @@
       "dependencies": {
         "@elysia/cors": "catalog:",
         "@elysia/openapi": "catalog:",
+        "@neotamia/ntacorn-agent-client": "workspace:*",
         "@neotamia/ntacorn-build-dockerfile": "workspace:*",
         "@neotamia/ntacorn-build-image": "workspace:*",
         "@neotamia/ntacorn-contracts": "workspace:*",
@@ -52,6 +53,7 @@
         "@neotamia/ntacorn-git-cli": "workspace:*",
         "@neotamia/ntacorn-project-config": "workspace:*",
         "@neotamia/ntacorn-runtime-docker": "workspace:*",
+        "@neotamia/ntacorn-transport-mtls": "workspace:*",
         "drizzle-orm": "catalog:",
         "elysia": "catalog:",
         "typebox": "catalog:",

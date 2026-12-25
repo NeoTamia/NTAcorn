@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   LABELS,
+  LOCAL_SERVER_ID,
   acornLabels,
   runtimeProjectName,
   type AgentClient,
@@ -100,8 +101,17 @@ async function resource(environmentId: string, slug: string, spec: object): Prom
   return created.body.id;
 }
 
-const reconcile = () =>
-  reconcileAtStart({ pipeline: h.pipeline, repositories: h.repositories, agent, instanceId, log: silent });
+/** The start-up reconcile with the local server alone, served by the Docker LocalAgent. */
+const reconcile = async () =>
+  (
+    await reconcileAtStart({
+      pipeline: h.pipeline,
+      repositories: h.repositories,
+      agents: { agentOf: server => (server.id === LOCAL_SERVER_ID ? agent : null) },
+      instanceId,
+      log: silent,
+    })
+  ).get(LOCAL_SERVER_ID) ?? null;
 
 async function cleanup(): Promise<void> {
   const label = `label=${LABELS.instance}=${instanceId}`;

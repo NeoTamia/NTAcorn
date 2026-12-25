@@ -1,13 +1,18 @@
+import { join } from "node:path";
+import { createRemoteAgent } from "@neotamia/ntacorn-agent-client";
 import { createDockerfileBuilder } from "@neotamia/ntacorn-build-dockerfile";
 import { createImageBuilder } from "@neotamia/ntacorn-build-image";
-import type {
-  AgentClient,
-  AgentRegistry,
-  Builder,
-  DeploymentStore,
-  EdgeProvider,
-  RuntimeAdapter,
-  SourceFetcher,
+import {
+  DEFAULT_AGENT_REATTACH_TIMEOUT_MS,
+  LOCAL_SERVER_ID,
+  LOCAL_SERVER_SLUG,
+  type AgentClient,
+  type Builder,
+  type CertificateAuthority,
+  type DeploymentStore,
+  type EdgeProvider,
+  type RuntimeAdapter,
+  type SourceFetcher,
 } from "@neotamia/ntacorn-contracts";
 import {
   createDeploymentPipeline,
@@ -19,11 +24,13 @@ import {
   type Registry,
   type WorkspacePort,
 } from "@neotamia/ntacorn-core";
-import { createCaddyEdge } from "@neotamia/ntacorn-edge-caddy";
+import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
-import { createLocalAgent } from "./agent/local";
-import { createLocalAgentRegistry } from "./agent/registry";
+import { createOpensslCertificateAuthority, mtlsFetch } from "@neotamia/ntacorn-transport-mtls";
+import { createLocalAgent, type CertificateProbe } from "./agent/local";
+import { createAgentRegistry, type AgentDirectory, type RemoteAgentFactory, type ServerAgents } from "./agent/registry";
+import { createControlPlaneIdentity, createRemoteAgentFactory, lazyCertificateAuthority } from "./agent/remote";
 import { createFileWorkspace } from "./worker/workspace";
 
 // Composition root of the control plane (NTA-9). This is the only place that knows the concrete
@@ -43,6 +50,27 @@ export interface PlatformOptions {
   workspace?: WorkspacePort | undefined;
   bus?: EventBus | undefined;
   leaseMs?: number | undefined;
+  /**
+   * Servers and the server of each environment (M2), read by the agent registry. Default: only the
+   * local server, which every environment uses.
+   */
+  directory?: AgentDirectory | undefined;
+  /** ACORN_LOCAL_AGENT. Default true. */
+  localAgent?: boolean | undefined;
+  /** ACORN_CA_DIR. Default `<stateDir>/ca`. */
+  caDir?: string | undefined;
+  /** ACORN_AGENT_REATTACH_TIMEOUT. */
+  reattachTimeoutMs?: number | undefined;
+  /** Tests: the CA and the remote agents. Default openssl and the mTLS RemoteAgent. */
+  certificateAuthority?: CertificateAuthority | undefined;
+  createRemote?: RemoteAgentFactory | undefined;
+  /**
+   * ACORN_EDGE_PROBE_ADDRESS: HTTPS listener of the local edge for certificate probes. Default
+   * `<edgeContainer>:443`, its address on the platform network.
+   */
+  edgeProbeAddress?: { host: string; port: number } | undefined;
+  /** Tests: the TLS probe of the local edge. Default lot K's prober on `edgeProbeAddress`. */
+  probeCertificates?: CertificateProbe | undefined;
 }
 
 export interface Platform {
@@ -51,12 +79,34 @@ export interface Platform {
   edges: Registry<EdgeProvider>;
   builders: Registry<Builder>;
   fetchers: Registry<SourceFetcher>;
-  /** LocalAgent of the local server. */
+  /** LocalAgent of the local server, built even when ACORN_LOCAL_AGENT=false keeps it out of the registry. */
   agent: AgentClient;
   /** Agent of each server; the pipeline resolves the environment's through it (M2). */
-  agents: AgentRegistry;
+  agents: ServerAgents;
+  /** Instance CA (M2-C), created on first use in `caDir`. */
+  certificateAuthority: CertificateAuthority;
   pipeline: DeploymentPipeline;
 }
+
+/** Directory of an API without servers: everything is on the local server. */
+const LOCAL_ONLY: AgentDirectory = {
+  servers: {
+    async get(serverId) {
+      if (serverId !== LOCAL_SERVER_ID) return null;
+      const now = new Date();
+      return {
+        id: LOCAL_SERVER_ID,
+        slug: LOCAL_SERVER_SLUG,
+        name: "Local",
+        kind: "local",
+        status: "online",
+        createdAt: now,
+        updatedAt: now,
+      };
+    },
+  },
+  environments: { findById: async () => ({ serverId: LOCAL_SERVER_ID }) as never },
+};
 
 export function bootstrap(options: PlatformOptions): Platform {
   const bus = options.bus ?? createEventBus();
@@ -73,6 +123,9 @@ export function bootstrap(options: PlatformOptions): Platform {
       emitter: createComposeEmitter(),
       instanceId: options.instanceId,
       stateDir: options.stateDir,
+      // I25: the local reconcile and removals only touch the local server's objects, so a remote
+      // agent running on the same daemon is left alone.
+      serverId: LOCAL_SERVER_ID,
     })
   );
 
@@ -83,8 +136,31 @@ export function bootstrap(options: PlatformOptions): Platform {
   const fetchers = createRegistry<SourceFetcher>("fetchers");
   fetchers.register("git", createGitCliFetcher({ allowFileUrls: options.allowFileGitUrls }));
 
-  const agent = createLocalAgent(runtimes.get("docker"), { builders });
-  const agents = createLocalAgentRegistry(agent);
+  const probeAddress = options.edgeProbeAddress ?? { host: edges.get("caddy").containerName, port: 443 };
+  const prober = createCertificateProber(probeAddress);
+  const agent = createLocalAgent(runtimes.get("docker"), {
+    builders,
+    probeCertificates: options.probeCertificates ?? (hosts => prober.probe(hosts)),
+  });
+  const certificateAuthority =
+    options.certificateAuthority ??
+    lazyCertificateAuthority(() =>
+      createOpensslCertificateAuthority({ dir: options.caDir ?? join(options.stateDir, "ca") })
+    );
+  // Remote servers: the RemoteAgent of lot L over its pinned mTLS fetch, with the control plane identity.
+  const createRemote =
+    options.createRemote ??
+    createRemoteAgentFactory({
+      identity: createControlPlaneIdentity({ ca: certificateAuthority, instanceId: options.instanceId }),
+      reattachTimeoutMs: options.reattachTimeoutMs ?? DEFAULT_AGENT_REATTACH_TIMEOUT_MS,
+      mtlsFetch,
+      createRemoteAgent,
+    });
+  const agents = createAgentRegistry({
+    local: options.localAgent === false ? undefined : agent,
+    directory: options.directory ?? LOCAL_ONLY,
+    createRemote,
+  });
   const pipeline = createDeploymentPipeline({
     store: options.store,
     context: options.context,
@@ -95,5 +171,5 @@ export function bootstrap(options: PlatformOptions): Platform {
     leaseMs: options.leaseMs,
   });
 
-  return { bus, runtimes, edges, builders, fetchers, agent, agents, pipeline };
+  return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, pipeline };
 }

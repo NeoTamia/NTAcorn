@@ -1,4 +1,5 @@
-import { isHostname } from "@neotamia/ntacorn-contracts";
+import { join } from "node:path";
+import { DEFAULT_AGENT_REATTACH_TIMEOUT_MS, DEFAULT_HEARTBEAT_MS, isHostname } from "@neotamia/ntacorn-contracts";
 import { parseSecretKey } from "@neotamia/ntacorn-database";
 
 export interface ApiEnv {
@@ -21,6 +22,38 @@ export interface ApiEnv {
   allowFileGitUrls: boolean;
   /** Edge container the runtime attaches to managed networks. Default acorn-caddy. */
   edgeContainer: string | undefined;
+  /** ACORN_LOCAL_AGENT (M2-E): false for a control plane that runs no workload. Default true. */
+  localAgent: boolean;
+  /** ACORN_CA_DIR: the instance certificate authority. Default `<ACORN_STATE_DIR>/ca`. */
+  caDir: string;
+  /** ACORN_PUBLIC_URL: the URL agents join through, written in the join command. */
+  publicUrl: string | undefined;
+  /** ACORN_AGENT_HEARTBEAT_MS: period of the server heartbeat. */
+  heartbeatMs: number;
+  /** ACORN_AGENT_REATTACH_TIMEOUT (ms, M2-H): how long an operation tries to reattach to an unreachable agent. */
+  reattachTimeoutMs: number;
+  /** ACORN_EDGE_PROBE_ADDRESS (`host:port`): the local edge's HTTPS listener for certificate probes. */
+  edgeProbeAddress: { host: string; port: number } | undefined;
+}
+
+/** `host:port`, `[ipv6]:port` included. */
+function hostPort(name: string): { host: string; port: number } | undefined {
+  const raw = process.env[name];
+  if (!raw) return undefined;
+  const match = /^(\[[0-9a-fA-F:.]+\]|[^:\s]+):(\d{1,5})$/.exec(raw);
+  const port = Number(match?.[2]);
+  if (!match?.[1] || !Number.isInteger(port) || port < 1 || port > 65_535) throw new Error(`${name} must be host:port`);
+  return { host: match[1].replace(/^\[(.*)\]$/, "$1"), port };
+}
+
+/** An integer of milliseconds within bounds, or the default when unset. */
+function milliseconds(name: string, fallback: number, min: number, max: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max)
+    throw new Error(`${name} must be an integer of milliseconds between ${min} and ${max}`);
+  return value;
 }
 
 // A leading `*.` allows any subdomain depth, for example worktree-isolated
@@ -85,6 +118,17 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     throw new Error("ACORN_SECRET_KEY must hold 32 bytes, as 64 hex characters or base64");
   }
   const allowFileGitUrls = process.env.ACORN_GIT_ALLOW_FILE_URLS === "true";
+  const localAgentText = process.env.ACORN_LOCAL_AGENT || "true";
+  if (localAgentText !== "true" && localAgentText !== "false")
+    throw new Error("ACORN_LOCAL_AGENT must be true or false");
+  const publicUrl = process.env.ACORN_PUBLIC_URL || undefined;
+  const parsedPublicUrl = publicUrl ? URL.parse(publicUrl) : undefined;
+  if (
+    publicUrl &&
+    (!parsedPublicUrl || !["http:", "https:"].includes(parsedPublicUrl.protocol) || parsedPublicUrl.search)
+  )
+    throw new Error("ACORN_PUBLIC_URL must be an HTTP(S) URL without a query");
+  const stateDir = process.env.ACORN_STATE_DIR || ".acorn-state";
   return {
     host: nook.HOST ?? process.env.API_HOST ?? "0.0.0.0",
     port,
@@ -92,11 +136,22 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     databaseUrl,
     redisUrl,
     adminToken,
-    stateDir: process.env.ACORN_STATE_DIR || ".acorn-state",
+    stateDir,
     deployConcurrency,
     baseDomain,
     secretKey,
     allowFileGitUrls,
     edgeContainer: process.env.ACORN_EDGE_CONTAINER || undefined,
+    localAgent: localAgentText === "true",
+    caDir: process.env.ACORN_CA_DIR || join(stateDir, "ca"),
+    publicUrl: publicUrl?.replace(/\/$/, ""),
+    heartbeatMs: milliseconds("ACORN_AGENT_HEARTBEAT_MS", DEFAULT_HEARTBEAT_MS, 1_000, 3_600_000),
+    edgeProbeAddress: hostPort("ACORN_EDGE_PROBE_ADDRESS"),
+    reattachTimeoutMs: milliseconds(
+      "ACORN_AGENT_REATTACH_TIMEOUT",
+      DEFAULT_AGENT_REATTACH_TIMEOUT_MS,
+      1_000,
+      3_600_000
+    ),
   };
 }

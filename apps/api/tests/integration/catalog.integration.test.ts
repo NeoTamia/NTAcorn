@@ -38,7 +38,7 @@ describe("projects and environments", () => {
     expect(twice).toMatchObject({ status: 409, body: { code: "SLUG_TAKEN" } });
   });
 
-  test("environments are on the local server; another serverId answers 501 until remote servers ship", async () => {
+  test("environments are on the local server by default; an unknown serverId is not found", async () => {
     const { project } = await seed(h);
     const local = await h.api("POST", `/projects/${project.id}/environments`, {
       slug: "qa",
@@ -52,8 +52,11 @@ describe("projects and environments", () => {
       name: "Edge",
       ...remote,
     });
-    expect(created).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
-    expect((await h.api("PATCH", `/environments/${local.body.id}`, remote)).status).toBe(501);
+    expect(created).toMatchObject({ status: 404, body: { code: "SERVER_NOT_FOUND" } });
+    expect(await h.api("PATCH", `/environments/${local.body.id}`, remote)).toMatchObject({
+      status: 404,
+      body: { code: "SERVER_NOT_FOUND" },
+    });
     const kept = await h.api("PATCH", `/environments/${local.body.id}`, { serverId: LOCAL_SERVER_ID });
     expect(kept).toMatchObject({ status: 200, body: { serverId: LOCAL_SERVER_ID } });
   });

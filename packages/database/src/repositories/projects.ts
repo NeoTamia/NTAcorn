@@ -3,6 +3,8 @@ import {
   DEFAULT_ENVIRONMENT,
   DEFAULT_INSTANCE_DEFAULTS,
   EnvironmentDefaultsSchema,
+  IN_FLIGHT_STATUSES,
+  LOCAL_SERVER_ID,
   GitSourceSchema,
   InstanceDefaultsSchema,
   PreviewInfoSchema,
@@ -11,14 +13,25 @@ import {
   type EnvironmentKind,
   type InstanceSettingsView,
   type LifecycleStatus,
+  type NetworkScope,
   type Project,
+  type ProjectDefaults,
+  platformHostname,
 } from "@neotamia/ntacorn-contracts";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import { fromJsonb, toJsonb } from "../json";
-import { environments, instanceSettings, projects } from "../schema";
+import {
+  deployments,
+  domainAttachments,
+  environments,
+  instanceSettings,
+  projects,
+  resources,
+  servers,
+} from "../schema";
 import type { EnvironmentRepository, InstanceSettingsRepository, ProjectRepository } from "./catalog";
-import { compact, guarded, opt } from "./support";
+import { compact, guarded, opt, type Executor } from "./support";
 
 type InstanceRow = typeof instanceSettings.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -72,6 +85,45 @@ export function toEnvironment(row: EnvironmentRow): Environment {
   });
 }
 
+// I21 (spec M2 2.3): a project in `project` network scope shares one Docker network between its
+// environments, which only exists on one node. Checks run in the transaction that changes the
+// scope or the server, with the project row locked, so two requests cannot split a project.
+
+const SPANS_SERVERS = "A project in network scope `project` must keep all its environments on one server (I21)";
+
+async function instanceDefaultsOf(tx: Executor) {
+  const [row] = await tx.select().from(instanceSettings).where(eq(instanceSettings.id, 1)).limit(1);
+  return row ? toInstance(row).defaults : DEFAULT_INSTANCE_DEFAULTS;
+}
+
+/** The project's own scope, else the instance one. */
+async function networkScopeOf(tx: Executor, defaults: ProjectDefaults): Promise<NetworkScope> {
+  return defaults.network?.scope ?? (await instanceDefaultsOf(tx)).network.scope;
+}
+
+async function lockProject(tx: Executor, projectId: string) {
+  const [row] = await tx.select().from(projects).where(eq(projects.id, projectId)).for("update");
+  return row ? toProject(row) : null;
+}
+
+/** Servers the project's environments use, except `environmentId`'s. */
+async function serversOfProject(tx: Executor, projectId: string, except?: string): Promise<string[]> {
+  const rows = await tx
+    .selectDistinct({ serverId: environments.serverId })
+    .from(environments)
+    .where(and(eq(environments.projectId, projectId), except ? ne(environments.id, except) : undefined));
+  return rows.map(row => row.serverId);
+}
+
+/** I21 for a project whose environments would use `serverId` (plus those it has, except `except`). */
+async function ensureOneServer(tx: Executor, project: Project, serverId: string, except?: string): Promise<void> {
+  if ((await networkScopeOf(tx, project.defaults)) !== "project") return;
+  const others = await serversOfProject(tx, project.id, except);
+  if (others.some(other => other !== serverId)) throw new AcornError("NETWORK_SCOPE_SPANS_SERVERS", SPANS_SERVERS);
+}
+
+const SERVER_FK = "environments_server_id_servers_id_fkey";
+
 export function createInstanceRepository(db: Database): InstanceSettingsRepository {
   const read = async () => {
     const [row] = await db.select().from(instanceSettings).where(eq(instanceSettings.id, 1)).limit(1);
@@ -93,6 +145,18 @@ export function createInstanceRepository(db: Database): InstanceSettingsReposito
       return row ? toInstance(row) : null;
     },
     async update(input) {
+      if (input.defaults?.network.scope === "project") {
+        // Projects without their own scope inherit this one: none may span servers (I21).
+        const [spanning] = await db
+          .select({ projectId: environments.projectId })
+          .from(environments)
+          .innerJoin(projects, eq(projects.id, environments.projectId))
+          .where(sql`${projects.defaults} -> 'network' ->> 'scope' is null`)
+          .groupBy(environments.projectId)
+          .having(sql`count(distinct ${environments.serverId}) > 1`)
+          .limit(1);
+        if (spanning) throw new AcornError("NETWORK_SCOPE_SPANS_SERVERS", SPANS_SERVERS);
+      }
       const [row] = await db
         .update(instanceSettings)
         .set({
@@ -155,20 +219,31 @@ export function createProjectRepository(db: Database): ProjectRepository {
       return row ? toProject(row) : null;
     },
     async update(projectId, input) {
-      const [row] = await db
-        .update(projects)
-        .set({
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.description !== undefined ? { description: input.description } : {}),
-          ...(input.defaults !== undefined
-            ? { defaults: toJsonb(ProjectDefaultsSchema, input.defaults, "defaults") }
-            : {}),
-          ...(input.source !== undefined ? { source: toJsonb(GitSourceSchema, input.source, "source") } : {}),
-          updatedAt: sql`now()`,
-        })
-        .where(eq(projects.id, projectId))
-        .returning();
-      return row ? toProject(row) : null;
+      return db.transaction(async tx => {
+        if (input.defaults !== undefined) {
+          const current = await lockProject(tx, projectId);
+          if (!current) return null;
+          // The new defaults replace the old ones: I21 holds for the scope they give.
+          if ((await networkScopeOf(tx, input.defaults)) === "project") {
+            const used = await serversOfProject(tx, projectId);
+            if (used.length > 1) throw new AcornError("NETWORK_SCOPE_SPANS_SERVERS", SPANS_SERVERS);
+          }
+        }
+        const [row] = await tx
+          .update(projects)
+          .set({
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.description !== undefined ? { description: input.description } : {}),
+            ...(input.defaults !== undefined
+              ? { defaults: toJsonb(ProjectDefaultsSchema, input.defaults, "defaults") }
+              : {}),
+            ...(input.source !== undefined ? { source: toJsonb(GitSourceSchema, input.source, "source") } : {}),
+            updatedAt: sql`now()`,
+          })
+          .where(eq(projects.id, projectId))
+          .returning();
+        return row ? toProject(row) : null;
+      });
     },
     async markDeleting(projectId) {
       const [row] = await db
@@ -197,23 +272,32 @@ export function createEnvironmentRepository(db: Database): EnvironmentRepository
   return {
     async create(projectId, input) {
       const defaults = toJsonb(EnvironmentDefaultsSchema, input.defaults ?? {}, "defaults");
-      const [row] = await guarded(
+      const serverId = input.serverId ?? LOCAL_SERVER_ID;
+      const row = await guarded(
         {
           environments_project_slug_key: ["SLUG_TAKEN", `The environment slug "${input.slug}" is already used`],
           environments_project_id_projects_id_fkey: ["PROJECT_NOT_FOUND", `Project ${projectId} not found`],
+          [SERVER_FK]: ["SERVER_NOT_FOUND", `Server ${serverId} not found`],
         },
         () =>
-          db
-            .insert(environments)
-            .values({
-              id: Bun.randomUUIDv7(),
-              projectId,
-              slug: input.slug,
-              name: input.name,
-              kind: "permanent",
-              defaults,
-            })
-            .returning()
+          db.transaction(async tx => {
+            const project = await lockProject(tx, projectId);
+            if (!project) throw new AcornError("PROJECT_NOT_FOUND", `Project ${projectId} not found`);
+            await ensureOneServer(tx, project, serverId);
+            const [inserted] = await tx
+              .insert(environments)
+              .values({
+                id: Bun.randomUUIDv7(),
+                projectId,
+                slug: input.slug,
+                name: input.name,
+                kind: "permanent",
+                defaults,
+                serverId,
+              })
+              .returning();
+            return inserted;
+          })
       );
       if (!row) throw new AcornError("INTERNAL_ERROR", "Environment insert returned no row");
       return toEnvironment(row);
@@ -224,6 +308,14 @@ export function createEnvironmentRepository(db: Database): EnvironmentRepository
         .from(environments)
         .where(eq(environments.projectId, projectId))
         .orderBy(asc(environments.createdAt), asc(environments.id));
+      return rows.map(toEnvironment);
+    },
+    async listByServer(serverId) {
+      const rows = await db
+        .select()
+        .from(environments)
+        .where(eq(environments.serverId, serverId))
+        .orderBy(asc(environments.projectId), asc(environments.createdAt), asc(environments.id));
       return rows.map(toEnvironment);
     },
     async findById(environmentId) {
@@ -264,9 +356,102 @@ export function createEnvironmentRepository(db: Database): EnvironmentRepository
       );
       return rows.length > 0;
     },
-    // Skeleton of M2 (lot M): I20 and I21 checks, then the update of server_id.
-    async assignServer() {
-      throw new Error("not implemented");
+    async assignServer(environmentId, serverId) {
+      return guarded(
+        {
+          [SERVER_FK]: ["SERVER_NOT_FOUND", `Server ${serverId} not found`],
+          domain_attachments_host_key: ["DOMAIN_TAKEN", "A platform hostname of the new server is already attached"],
+        },
+        () =>
+          db.transaction(async tx => {
+            const [current] = await tx.select().from(environments).where(eq(environments.id, environmentId)).limit(1);
+            if (!current) return null;
+            // Project first, then the environment: the order every I21 check takes.
+            const project = await lockProject(tx, current.projectId);
+            const [row] = await tx.select().from(environments).where(eq(environments.id, environmentId)).for("update");
+            if (!project || !row) return null;
+            if (row.serverId === serverId) return toEnvironment(row);
+            const [server] = await tx.select().from(servers).where(eq(servers.id, serverId)).limit(1);
+            if (!server || server.status === "removing")
+              throw new AcornError("SERVER_NOT_FOUND", `Server ${serverId} not found`);
+
+            // I20: what runs or is about to run stays on the server it was sent to.
+            const [busy] = await tx
+              .select({ id: deployments.id })
+              .from(deployments)
+              .innerJoin(resources, eq(resources.id, deployments.resourceId))
+              .where(
+                and(
+                  eq(resources.environmentId, environmentId),
+                  inArray(deployments.status, ["active", "queued", ...IN_FLIGHT_STATUSES])
+                )
+              )
+              .limit(1);
+            if (busy)
+              throw new AcornError(
+                "ENVIRONMENT_HAS_DEPLOYMENTS",
+                "The environment has active or running deployments: stop or delete them before moving it (I20)"
+              );
+            await ensureOneServer(tx, project, serverId, environmentId);
+
+            const [moved] = await tx
+              .update(environments)
+              .set({ serverId, updatedAt: sql`now()` })
+              .where(eq(environments.id, environmentId))
+              .returning();
+            if (!moved) return null;
+            await renamePlatformDomains(tx, {
+              environmentId,
+              environmentSlug: row.slug,
+              projectSlug: project.slug,
+              baseDomain: server.baseDomain,
+            });
+            return toEnvironment(moved);
+          })
+      );
     },
   };
+}
+
+/**
+ * M2-F: platform hostnames use the base domain of the environment's server. Moving an environment
+ * renames the platform domain of each of its resources, and the redirects that point to it.
+ */
+async function renamePlatformDomains(
+  tx: Executor,
+  input: { environmentId: string; environmentSlug: string; projectSlug: string; baseDomain: string | null }
+): Promise<void> {
+  const baseDomain = input.baseDomain ?? (await tx.select().from(instanceSettings).limit(1))[0]?.baseDomain;
+  if (!baseDomain) return;
+  const rows = await tx
+    .select({ id: domainAttachments.id, host: domainAttachments.host, resourceId: resources.id, slug: resources.slug })
+    .from(domainAttachments)
+    .innerJoin(resources, eq(resources.id, domainAttachments.resourceId))
+    .where(and(eq(resources.environmentId, input.environmentId), eq(domainAttachments.origin, "platform")));
+  for (const row of rows) {
+    const host = platformHostname({
+      resource: row.slug,
+      environment: input.environmentSlug,
+      project: input.projectSlug,
+      baseDomain,
+    });
+    if (host === row.host) continue;
+    // Certificate facts belonged to the old host.
+    await tx
+      .update(domainAttachments)
+      .set({
+        host,
+        certStatus: "pending",
+        certIssuer: null,
+        certNotBefore: null,
+        certNotAfter: null,
+        certError: null,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(domainAttachments.id, row.id));
+    await tx
+      .update(domainAttachments)
+      .set({ redirectTo: host, updatedAt: sql`now()` })
+      .where(and(eq(domainAttachments.resourceId, row.resourceId), eq(domainAttachments.redirectTo, row.host)));
+  }
 }

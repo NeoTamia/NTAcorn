@@ -2,8 +2,18 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedisClient } from "bun";
-import type { Builder, RemoveVolumesPolicy, RuntimeResourceRef } from "@neotamia/ntacorn-contracts";
-import { createDeploymentPipeline, type ConfigEngine } from "@neotamia/ntacorn-core";
+import {
+  AcornError,
+  EVENT_NAMES,
+  type AcornEvent,
+  type Builder,
+  type CertificateAuthority,
+  type EventName,
+  type RemoveVolumesPolicy,
+  type RuntimeResourceRef,
+  type Server,
+} from "@neotamia/ntacorn-contracts";
+import { createDeploymentPipeline, createEventBus, type ConfigEngine } from "@neotamia/ntacorn-core";
 import {
   createDeploymentStore,
   createRepositories,
@@ -13,12 +23,15 @@ import {
 import { createTestDatabase } from "@neotamia/ntacorn-database/test-support";
 import {
   createFakeAgent,
-  createFakeAgentRegistry,
+  createFakeCertificateAuthority,
   createFakeBuilder,
   createFakeConfigEngine,
   createFakeFetcher,
   createFakeWorkspace,
+  type FakeAgent,
 } from "@neotamia/ntacorn-test-utils";
+import { createAgentRegistry, type RemoteAgentConnection, type RemoteAgentFactory } from "@/agent/registry";
+import { createServerSupervisor } from "@/agent/supervisor";
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import { createControlPlane, createDeploymentContextPort } from "@/control-plane";
@@ -38,6 +51,63 @@ export function redisUrl(): string {
 
 const quiet = () => undefined;
 let counter = 0;
+/**
+ * Fake agent of a remote server: `down` makes every call fail as an unreachable agent would, and the
+ * certificate renewal installs what it is given.
+ */
+export interface FakeRemoteAgent extends FakeAgent, RemoteAgentConnection {
+  down: boolean;
+  /** Servers the registry built a connection for (endpoint and pinned fingerprint). */
+  connections: Server[];
+  installed: string[];
+  /** Connections the registry closed (renewal, removal). */
+  closed: number;
+}
+
+export function createFakeRemoteAgent(): FakeRemoteAgent {
+  const agent = createFakeAgent();
+  const unreachable = () => {
+    if (remote.down) throw new AcornError("AGENT_UNREACHABLE", "The agent does not answer");
+  };
+  const health = agent.health.bind(agent);
+  const reconcile = agent.reconcile.bind(agent);
+  const probe = agent.probeCertificates.bind(agent);
+  const remote: FakeRemoteAgent = Object.assign(agent, {
+    down: false,
+    connections: [] as Server[],
+    installed: [] as string[],
+    closed: 0,
+    async health() {
+      unreachable();
+      return { ...(await health()), agentVersion: "0.1.0-test", dockerVersion: "29.0.0" };
+    },
+    async reconcile(...args: Parameters<FakeAgent["reconcile"]>) {
+      unreachable();
+      return reconcile(...args);
+    },
+    async probeCertificates(hosts: string[]) {
+      unreachable();
+      return probe(hosts);
+    },
+    async createCertificateCsr() {
+      unreachable();
+      return { csrPem: "-----BEGIN CERTIFICATE REQUEST-----\nrenewal\n-----END CERTIFICATE REQUEST-----\n" };
+    },
+    async installCertificate(certificatePem: string) {
+      unreachable();
+      remote.installed.push(certificatePem);
+      return {
+        fingerprint: new Bun.CryptoHasher("sha256").update(certificatePem).digest("hex"),
+        notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+      };
+    },
+    close() {
+      remote.closed += 1;
+    },
+  });
+  return remote;
+}
+
 /** Unique slug per call, so tests share one database without resetting it. */
 export const slug = (base: string) => `${base}-${(counter += 1)}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -48,6 +118,10 @@ export interface HarnessOptions {
   leaseMs?: number | undefined;
   /** Default: the fake configuration engine of test-utils. */
   config?: ConfigEngine | undefined;
+  /** Default: the fake CA of test-utils. */
+  certificateAuthority?: CertificateAuthority | undefined;
+  /** Default: the fake remote agents of `remoteAgent`. */
+  createRemote?: ((context: { instanceId: string; ca: CertificateAuthority }) => RemoteAgentFactory) | undefined;
 }
 
 /**
@@ -72,13 +146,56 @@ export async function createHarness(options: HarnessOptions = {}) {
     removed.push({ ref, volumes: removal.volumes });
   };
   const config = options.config ?? createFakeConfigEngine();
+  const bus = createEventBus();
+  const events: AcornEvent[] = [];
+  for (const name of EVENT_NAMES)
+    bus.on(name as EventName, payload => {
+      events.push({ name, payload } as AcornEvent);
+    });
+  /** The fake CA, unless the test brings its own (then `certificateAuthority`). */
+  const fakeCa = createFakeCertificateAuthority();
+  const ca = options.certificateAuthority ?? fakeCa;
+  /** Fake agents of the remote servers, by server id. */
+  const remotes = new Map<string, FakeRemoteAgent>();
+  const remoteAgent = (serverId: string): FakeRemoteAgent => {
+    let remote = remotes.get(serverId);
+    if (!remote) {
+      remote = createFakeRemoteAgent();
+      remotes.set(serverId, remote);
+    }
+    return remote;
+  };
+  const agents = createAgentRegistry({
+    local: agent,
+    directory: repositories,
+    createRemote:
+      options.createRemote?.({ instanceId: instance.instanceId, ca }) ??
+      (server => {
+        const remote = remoteAgent(server.id);
+        remote.connections.push(server);
+        return remote;
+      }),
+  });
+  const supervisor = createServerSupervisor({
+    repositories,
+    agents,
+    instanceId: instance.instanceId,
+    certificateAuthority: ca,
+    bus,
+    heartbeatMs: 60_000,
+    heartbeatTimeoutMs: 500,
+    activationProbeDelaysMs: [],
+    joinCheckDelayMs: 10,
+    log: quiet,
+  });
   const pipeline = createDeploymentPipeline({
     store,
     context,
-    agents: createFakeAgentRegistry(agent),
+    agents,
     fetcher: createFakeFetcher(),
     workspace: createFakeWorkspace(),
     config,
+    bus,
     leaseMs: options.leaseMs,
   });
   const stateDir = mkdtempSync(join(tmpdir(), "acorn-api-"));
@@ -86,11 +203,15 @@ export async function createHarness(options: HarnessOptions = {}) {
     repositories,
     store,
     context,
-    agent,
+    agents,
+    certificateAuthority: ca,
+    publicUrl: "https://acorn.example.test",
+    onServerJoined: server => supervisor.joined(server),
     queue,
     cancellations,
     config,
     stateDir,
+    bus,
     log: quiet,
     deletionPollMs: 20,
   });
@@ -142,6 +263,13 @@ export async function createHarness(options: HarnessOptions = {}) {
     queue,
     cancellations,
     agent,
+    agents,
+    ca: fakeCa,
+    certificateAuthority: ca,
+    bus,
+    events,
+    remoteAgent,
+    supervisor,
     removed,
     stateDir,
     controlPlane,
@@ -149,6 +277,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     app,
     api,
     async close() {
+      await supervisor.stop();
       await worker.stop({ timeoutMs: 2_000 });
       await controlPlane.idle();
       const redis = new RedisClient(redisUrl());

@@ -16,10 +16,10 @@ import {
   type ResourceType,
   type TlsStrategy,
 } from "@neotamia/ntacorn-contracts";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import { fromJsonb, toJsonb } from "../json";
-import { domainAttachments, resources } from "../schema";
+import { deployments, domainAttachments, environments, resources } from "../schema";
 import type { DomainRepository, ResourceRepository } from "./catalog";
 import { compact, guarded, opt, type Executor } from "./support";
 
@@ -295,9 +295,43 @@ export function createDomainRepository(db: Database): DomainRepository {
         return true;
       });
     },
-    // Skeleton of M2 (lot M): persists the certificate probes of the agents.
-    async updateCertificate() {
-      throw new Error("not implemented");
+    async listProbeTargets(serverId, { resourceId } = {}) {
+      const rows = await db
+        .select({ domain: domainAttachments, projectId: environments.projectId, environmentId: environments.id })
+        .from(domainAttachments)
+        .innerJoin(resources, eq(resources.id, domainAttachments.resourceId))
+        .innerJoin(environments, eq(environments.id, resources.environmentId))
+        .where(
+          and(
+            eq(environments.serverId, serverId),
+            resourceId === undefined ? undefined : eq(resources.id, resourceId),
+            or(isNull(domainAttachments.tlsStrategy), ne(domainAttachments.tlsStrategy, "off")),
+            // Only what the edge routes: a resource never activated has no route to probe.
+            sql`exists (select 1 from ${deployments} where ${deployments.resourceId} = ${resources.id}
+              and ${deployments.status} = 'active')`
+          )
+        )
+        .orderBy(asc(domainAttachments.host));
+      return rows.map(row => ({
+        domain: toDomain(row.domain),
+        projectId: row.projectId,
+        environmentId: row.environmentId,
+      }));
+    },
+    async updateCertificate(host, certificate) {
+      const [row] = await db
+        .update(domainAttachments)
+        .set({
+          certStatus: certificate.status,
+          certIssuer: certificate.issuer ?? null,
+          certNotBefore: certificate.notBefore ?? null,
+          certNotAfter: certificate.notAfter ?? null,
+          certError: certificate.error ?? null,
+          updatedAt: sql`now()`,
+        })
+        .where(eq(domainAttachments.host, host.toLowerCase()))
+        .returning();
+      return row ? toDomain(row) : null;
     },
   };
 }

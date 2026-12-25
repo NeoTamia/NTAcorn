@@ -20,7 +20,9 @@ const CANCELLED_ON_REQUEST = { code: "CANCELLED", message: "Cancelled on request
 
 /** Deployments (spec 4.4): enqueue, history, cancellation, rollback, events, logs, restart and stop. */
 export function createDeploymentService(dependencies: ControlPlaneDependencies, find: Lookups) {
-  const { repositories, store, agent, queue, cancellations, bus, log } = dependencies;
+  const { repositories, store, agents, queue, cancellations, bus, log } = dependencies;
+  /** The agent of the resource's server (I24: AGENT_UNREACHABLE at once when it is offline). */
+  const agentOf = (resource: Resource) => agents.forEnvironment(resource.environmentId);
 
   const deployment = async (deploymentId: string): Promise<DeploymentRecord> => {
     const found = await store.get(deploymentId);
@@ -140,7 +142,9 @@ export function createDeploymentService(dependencies: ControlPlaneDependencies, 
         return sseResponse(signal => buildLogLines(path, { follow, finished, signal }), headers);
       }
       // Runtime logs belong to the resource: they show what runs now, whatever the revision.
-      const ref = await find.runtimeRef(await find.resource(record.resourceId));
+      const resource = await find.resource(record.resourceId);
+      const ref = await find.runtimeRef(resource);
+      const agent = await agentOf(resource);
       return sseResponse(() => agent.logs(ref, { follow, tail: 500 }), headers);
     },
 
@@ -149,7 +153,7 @@ export function createDeploymentService(dependencies: ControlPlaneDependencies, 
       const resource = await find.resource(resourceId);
       ensureActive(resource, "resource");
       await activeOf(resourceId);
-      await agent.restart(await find.runtimeRef(resource));
+      await (await agentOf(resource)).restart(await find.runtimeRef(resource));
       return { status: "accepted" as const };
     },
 
@@ -157,7 +161,7 @@ export function createDeploymentService(dependencies: ControlPlaneDependencies, 
       const resource = await find.resource(resourceId);
       ensureActive(resource, "resource");
       const active = await activeOf(resourceId);
-      await agent.stop(await find.runtimeRef(resource));
+      await (await agentOf(resource)).stop(await find.runtimeRef(resource));
       await store.transition(active.id, "active", "stopped");
       await store.appendEvent(active.id, { type: "status_changed", fromStatus: "active", toStatus: "stopped" });
       await repositories.resources.setStatus(resourceId, "stopped");
