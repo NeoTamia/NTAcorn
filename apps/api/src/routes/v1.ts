@@ -261,7 +261,7 @@ export function v1Routes({ authenticator, problemOf }: { authenticator: Authenti
         },
         todo
       )
-      .delete("/domains/:domainId", { params: DomainParamsSchema, response: responses({ 204: AcceptedSchema }) }, todo)
+      .delete("/domains/:domainId", { params: DomainParamsSchema, response: responses({ 202: AcceptedSchema }) }, todo)
 
       // Deployments
       .post(
