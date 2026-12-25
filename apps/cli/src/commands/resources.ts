@@ -1,0 +1,195 @@
+import { unwrap } from "@neotamia/ntacorn-api-client";
+import {
+  TLS_STRATEGIES,
+  isReservedEnvKey,
+  type CreateDomain,
+  type ResourceSpec,
+  type TlsStrategy,
+  type VariableInput,
+} from "@neotamia/ntacorn-contracts";
+import { booleanOption, integerOption, stringOption } from "../args";
+import type { Command, Context } from "../context";
+import { CliError, usageError } from "../errors";
+import { emit, formatDate, renderTable } from "../output";
+import { resolveEnvironment, resolveResource } from "../scope";
+
+export const resourceCreate: Command = {
+  name: "resource create",
+  usage:
+    "acorn resource create <slug> (--image <ref> | --git <url> [--ref <ref>]) [--port <port>] [--type application|container] [--name <name>]",
+  summary: "Create an application from an image or a Git repository, exposed over HTTP with --port",
+  options: {
+    image: { type: "string" },
+    git: { type: "string" },
+    ref: { type: "string" },
+    port: { type: "string" },
+    type: { type: "string" },
+    name: { type: "string" },
+  },
+  async run(context) {
+    const { values, positionals } = context.args;
+    const [slug, ...extra] = positionals;
+    if (!slug) throw usageError("Missing <slug> of the resource.");
+    if (extra.length > 0) throw usageError(`Unexpected argument: ${extra[0]}`);
+    const image = stringOption(values, "image");
+    const git = stringOption(values, "git");
+    const ref = stringOption(values, "ref");
+    if ((image === undefined) === (git === undefined)) throw usageError("Pass exactly one of --image and --git.");
+    if (ref !== undefined && git === undefined) throw usageError("--ref only applies to --git.");
+    const type = stringOption(values, "type") ?? "application";
+    if (type !== "application" && type !== "container")
+      throw usageError("--type must be application or container (the only types M1 runs).");
+    const port = integerOption(values, "port", 1, 65535);
+
+    const spec: ResourceSpec = {
+      type,
+      source:
+        image === undefined
+          ? { kind: "git", repository: { url: git as string, ...(ref === undefined ? {} : { ref }) } }
+          : { kind: "image", image },
+      ...(port === undefined ? {} : { exposure: { http: { port } } }),
+    };
+    const { environment } = await resolveEnvironment(context);
+    const client = await context.client();
+    const resource = await unwrap(
+      client.api.v1
+        .environments({ environmentId: environment.id })
+        .resources.post({ slug, name: stringOption(values, "name") ?? slug, spec })
+    );
+    emit(context, resource, () => `Created resource ${resource.slug} (${resource.id}) in ${environment.slug}.\n`);
+  },
+};
+
+export const domainAdd: Command = {
+  name: "domain add",
+  usage: `acorn domain add <resource> <host> [--tls ${TLS_STRATEGIES.join("|")}] [--primary]`,
+  summary: "Attach a custom domain to an exposed resource",
+  options: { tls: { type: "string" }, primary: { type: "boolean" } },
+  async run(context) {
+    const { values, positionals } = context.args;
+    const [resourceRef, host, ...extra] = positionals;
+    if (!resourceRef || !host) throw usageError("Usage: acorn domain add <resource> <host>");
+    if (extra.length > 0) throw usageError(`Unexpected argument: ${extra[0]}`);
+    const tls = stringOption(values, "tls");
+    if (tls !== undefined && !(TLS_STRATEGIES as readonly string[]).includes(tls))
+      throw usageError(`--tls must be one of ${TLS_STRATEGIES.join(", ")}.`);
+    const body: CreateDomain = {
+      host: host.toLowerCase(),
+      ...(tls === undefined ? {} : { tls: tls as TlsStrategy }),
+      ...(booleanOption(values, "primary") ? { primary: true } : {}),
+    };
+    const resource = await resolveResource(context, resourceRef);
+    const client = await context.client();
+    const domain = await unwrap(client.api.v1.resources({ resourceId: resource.id }).domains.post(body));
+    emit(context, domain, () => `Attached ${domain.host} to ${resource.slug}.\n`);
+  },
+};
+
+export const domainList: Command = {
+  name: "domain list",
+  usage: "acorn domain list <resource>",
+  summary: "List the domains of a resource with their certificate status",
+  async run(context) {
+    const [resourceRef] = context.args.positionals;
+    if (!resourceRef) throw usageError("Missing <resource>.");
+    const resource = await resolveResource(context, resourceRef);
+    const client = await context.client();
+    const { items } = await unwrap(client.api.v1.resources({ resourceId: resource.id }).domains.get());
+    emit(context, items, () =>
+      renderTable(
+        ["HOST", "ORIGIN", "PRIMARY", "TLS", "CERTIFICATE", "ID"],
+        items.map(domain => [
+          domain.host,
+          domain.origin,
+          domain.primary ? "yes" : "no",
+          domain.tls ?? "inherited",
+          domain.certificate.status,
+          domain.id,
+        ]),
+        "No domain."
+      )
+    );
+  },
+};
+
+/** Variables of a resource with --resource, else of the selected environment. */
+async function variablesLevel(context: Context) {
+  const client = await context.client();
+  const resourceRef = stringOption(context.args.values, "resource");
+  if (resourceRef) {
+    const resource = await resolveResource(context, resourceRef);
+    const level = client.api.v1.resources({ resourceId: resource.id }).variables;
+    return {
+      label: `resource ${resource.slug}`,
+      get: () => level.get(),
+      put: (variables: VariableInput[]) => level.put({ variables }),
+    };
+  }
+  const { environment } = await resolveEnvironment(context);
+  const level = client.api.v1.environments({ environmentId: environment.id }).variables;
+  return {
+    label: `environment ${environment.slug}`,
+    get: () => level.get(),
+    put: (variables: VariableInput[]) => level.put({ variables }),
+  };
+}
+
+function parseAssignment(text: string): { key: string; value: string } {
+  const index = text.indexOf("=");
+  if (index <= 0) throw usageError(`Expected KEY=VALUE, got "${text.split("=")[0]}"`);
+  const key = text.slice(0, index);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw usageError(`Invalid variable name "${key}".`);
+  if (isReservedEnvKey(key)) throw usageError(`"${key}" is reserved: the ACORN_ prefix belongs to the platform.`);
+  return { key, value: text.slice(index + 1) };
+}
+
+export const varSet: Command = {
+  name: "var set",
+  usage: "acorn var set KEY=VALUE... [--secret] [--resource <resource>]",
+  summary: "Add or change variables of the environment, or of a resource with --resource (secrets stay secret)",
+  options: { secret: { type: "boolean" }, resource: { type: "string" } },
+  async run(context) {
+    const assignments = context.args.positionals.map(parseAssignment);
+    if (assignments.length === 0) throw usageError("Pass at least one KEY=VALUE.");
+    const isSecret = booleanOption(context.args.values, "secret");
+    const level = await variablesLevel(context);
+    const { items } = await unwrap(level.get());
+
+    // PUT replaces the whole level and the API never returns secret values, so an existing secret
+    // can only be kept by setting it again. Refuse rather than delete it silently.
+    const changed = new Set(assignments.map(assignment => assignment.key));
+    const lost = items.filter(item => item.value === undefined && !changed.has(item.key)).map(item => item.key);
+    if (lost.length > 0)
+      throw new CliError(
+        `The ${level.label} has secret variables the API does not return (${lost.join(", ")}). ` +
+          "Set them again in the same command to keep them."
+      );
+
+    const merged = new Map<string, VariableInput>();
+    for (const item of items)
+      if (item.value !== undefined) merged.set(item.key, { key: item.key, value: item.value, isSecret: item.isSecret });
+    // A secret stays secret when set again, so keeping it never forces --secret on the others.
+    for (const { key, value } of assignments)
+      merged.set(key, { key, value, isSecret: isSecret || items.some(item => item.key === key && item.isSecret) });
+    const result = await unwrap(level.put([...merged.values()]));
+    emit(context, result.items, () => `Set ${[...changed].join(", ")} on the ${level.label}.\n`);
+  },
+};
+
+export const varList: Command = {
+  name: "var list",
+  usage: "acorn var list [--resource <resource>]",
+  summary: "List the variables (secret values are never shown)",
+  options: { resource: { type: "string" } },
+  async run(context) {
+    const level = await variablesLevel(context);
+    const { items } = await unwrap(level.get());
+    emit(context, items, () =>
+      renderTable(
+        ["KEY", "VALUE", "UPDATED"],
+        items.map(item => [item.key, item.isSecret ? "(secret)" : (item.value ?? ""), formatDate(item.updatedAt)]),
+        `No variable on the ${level.label}.`
+      )
+    );
+  },
+};
