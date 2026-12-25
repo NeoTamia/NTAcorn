@@ -37,7 +37,7 @@ RUN bun --filter @neotamia/ntacorn-api build
 # mounted at run time. The agent of M2 will take over this role.
 FROM runtime AS api-runtime
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates docker-cli docker-compose git \
+    && apt-get install --yes --no-install-recommends ca-certificates docker-buildx docker-cli docker-compose git \
     && rm -rf /var/lib/apt/lists/*
 
 FROM api-runtime AS api
