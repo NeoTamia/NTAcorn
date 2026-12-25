@@ -17,7 +17,9 @@ import {
   checkoutArgs,
   classifyCloneFailure,
   cloneArgs,
+  fetchShaArgs,
   gitEnvironment,
+  isFullSha,
   isSafeRef,
   redact,
   refCandidates,
@@ -31,7 +33,9 @@ export {
   checkoutArgs,
   classifyCloneFailure,
   cloneArgs,
+  fetchShaArgs,
   gitEnvironment,
+  isFullSha,
   isSafeRef,
   redact,
   refCandidates,
@@ -167,6 +171,14 @@ export function createGitCliFetcher(options: GitCliFetcherOptions = {}): SourceF
         if (result.exitCode === 0) {
           sha = result.stdout.trim();
           break;
+        }
+      }
+      // A pull request head from a fork is outside the cloned branches and tags: fetch it by sha.
+      if (sha === undefined && isFullSha(source.ref)) {
+        const fetched = await exec(fetchShaArgs(git, directory, source.ref), line => log.write(line));
+        if (fetched.exitCode === 0) {
+          const result = await exec(revParseArgs(git, directory, source.ref));
+          if (result.exitCode === 0) sha = result.stdout.trim();
         }
       }
       if (sha === undefined || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(sha))
