@@ -13,9 +13,10 @@ export async function createTestDatabase() {
   return database;
 }
 
-/** Empties every table, children included. */
+/** Empties every table, children included, and keeps only the local server the migration inserted. */
 export async function resetTestDatabase(db: ReturnType<typeof createDatabase>["db"]): Promise<void> {
   await db.execute(
-    sql`truncate table deployment_events, deployments, domain_attachments, variables, resources, environments, projects, instance_settings restart identity cascade`
+    sql`truncate table deployment_events, deployments, domain_attachments, variables, resources, environments, projects, instance_settings, server_join_tokens restart identity cascade`
   );
+  await db.execute(sql`delete from servers where kind <> 'local'`);
 }

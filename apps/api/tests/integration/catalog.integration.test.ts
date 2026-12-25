@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { LOCAL_SERVER_ID } from "@neotamia/ntacorn-contracts";
 import { variables } from "@neotamia/ntacorn-database";
 import { eq } from "drizzle-orm";
 import { createHarness, seed, slug, WHOAMI, type Harness } from "./harness";
@@ -35,6 +36,26 @@ describe("projects and environments", () => {
     expect(staging.status).toBe(201);
     const twice = await h.api("POST", `/projects/${project.id}/environments`, { slug: "staging", name: "Staging" });
     expect(twice).toMatchObject({ status: 409, body: { code: "SLUG_TAKEN" } });
+  });
+
+  test("environments are on the local server; another serverId answers 501 until remote servers ship", async () => {
+    const { project } = await seed(h);
+    const local = await h.api("POST", `/projects/${project.id}/environments`, {
+      slug: "qa",
+      name: "QA",
+      serverId: LOCAL_SERVER_ID,
+    });
+    expect(local).toMatchObject({ status: 201, body: { serverId: LOCAL_SERVER_ID } });
+    const remote = { serverId: Bun.randomUUIDv7() };
+    const created = await h.api("POST", `/projects/${project.id}/environments`, {
+      slug: "edge",
+      name: "Edge",
+      ...remote,
+    });
+    expect(created).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
+    expect((await h.api("PATCH", `/environments/${local.body.id}`, remote)).status).toBe(501);
+    const kept = await h.api("PATCH", `/environments/${local.body.id}`, { serverId: LOCAL_SERVER_ID });
+    expect(kept).toMatchObject({ status: 200, body: { serverId: LOCAL_SERVER_ID } });
   });
 
   test("updates projects and environments, and answers 404 for unknown ids", async () => {

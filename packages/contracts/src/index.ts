@@ -2,6 +2,7 @@
 // other than typebox (spec 3.0).
 import "./formats";
 
+export * from "./agent";
 export * from "./api";
 export * from "./common";
 export * from "./config";
@@ -16,3 +17,4 @@ export * from "./network";
 export * from "./paas";
 export * from "./ports";
 export * from "./resources";
+export * from "./servers";

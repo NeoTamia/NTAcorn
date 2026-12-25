@@ -169,7 +169,8 @@ describe("deployments through the queue and the worker", () => {
     try {
       const second = await deploy(resource.id);
       await until(() => release !== undefined);
-      expect(await statusOf(second.body.id)).toBe("verifying");
+      // The pipeline moves to verifying from the agent's verify event, asynchronously.
+      await settled(second.body.id, "verifying");
       expect(await statusOf(first.body.id)).toBe("superseded");
       const during = (await h.api("GET", `/resources/${resource.id}/effective-config`)).body;
       expect(during).toMatchObject({ pendingChanges: false, activeSpecHash: before.activeSpecHash });

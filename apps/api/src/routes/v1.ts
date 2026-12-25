@@ -6,6 +6,8 @@ import {
   CreateEnvironmentSchema,
   CreateProjectSchema,
   CreateResourceSchema,
+  CreateServerResultSchema,
+  CreateServerSchema,
   DeploymentDetailSchema,
   DeploymentEventListSchema,
   DeploymentListSchema,
@@ -21,6 +23,8 @@ import {
   EnvironmentSchema,
   IfMatchHeadersSchema,
   InstanceSettingsViewSchema,
+  JoinRequestSchema,
+  JoinResponseSchema,
   ProjectListSchema,
   ProjectParamsSchema,
   ProjectSchema,
@@ -28,11 +32,16 @@ import {
   ResourceListSchema,
   ResourceParamsSchema,
   ResourceSchema,
+  RotateJoinTokenResultSchema,
+  ServerListSchema,
+  ServerParamsSchema,
+  ServerSchema,
   UpdateDomainSchema,
   UpdateEnvironmentSchema,
   UpdateInstanceSettingsSchema,
   UpdateProjectSchema,
   UpdateResourceSchema,
+  UpdateServerSchema,
   ValidateConfigResultSchema,
   ValidateConfigSchema,
   VariableListSchema,
@@ -67,6 +76,7 @@ const responses = <const Success extends Record<number, unknown>>(success: Succe
   422: ApiProblemSchema,
   500: ApiProblemSchema,
   501: ApiProblemSchema,
+  502: ApiProblemSchema,
   503: ApiProblemSchema,
 });
 
@@ -79,10 +89,16 @@ export function v1Routes({
   problemOf: ProblemOf;
   controlPlane: ControlPlane;
 }) {
-  const { catalog, deployments, deletion } = controlPlane;
+  const { catalog, deployments, deletion, servers } = controlPlane;
 
   return (
     new Elysia({ name: "api-v1", prefix: "/api/v1" })
+      // Agent join (spec M2 4.3): registered before the admin guard, since the agent holds no admin
+      // token. The one-time join token in the body authenticates it (I22).
+      .post("/agents/join", { body: JoinRequestSchema, response: responses({ 200: JoinResponseSchema }) }, ({ body }) =>
+        servers.join(body)
+      )
+
       .derive(async ({ request }) => ({ principal: await authenticator.authenticate(request) }))
       .onBeforeHandle(({ principal, request }) =>
         principal ? undefined : problemOf(request, 401, UNAUTHORIZED, { detail: "Send Authorization: Bearer <token>" })
@@ -99,6 +115,34 @@ export function v1Routes({
           response: responses({ 200: InstanceSettingsViewSchema }),
         },
         ({ body }) => catalog.updateInstance(body)
+      )
+
+      // Servers (M2). The join token and command are returned once, at creation or rotation.
+      .get("/servers", { response: responses({ 200: ServerListSchema }) }, () => servers.list())
+      .post(
+        "/servers",
+        { body: CreateServerSchema, response: responses({ 201: CreateServerResultSchema }) },
+        async ({ body, status }) => status(201, await servers.create(body))
+      )
+      .get(
+        "/servers/:serverId",
+        { params: ServerParamsSchema, response: responses({ 200: ServerSchema }) },
+        ({ params }) => servers.get(params.serverId)
+      )
+      .patch(
+        "/servers/:serverId",
+        { params: ServerParamsSchema, body: UpdateServerSchema, response: responses({ 200: ServerSchema }) },
+        ({ params, body }) => servers.update(params.serverId, body)
+      )
+      .delete(
+        "/servers/:serverId",
+        { params: ServerParamsSchema, response: responses({ 202: AcceptedSchema }) },
+        async ({ params, status }) => status(202, await servers.remove(params.serverId))
+      )
+      .post(
+        "/servers/:serverId/join-token",
+        { params: ServerParamsSchema, response: responses({ 201: RotateJoinTokenResultSchema }) },
+        async ({ params, status }) => status(201, await servers.rotateJoinToken(params.serverId))
       )
 
       // Projects (creating one also creates its production environment)
@@ -128,7 +172,7 @@ export function v1Routes({
         async ({ params, status }) => status(202, await deletion.deleteProject(params.projectId))
       )
 
-      // Environments
+      // Environments. `serverId` other than the local server answers 501 until remote servers ship.
       .get(
         "/projects/:projectId/environments",
         {

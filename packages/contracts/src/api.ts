@@ -52,6 +52,9 @@ export const API_TIMESTAMP_KEYS = [
   "at",
   "notBefore",
   "notAfter",
+  // M2: servers.
+  "certificateExpiresAt",
+  "lastSeenAt",
 ] as const;
 
 // Path parameters.
@@ -124,6 +127,8 @@ export const EnvironmentSchema = Type.Object(
     defaults: EnvironmentDefaultsSchema,
     preview: Type.Optional(PreviewInfoSchema),
     expiresAt: Type.Optional(DateTimeSchema),
+    /** Server the environment deploys to (M2, I20). Always set by the API; optional for M1 clients. */
+    serverId: Type.Optional(IdSchema),
     createdAt: DateTimeSchema,
     updatedAt: DateTimeSchema,
   },
@@ -132,11 +137,22 @@ export const EnvironmentSchema = Type.Object(
 export const EnvironmentListSchema = list(EnvironmentSchema);
 /** Previews are created by the Git integration (M3), so the API only creates permanent environments. */
 export const CreateEnvironmentSchema = Type.Object(
-  { slug: SlugSchema, name: Name, defaults: Type.Optional(EnvironmentDefaultsSchema) },
+  {
+    slug: SlugSchema,
+    name: Name,
+    defaults: Type.Optional(EnvironmentDefaultsSchema),
+    /** Server to deploy to (M2). Absent: the local server. */
+    serverId: Type.Optional(IdSchema),
+  },
   strict
 );
 export const UpdateEnvironmentSchema = Type.Object(
-  { name: Type.Optional(Name), defaults: Type.Optional(EnvironmentDefaultsSchema) },
+  {
+    name: Type.Optional(Name),
+    defaults: Type.Optional(EnvironmentDefaultsSchema),
+    /** Moves the environment (M2): refused while it has deployments (I20) or splits a project network (I21). */
+    serverId: Type.Optional(IdSchema),
+  },
   { ...strict, minProperties: 1 }
 );
 

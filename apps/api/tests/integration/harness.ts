@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedisClient } from "bun";
 import type { Builder, RemoveVolumesPolicy, RuntimeResourceRef } from "@neotamia/ntacorn-contracts";
-import { createDeploymentPipeline, createRegistry, type ConfigEngine } from "@neotamia/ntacorn-core";
+import { createDeploymentPipeline, type ConfigEngine } from "@neotamia/ntacorn-core";
 import {
   createDeploymentStore,
   createRepositories,
@@ -13,6 +13,7 @@ import {
 import { createTestDatabase } from "@neotamia/ntacorn-database/test-support";
 import {
   createFakeAgent,
+  createFakeAgentRegistry,
   createFakeBuilder,
   createFakeConfigEngine,
   createFakeFetcher,
@@ -64,20 +65,17 @@ export async function createHarness(options: HarnessOptions = {}) {
   const queue = createRedisDeploymentQueue(redisUrl(), { prefix, pollMs: 50 });
   const cancellations = createRedisCancellationChannel(redisUrl(), { prefix });
   const removed: { ref: RuntimeResourceRef; volumes: RemoveVolumesPolicy }[] = [];
-  const agent = createFakeAgent();
+  const builder = options.builder ?? createFakeBuilder("dockerfile");
+  // Like the LocalAgent, the fake agent builds with the dockerfile and image builders.
+  const agent = createFakeAgent(undefined, { builders: { dockerfile: builder, image: createFakeBuilder("image") } });
   agent.remove = async (ref, removal) => {
     removed.push({ ref, volumes: removal.volumes });
   };
-  const builder = options.builder ?? createFakeBuilder("dockerfile");
-  const builders = createRegistry<Builder>("builders");
-  builders.register("dockerfile", builder);
-  builders.register("image", createFakeBuilder("image"));
   const config = options.config ?? createFakeConfigEngine();
   const pipeline = createDeploymentPipeline({
     store,
     context,
-    agent,
-    builders,
+    agents: createFakeAgentRegistry(agent),
     fetcher: createFakeFetcher(),
     workspace: createFakeWorkspace(),
     config,

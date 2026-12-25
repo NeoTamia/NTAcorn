@@ -11,9 +11,11 @@ x-workspace: &workspace
   volumes:
     - .:/workspace
     - node-modules:/workspace/node_modules
+    - agent-node-modules:/workspace/apps/agent/node_modules
     - api-node-modules:/workspace/apps/api/node_modules
     - cli-node-modules:/workspace/apps/cli/node_modules
     - web-node-modules:/workspace/apps/web/node_modules
+    - agent-client-node-modules:/workspace/packages/agent-client/node_modules
     - api-client-node-modules:/workspace/packages/api-client/node_modules
     - build-dockerfile-node-modules:/workspace/packages/build/dockerfile/node_modules
     - build-image-node-modules:/workspace/packages/build/image/node_modules
@@ -27,6 +29,7 @@ x-workspace: &workspace
     - project-config-node-modules:/workspace/packages/project-config/node_modules
     - runtime-docker-node-modules:/workspace/packages/runtime/docker/node_modules
     - test-utils-node-modules:/workspace/packages/test-utils/node_modules
+    - transport-mtls-node-modules:/workspace/packages/transport/mtls/node_modules
 
 services:
   postgres:
@@ -135,9 +138,11 @@ volumes:
   postgres-data:
   redis-data:
   node-modules:
+  agent-node-modules:
   api-node-modules:
   cli-node-modules:
   web-node-modules:
+  agent-client-node-modules:
   api-client-node-modules:
   build-dockerfile-node-modules:
   build-image-node-modules:
@@ -151,3 +156,4 @@ volumes:
   project-config-node-modules:
   runtime-docker-node-modules:
   test-utils-node-modules:
+  transport-mtls-node-modules:

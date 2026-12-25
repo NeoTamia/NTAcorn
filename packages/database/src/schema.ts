@@ -1,3 +1,4 @@
+import { LOCAL_SERVER_ID } from "@neotamia/ntacorn-contracts";
 import type {
   Artifact,
   DeploymentError,
@@ -51,6 +52,71 @@ export const instanceSettings = pgTable(
   t => [check("instance_settings_singleton", sql`${t.id} = 1`)]
 );
 
+// Servers of M2 (spec M2 2.1, 5). The `local` server is inserted by the migration with the fixed
+// LOCAL_SERVER_ID and is the default server of every environment; remote servers join with a token.
+
+export const servers = pgTable(
+  "servers",
+  {
+    id: uuid("id").primaryKey(),
+    slug: text("slug").notNull(),
+    name: text("name").notNull(),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("pending"),
+    // https://host:port of a remote agent, declared when it joins.
+    endpoint: text("endpoint"),
+    // Overrides the instance base domain for platform hostnames (M2-F).
+    baseDomain: text("base_domain"),
+    // SHA-256 of the agent certificate, pinned at join and renewal (I23).
+    certificateFingerprint: text("certificate_fingerprint"),
+    certificateExpiresAt: timestamp("certificate_expires_at", { withTimezone: true }),
+    agentVersion: text("agent_version"),
+    dockerVersion: text("docker_version"),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    uniqueIndex("servers_slug_key").on(t.slug),
+    // A single local server per instance.
+    uniqueIndex("servers_one_local")
+      .on(t.kind)
+      .where(sql`${t.kind} = 'local'`),
+    check("servers_slug_format", sql`${t.slug} ~ ${SLUG}`),
+    check("servers_kind_valid", sql`${t.kind} in ('local', 'remote')`),
+    check("servers_status_valid", sql`${t.status} in ('pending', 'online', 'offline', 'removing')`),
+    // The local server is reached in-process; a remote endpoint is an https URL.
+    check(
+      "servers_endpoint_valid",
+      sql`${t.endpoint} is null or (${t.kind} = 'remote' and ${t.endpoint} ~ '^https://')`
+    ),
+    check(
+      "servers_fingerprint_format",
+      sql`${t.certificateFingerprint} is null or ${t.certificateFingerprint} ~ '^[0-9a-f]{64}$'`
+    ),
+  ]
+);
+
+export const serverJoinTokens = pgTable(
+  "server_join_tokens",
+  {
+    id: uuid("id").primaryKey(),
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    // SHA-256 of the token, hex: the token itself is never stored (I22).
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  t => [
+    uniqueIndex("server_join_tokens_hash_key").on(t.tokenHash),
+    index("server_join_tokens_server_idx").on(t.serverId),
+    check("server_join_tokens_hash_format", sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`),
+  ]
+);
+
 // Foreign keys from projects down to resources are RESTRICT: deleting goes through the runtime
 // cleanup first (spec 2.5). Rows below a resource or an environment cascade.
 
@@ -94,11 +160,17 @@ export const environments = pgTable(
       .default(sql`'{}'::jsonb`),
     preview: jsonb("preview").$type<PreviewInfo>(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
+    // I20: one server per environment. RESTRICT: a server cannot go while it hosts environments.
+    serverId: uuid("server_id")
+      .notNull()
+      .default(LOCAL_SERVER_ID)
+      .references(() => servers.id, { onDelete: "restrict" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   t => [
     unique("environments_project_slug_key").on(t.projectId, t.slug),
+    index("environments_server_idx").on(t.serverId),
     check("environments_slug_format", sql`${t.slug} ~ ${SLUG}`),
     check("environments_kind_valid", sql`${t.kind} in ('permanent', 'preview')`),
     check("environments_status_valid", sql`${t.status} in ('active', 'deleting')`),

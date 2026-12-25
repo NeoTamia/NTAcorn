@@ -1,5 +1,6 @@
 import {
   AcornError,
+  LOCAL_SERVER_ID,
   builtImageTag,
   platformHostname,
   type Artifact,
@@ -50,6 +51,15 @@ export function paasFromEffectiveConfig(effective: EffectiveConfig): PaasConfigV
     used = true;
   }
   return used ? (paas as unknown as PaasConfigV1) : undefined;
+}
+
+/**
+ * Until remote servers exist (lot M), an environment can only name the local server: any other
+ * serverId answers 501 rather than being stored for a server no agent serves.
+ */
+function ensureLocalServer(serverId: string | undefined): void {
+  if (serverId !== undefined && serverId !== LOCAL_SERVER_ID)
+    throw new AcornError("NOT_IMPLEMENTED", "Environments can only use the local server until remote servers ship");
 }
 
 /** Projects, environments, resources, domains, variables, instance settings and configuration views. */
@@ -136,6 +146,7 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     },
     async createEnvironment(projectId: string, input: CreateEnvironment) {
       ensureActive(await find.project(projectId), "project");
+      ensureLocalServer(input.serverId);
       const environment = await repositories.environments.create(projectId, input);
       await bus?.emit("environment.created", { projectId, environmentId: environment.id, slug: environment.slug });
       return environment;
@@ -143,6 +154,7 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     environment: (environmentId: string) => find.environment(environmentId),
     async updateEnvironment(environmentId: string, input: UpdateEnvironment) {
       ensureActive(await find.environment(environmentId), "environment");
+      ensureLocalServer(input.serverId);
       const updated = await repositories.environments.update(environmentId, input);
       if (!updated) throw new AcornError("ENVIRONMENT_NOT_FOUND", `Environment ${environmentId} not found`);
       return updated;

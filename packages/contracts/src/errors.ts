@@ -37,6 +37,15 @@ export const ERROR_CODES = [
   "FORBIDDEN",
   "NOT_IMPLEMENTED",
   "INTERNAL_ERROR",
+  // M2 (spec M2 3.4): agents and servers.
+  "AGENT_UNREACHABLE",
+  "AGENT_REJECTED",
+  "JOIN_TOKEN_INVALID",
+  "SERVER_IN_USE",
+  "SERVER_NOT_FOUND",
+  "ENVIRONMENT_HAS_DEPLOYMENTS",
+  "NETWORK_SCOPE_SPANS_SERVERS",
+  "OPERATION_NOT_FOUND",
 ] as const;
 export const ErrorCodeSchema = Type.Enum(ERROR_CODES);
 export type ErrorCode = Static<typeof ErrorCodeSchema>;
@@ -77,6 +86,16 @@ export const ERROR_DETAILS: Readonly<Record<ErrorCode, { title: string; status: 
   FORBIDDEN: { title: "Forbidden", status: 403 },
   NOT_IMPLEMENTED: { title: "Not implemented yet", status: 501 },
   INTERNAL_ERROR: { title: "Internal server error", status: 500 },
+  AGENT_UNREACHABLE: { title: "Agent unreachable", status: 503 },
+  /** The agent refused the call, or TLS or the pinned fingerprint did not match. */
+  AGENT_REJECTED: { title: "Agent rejected the request", status: 502 },
+  /** Expired, already used or unknown: the three cases are not told apart (I22). */
+  JOIN_TOKEN_INVALID: { title: "Invalid join token", status: 401 },
+  SERVER_IN_USE: { title: "Server still hosts environments", status: 409 },
+  SERVER_NOT_FOUND: { title: "Server not found", status: 404 },
+  ENVIRONMENT_HAS_DEPLOYMENTS: { title: "Environment has active or running deployments", status: 409 },
+  NETWORK_SCOPE_SPANS_SERVERS: { title: "Project network spans several servers", status: 409 },
+  OPERATION_NOT_FOUND: { title: "Operation not found", status: 404 },
 };
 
 /** Error carrying a stable code, thrown by ports and caught by the pipeline. */

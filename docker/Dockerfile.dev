@@ -2,18 +2,20 @@
 # /workspace; node_modules live in named volumes, which Docker seeds from this image's install on
 # first use so they start populated and owned by the unprivileged bun user.
 FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8
-# Git is required by lefthook; curl by the Compose health checks.
+# Git is required by lefthook; curl by the Compose health checks; openssl by the M2 transport (CA, CSR).
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates curl git openssh-client procps \
+    && apt-get install --yes --no-install-recommends ca-certificates curl git openssh-client openssl procps \
     && rm -rf /var/lib/apt/lists/* \
     && usermod --shell /bin/bash bun \
     && install --directory --owner=bun --group=bun /workspace
 WORKDIR /workspace
 USER bun
 COPY --chown=bun:bun package.json bun.lock bunfig.toml ./
+COPY --chown=bun:bun apps/agent/package.json ./apps/agent/
 COPY --chown=bun:bun apps/api/package.json ./apps/api/
 COPY --chown=bun:bun apps/cli/package.json ./apps/cli/
 COPY --chown=bun:bun apps/web/package.json ./apps/web/
+COPY --chown=bun:bun packages/agent-client/package.json ./packages/agent-client/
 COPY --chown=bun:bun packages/api-client/package.json ./packages/api-client/
 COPY --chown=bun:bun packages/build/dockerfile/package.json ./packages/build/dockerfile/
 COPY --chown=bun:bun packages/build/image/package.json ./packages/build/image/
@@ -27,6 +29,7 @@ COPY --chown=bun:bun packages/process/package.json ./packages/process/
 COPY --chown=bun:bun packages/project-config/package.json ./packages/project-config/
 COPY --chown=bun:bun packages/runtime/docker/package.json ./packages/runtime/docker/
 COPY --chown=bun:bun packages/test-utils/package.json ./packages/test-utils/
+COPY --chown=bun:bun packages/transport/mtls/package.json ./packages/transport/mtls/
 # Every workspace gets a node_modules directory, even without dependencies, so that its volume
 # mount point is owned by bun rather than root. The devcontainer remaps bun to the host UID
 # (updateRemoteUserUID) without touching these directories, so they are made writable by any UID.

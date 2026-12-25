@@ -66,6 +66,7 @@ export function toEnvironment(row: EnvironmentRow): Environment {
     defaults: fromJsonb(EnvironmentDefaultsSchema, row.defaults, at("defaults")) ?? {},
     preview: fromJsonb(PreviewInfoSchema, row.preview, at("preview")),
     expiresAt: opt(row.expiresAt),
+    serverId: row.serverId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   });
@@ -262,6 +263,10 @@ export function createEnvironmentRepository(db: Database): EnvironmentRepository
         () => db.delete(environments).where(eq(environments.id, environmentId)).returning({ id: environments.id })
       );
       return rows.length > 0;
+    },
+    // Skeleton of M2 (lot M): I20 and I21 checks, then the update of server_id.
+    async assignServer() {
+      throw new Error("not implemented");
     },
   };
 }

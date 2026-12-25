@@ -149,6 +149,57 @@ Suggested merge order: E, A, C, D, then B, F, G, H.
 - **Dates on the wire.** The API client converts only `API_TIMESTAMP_KEYS` (contracts) to `Date`;
   any new timestamp field of an API body must be added to that list.
 
+## M2: multi-node agent (foundation S4)
+
+The M2 spec (`ntacorn-m2-spec.md`, kept outside the repository) adds remote Docker nodes driven over
+mutual TLS, without SSH. The foundation S4 (`lot/s4-m2-foundation`) froze its contracts and set up
+every file the parallel lots K, L, M and N would otherwise all touch.
+
+| Area             | What S4 provides                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contracts        | `servers.ts` (`ServerSchema`, `SERVER_TRANSITIONS`, `LOCAL_SERVER_ID`, server bodies, transport defaults), `agent.ts` (join, operations and their SSE journal, resource commands, certificate probes and renewal, `AGENT_PATHS`), `AgentClient.build` and `probeCertificates`, `AgentRegistry`, `CertificateAuthority`, optional `serverId` on `RuntimeResourceRef` and `DesiredRuntimeState`, the M2 error codes, `LABELS.server`. |
+| Database         | Migration `20261225175951_servers`: tables `servers` and `server_join_tokens`, `environments.server_id` (FK RESTRICT, default the local server), the `local` server inserted. Repository signatures (`servers`, `joinTokens`, `environments.assignServer`, `domains.updateCertificate`); `joinTokens.issue` and the atomic `consume` are implemented.                                                                               |
+| Core             | The pipeline resolves `AgentRegistry.forEnvironment` after the resolve step and builds with `agent.build`; the `builders` dependency is gone.                                                                                                                                                                                                                                                                                       |
+| `apps/api`       | `LocalAgent.build` on the local builders, `probeCertificates` answering `pending`, the local server label on what it applies, a provisional "everything to local" registry (`agent/registry.ts`), 501 routes for `/servers`, `/servers/:serverId`, `/servers/:serverId/join-token` and `/agents/join` (outside the admin guard), `serverId` on environments.                                                                        |
+| Workspaces       | `apps/agent` (Elysia app with every route of `AGENT_PATHS` and its schemas, exporting `AgentApp`), `packages/transport/mtls`, `packages/agent-client` (dev dependency on `apps/agent` for the type), all typed stubs.                                                                                                                                                                                                               |
+| `test-utils`     | `createFakeAgent` builds (through optional builders), reconciles and probes; `createFakeAgentRegistry` (servers, environments, offline set); `createFakeCertificateAuthority` and `fakeCsrPem`.                                                                                                                                                                                                                                     |
+| Integrator files | Manifests of the three workspaces in both Dockerfiles, a shared `docker-runtime` stage (Docker CLI, Compose, Buildx, git, openssl) for the `api` and the new `agent` targets, their `node_modules` volumes, Release Please components, the `agent-v*` tag and image in `oci.yaml`.                                                                                                                                                  |
+
+### M2 lots and file ownership
+
+The root and integrator files stay the integrator's. `packages/contracts` is frozen again: an addition
+goes through a small `contracts:` change as in M1.
+
+| Lot                    | Owns                                                                                              | Provides                                                                                                                                          | Ready                                                                     | First step                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| K `apps/agent`         | `apps/agent/**`, `deploy/agent/**`                                                                | `AgentService` behind `createAgentApp`, `startAgent`, operation manager, certificate prober, `deploy/agent/compose.yaml`                          | Yes (TLS options written with openssl in fixtures until L merges)         | `createOperationManager` (journal with `seq`, idempotency by key, cancellation, one deploy per resource), tested through `createAgentApp(...).handle` |
+| L transport and client | `packages/transport/mtls/**`, `packages/agent-client/**`                                          | `createOpensslCertificateAuthority`, `createCsr`, `inspectCertificate`, `mtlsFetch`, `serverTlsOptions`, `createAgentTreaty`, `createRemoteAgent` | Yes                                                                       | `createOpensslCertificateAuthority` and `fingerprint` (SHA-256 of the DER), then a test mTLS server on 18530 to 18539                                 |
+| M control plane        | `apps/api/**`, `packages/database/src/repositories/**`, the schema and migrations, `.env.example` | Server routes and join, real `AgentRegistry`, heartbeat, reconcile per server, certificate renewal and polling, I20, I21, I24, M2-F               | Yes, with `createFakeCertificateAuthority` and fake agents until L merges | `createServerRepository`, then `POST /servers` and `POST /agents/join` on `joinTokens` and the fake CA                                                |
+| N CLI and web          | `apps/cli/**`, `apps/web/**`                                                                      | `acorn server add\|list\|show\|remove\|token`, `--server` on `env create\|update`, server views                                                   | Yes against the route types; the routes answer 501 until M merges         | `acorn server add\|list` against `createApp` with a fake `servers` service (see `apps/api/tests/unit/app.test.ts`)                                    |
+
+Lot O (M2 acceptance) starts once K, L, M and N are merged.
+
+### M2 contracts worth knowing
+
+- **Local server.** `LOCAL_SERVER_ID` is a fixed id shared by the contracts and the migration, and the
+  default of `environments.server_id`. Objects without the server label belong to it (`isOnServer`).
+- **Server label (I25).** `LABELS.server` (`re.neotamia.acorn.server`). `withServerLabels(spec,
+serverId)` stamps a spec as an agent applies it; the stored spec and its `specHash` never carry it.
+- **Operations.** `POST /v1/operations` with `idempotencyKey` `<deploymentId>:<kind>`, then the SSE of
+  `OperationEvent` (`id` = `seq`) from `GET /v1/operations/:operationId/events?after=<seq>`; validate
+  bodies with `parseWith(StartOperationBodySchema, validateStartOperation, body)` and results with
+  `OPERATION_RESULT_SCHEMAS[kind]`.
+- **Build on the node (M2-B).** `BuildRequest.repository` carries the `GitSource` the control plane
+  fetched, so a `RemoteAgent` sends `{ git: repository, commitSha: source.commitSha }`; the local agent
+  reuses `source.path`.
+- **Join tokens (I22).** Only `hashJoinToken(token)` is stored; `joinTokens.consume(token)` is one
+  conditional `UPDATE` on the database clock, so concurrent joins get exactly one row.
+- **Certificates.** A probe reports `active`, `pending` or `failed` (`CertificateProbeResult`);
+  `certificateStatusOf` maps it to the stored `CertificateStatus` (`valid`, `expired`, `pending`,
+  `error`).
+- **Timestamps.** `certificateExpiresAt` and `lastSeenAt` are in `API_TIMESTAMP_KEYS`. Port payloads
+  (probes, health, operation events) carry ISO strings, like the M1 port payloads.
+
 ## Deviations from the spec (Écarts avec la spec)
 
 1. **Queue on Redis (owner decision Q2)**: the spec body describes a PostgreSQL queue. Redis only
@@ -234,3 +285,51 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     `ResolvedBindingSchema`.
 28. **The acceptance Compose projects can be moved** (`POC_COMPOSE_PROJECT`,
     `POC_EDGE_COMPOSE_PROJECT`), so that parallel runs on one daemon never share a project.
+
+### Found during the M2 foundation (S4)
+
+29. **`CertificateProbeResult`, not `CertificateStatus`** (spec M2 3.2): the M1 contracts already give
+    that name to the stored status. `acorn domain list` reads the stored status, so criterion 7 shows
+    `valid` where the spec says `active`, unless lot N displays the probe state.
+30. **API body names follow `api.ts`**: `CreateServerSchema`, `UpdateServerSchema`,
+    `CreateServerResultSchema` (which also returns `expiresAt`), `RotateJoinTokenResultSchema`,
+    `ServerListSchema`, without the `Body` suffix of the spec.
+31. **The server label is `re.neotamia.acorn.server`**, under the M1 label prefix, not `acorn.server`.
+32. **`LOCAL_SERVER_ID` is a constant**, not an id generated by the migration: the column default and
+    every label can use it without a lookup. The migration adds `server_id` with that default and
+    `NOT NULL` in one statement, which fills the existing environments the same way as an `UPDATE`
+    followed by `SET NOT NULL`.
+33. **Contract additions beyond spec M2 3**: `BuildRequest.repository`, `AgentBuildContext`,
+    `AGENT_PATHS` and `AGENT_JOIN_PATH` (with `GET /v1/health` and `POST /v1/certificates/probe`, whose
+    paths the spec leaves open), `StartOperationResult`, `OperationParams`, `OperationEventsQuery`,
+    `DeployResult`, `OPERATION_RESULT_SCHEMAS`, `validateStartOperation`, `RemoveResourceBody`,
+    `AgentLogsQuery`, `CertificateProbeResponse` (`{ items }`), `InstalledCertificate` (answer of
+    `PUT /v1/certificate`), `certificateStatusOf`, `canTransitionServer`, `controlPlaneSubject`,
+    `agentSubject`, the transport defaults (`DEFAULT_HEARTBEAT_MS`, `JOIN_TOKEN_TTL_MS`...),
+    `isOnServer`, `withServerLabels`, `withServerState`, `ServerJoinToken` and
+    `DeploymentContext.server`.
+34. **The runtime does not filter on the server label yet** (I25): the LocalAgent labels what it
+    applies, but `createDockerRuntime` has no server option, so its reconcile and removals still
+    filter on the instance only. `packages/runtime/docker` has no owner in M2: lot K, its first user,
+    should add an optional `serverId` option there, with the pilot's approval. The LocalAgent passes
+    the reconcile state as lot J wrote it; networks recreated without the label still belong to the
+    local server.
+35. **`serverId` on environments answers 501 for any server but the local one** until lot M: remote
+    servers cannot be created yet. `Environment.serverId` is optional in the schema (additive) and
+    always returned by the API.
+36. **`DeploymentContext.server` is declared, not filled**: platform hostnames are computed by the API
+    when a resource gets exposed (`platformHost` in `control-plane/catalog.ts`), not by project-config.
+    Lot M fills the field and uses `server.baseDomain` there (M2-F).
+37. **Repositories**: beyond the signatures, `joinTokens.issue` is implemented (a rotation revokes the
+    unused tokens of the server) so `consume` can be tested. The active deployments per server are
+    left to lot M, as an extension of lot J's `desiredRuntimeState`.
+38. **The pipeline resolves the agent at the start of the build step**, after resolve (spec M2 4.2):
+    an offline server fails there with `AGENT_UNREACHABLE`, after the control plane fetch. Image builds
+    go through `agent.build` too.
+39. **API configuration not added**: `ACORN_LOCAL_AGENT`, `ACORN_CA_DIR`, `ACORN_PUBLIC_URL`,
+    `ACORN_AGENT_HEARTBEAT_MS` and `ACORN_AGENT_REATTACH_TIMEOUT` belong to lot M (`env.ts`,
+    `.env.example`). The provisional registry ignores `ACORN_LOCAL_AGENT`.
+40. **Images**: `api` and `agent` share a `docker-runtime` stage; `api` gains openssl for the instance
+    CA, and the dev image gains it for the transport tests. `apps/agent` has no `dev` script nor
+    `nook.toml`: it needs a join and mTLS, so `bun run dev` is unchanged.
+41. **HTTP 502** (`AGENT_REJECTED`) joins the API's `ERROR_STATUSES` and route responses.

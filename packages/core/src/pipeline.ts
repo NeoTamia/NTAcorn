@@ -5,9 +5,8 @@ import {
   RESOURCE_TYPES_EXECUTABLE_M1,
   schemaIssues,
   validateDeploymentSpec,
-  type AgentClient,
+  type AgentRegistry,
   type Artifact,
-  type Builder,
   type DeploymentContext,
   type DeploymentError,
   type DeploymentRecord,
@@ -33,7 +32,6 @@ import {
 import { deriveDeploymentSpec, parsePaasYaml, resolveInheritance, specHash } from "@neotamia/ntacorn-project-config";
 import { Value } from "typebox/value";
 import type { EventBus } from "./bus";
-import type { Registry } from "./registry";
 
 // Deployment pipeline (spec 4.4): claim, fetch, resolve, build, snapshot, apply, verify, activate.
 // It drives ports only; the composition root (apps/api) provides the implementations.
@@ -75,8 +73,12 @@ export interface WorkspacePort {
 export interface PipelineDependencies {
   store: DeploymentStore;
   context: DeploymentContextPort;
-  agent: AgentClient;
-  builders: Registry<Builder>;
+  /**
+   * Agent of each environment's server (M2): the build and the deployment run on the node that
+   * hosts the environment (M2-B, I24). The local server builds with the control plane builders.
+   */
+  agents: AgentRegistry;
+  /** Clones on the control plane, to read paas.yaml before the build (M2-B). */
   fetcher: SourceFetcher;
   workspace: WorkspacePort;
   config?: ConfigEngine | undefined;
@@ -159,7 +161,7 @@ function ensureValidSpec(spec: DeploymentSpec): void {
 }
 
 export function createDeploymentPipeline(dependencies: PipelineDependencies): DeploymentPipeline {
-  const { store, context, agent, builders, fetcher, workspace, bus } = dependencies;
+  const { store, context, agents, fetcher, workspace, bus } = dependencies;
   const config = dependencies.config ?? projectConfigEngine;
   const leaseMs = dependencies.leaseMs ?? 60_000;
 
@@ -239,14 +241,17 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       let fetched: FetchedSource | undefined;
       let paas: PaasConfigV1 | undefined;
       const source = "source" in ctx.resource.spec ? ctx.resource.spec.source : undefined;
+      const gitRef = record.sourceRef.kind === "git" ? record.sourceRef.ref : undefined;
+      const repository =
+        source?.kind === "git" ? { ...source.repository, ...(gitRef ? { ref: gitRef } : {}) } : undefined;
       // A rollback reuses the artifact and the effective configuration it rolls back to.
-      if (!record.artifact && source?.kind === "git") {
+      if (!record.artifact && repository) {
         await enter("fetch");
-        const gitRef = record.sourceRef.kind === "git" ? record.sourceRef.ref : undefined;
-        fetched = await fetcher.fetch(
-          { ...source.repository, ...(gitRef ? { ref: gitRef } : {}) },
-          { signal: cancellable, workdir: workspace.workdir(deploymentId), log }
-        );
+        fetched = await fetcher.fetch(repository, {
+          signal: cancellable,
+          workdir: workspace.workdir(deploymentId),
+          log,
+        });
         const text = await workspace.readPaasYaml(fetched);
         if (text !== null) {
           const parsed = config.parsePaasYaml(text);
@@ -266,7 +271,10 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       const effective = rollback?.effectiveConfig ?? config.resolve({ ...ctx, paas }).config;
       await store.writeEffectiveConfig(deploymentId, effective);
 
+      // The server of the environment, resolved once the configuration is known (spec M2 4.2). An
+      // offline server fails the deployment at once with AGENT_UNREACHABLE (I24).
       await enter("build");
+      const agent = await agents.forEnvironment(ctx.environment.id);
       let artifact: Artifact | undefined = record.artifact;
       if (!artifact) {
         const build = buildOf(effective.resource, paas);
@@ -274,7 +282,7 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
           throw new AcornError("UNSUPPORTED_BUILD_TYPE", "Compose builds are not supported yet");
         if (build.type !== "image") await move("building");
         if (cancellable.aborted) throw cancellable.reason;
-        artifact = await builders.get(build.type).build(
+        artifact = await agent.build(
           {
             instanceId: ctx.instance.instanceId,
             projectId: ctx.project.id,
@@ -283,6 +291,7 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
             deploymentId,
             build,
             source: fetched,
+            repository: fetched ? repository : undefined,
           },
           { signal: cancellable, log }
         );

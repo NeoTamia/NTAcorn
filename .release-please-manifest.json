@@ -1,7 +1,9 @@
 {
+  "apps/agent": "0.0.0",
   "apps/api": "0.0.0",
   "apps/cli": "0.0.0",
   "apps/web": "0.0.0",
+  "packages/agent-client": "0.0.0",
   "packages/api-client": "0.0.0",
   "packages/build/dockerfile": "0.0.0",
   "packages/build/image": "0.0.0",
@@ -12,5 +14,6 @@
   "packages/git/cli": "0.0.0",
   "packages/process": "0.0.0",
   "packages/project-config": "0.0.0",
-  "packages/runtime/docker": "0.0.0"
+  "packages/runtime/docker": "0.0.0",
+  "packages/transport/mtls": "0.0.0"
 }

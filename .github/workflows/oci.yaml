@@ -6,8 +6,9 @@ on:
   workflow_dispatch:
   push:
     # Release Please tags each component on its own (api-v1.2.0, web-v0.4.0). Only the app whose
-    # tag was pushed is published; library tags (contracts-v*, database-v*) publish no image.
-    tags: ["api-v*", "web-v*"]
+    # tag was pushed is published; library tags (contracts-v*, database-v*, agent-client-v*) publish
+    # no image: "agent-v*" cannot match "agent-client-v1.0.0", whose text after "agent-" is not "v".
+    tags: ["agent-v*", "api-v*", "web-v*"]
 
 permissions:
   contents: read
@@ -41,7 +42,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             echo "value=[\"${GITHUB_REF_NAME%%-v*}\"]" >> "$GITHUB_OUTPUT"
           else
-            echo 'value=["api", "web"]' >> "$GITHUB_OUTPUT"
+            echo 'value=["agent", "api", "web"]' >> "$GITHUB_OUTPUT"
           fi
 
   publish:
