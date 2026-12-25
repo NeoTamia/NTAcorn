@@ -14,13 +14,21 @@ import type { DeploymentDetail } from "./api";
 import type { EffectiveConfig } from "./config";
 import type { Artifact, DeploymentError, DeploymentSourceRef, DeploymentStatus, DeploymentTrigger } from "./domain";
 import type { EdgeRouteSpec, ResolvedTlsContext } from "./edge";
+import type { CertificateProbeResult } from "./agent";
 import type { PaasBuild } from "./paas";
 
 // Ports (spec 3.5): pure TypeScript interfaces implemented by plugins. Data crossing a port is
 // declared as TypeBox schemas, so the M2 agent transport can validate it without new contracts.
 
 export const RuntimeResourceRefSchema = Type.Object(
-  { instanceId: IdSchema, projectId: IdSchema, environmentId: IdSchema, resourceId: IdSchema },
+  {
+    instanceId: IdSchema,
+    projectId: IdSchema,
+    environmentId: IdSchema,
+    resourceId: IdSchema,
+    /** Server of the environment (M2). Absent means the local server. */
+    serverId: Type.Optional(IdSchema),
+  },
   { additionalProperties: false }
 );
 export type RuntimeResourceRef = Static<typeof RuntimeResourceRefSchema>;
@@ -114,6 +122,8 @@ export const DesiredRuntimeStateSchema = Type.Object(
     deployments: Type.Array(DeploymentSpecSchema),
     /** Network names that must exist, with the edge attached when `edge` is true. */
     networks: Type.Array(Type.Object({ name: Type.String(), edge: Type.Boolean() }, { additionalProperties: false })),
+    /** Server the state is for (M2): required by a remote agent, absent means the local server. */
+    serverId: Type.Optional(IdSchema),
   },
   { additionalProperties: false }
 );
@@ -140,6 +150,11 @@ export const AgentHealthSchema = Type.Object(
     edge: Type.Optional(
       Type.Object({ container: Type.String(), running: Type.Boolean() }, { additionalProperties: false })
     ),
+    // M2 (spec M2 3.2): reported by the agent, stored on the server by the heartbeat.
+    serverId: Type.Optional(IdSchema),
+    agentVersion: Type.Optional(Type.String({ maxLength: 100 })),
+    dockerVersion: Type.Optional(Type.String({ maxLength: 100 })),
+    certificateExpiresAt: Type.Optional(TimestampStringSchema),
   },
   { additionalProperties: false }
 );
@@ -239,11 +254,24 @@ export interface BuildRequest {
   build: PaasBuild;
   /** Absent for `image` builds. */
   source?: FetchedSource | undefined;
+  /**
+   * Repository `source` was fetched from (M2-B): a remote agent clones `source.commitSha` from it
+   * on its node, since the control plane checkout path means nothing there.
+   */
+  repository?: GitSource | undefined;
 }
 
 export interface Builder {
   readonly kind: "image" | "dockerfile" | "compose" | "nixpacks" | "nix";
   build(request: BuildRequest, ctx: { signal: AbortSignal; log: LogSink }): Promise<Artifact>;
+}
+
+/** What an agent build receives beside the request (spec M2 3.3). */
+export interface AgentBuildContext {
+  signal: AbortSignal;
+  log: LogSink;
+  /** Git credential of `request.repository`, kept in memory only: never written nor logged. */
+  credential?: string | undefined;
 }
 
 /** Control plane to node commands (NTA-18). LocalAgent in M1 (in-process), mTLS RemoteAgent in M2. */
@@ -254,6 +282,35 @@ export interface AgentClient {
   remove(ref: RuntimeResourceRef, options: { volumes: RemoveVolumesPolicy }): Promise<void>;
   logs(ref: RuntimeResourceRef, options: LogOptions): AsyncIterable<LogLine>;
   health(): Promise<AgentHealth>;
+  /** Repairs the node from the desired state (RuntimeAdapter.reconcile), at control plane start. */
+  reconcile(desired: DesiredRuntimeState, ctx: RuntimeContext): Promise<ReconcileReport>;
+  /** Builds on the node that will run the image (M2-B). LocalAgent uses the local builders. */
+  build(request: BuildRequest, ctx: AgentBuildContext): Promise<Artifact>;
+  /** TLS handshake with the node's edge for each host (M2-G). */
+  probeCertificates(hosts: string[]): Promise<CertificateProbeResult[]>;
+}
+
+/** Agents by server (implemented by apps/api): `local` is the LocalAgent, `remote` a RemoteAgent. */
+export interface AgentRegistry {
+  /** Throws AGENT_UNREACHABLE when the server is offline (I24), SERVER_NOT_FOUND when unknown. */
+  forServer(serverId: string): AgentClient;
+  /** The agent of the environment's server (I20), with the same errors. */
+  forEnvironment(environmentId: string): Promise<AgentClient>;
+}
+
+/**
+ * Certificate authority of the instance (M2-C, implemented by packages/transport/mtls with the
+ * openssl CLI): ECDSA P-256, signs the agents' CSRs and issues the control plane client certificate.
+ */
+export interface CertificateAuthority {
+  /** Creates the CA on first call, then returns it. */
+  ensure(): Promise<{ caCertificatePem: string }>;
+  /** Key pair and certificate signed by the CA, for `subject` (CN). */
+  issueClient(subject: string): Promise<{ certificatePem: string; keyPem: string }>;
+  /** Signs a CSR as a server certificate with these SANs, valid `days` days. Returns the PEM. */
+  signCsr(csrPem: string, options: { subject: string; sans: string[]; days: number }): Promise<string>;
+  /** SHA-256 of the certificate's DER encoding, lowercase hex. */
+  fingerprint(certificatePem: string): string;
 }
 
 export interface Authenticator {

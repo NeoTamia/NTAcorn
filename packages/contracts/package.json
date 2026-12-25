@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./agent": "./src/agent.ts",
     "./api": "./src/api.ts",
     "./common": "./src/common.ts",
     "./config": "./src/config.ts",
@@ -18,7 +19,8 @@
     "./network": "./src/network.ts",
     "./paas": "./src/paas.ts",
     "./ports": "./src/ports.ts",
-    "./resources": "./src/resources.ts"
+    "./resources": "./src/resources.ts",
+    "./servers": "./src/servers.ts"
   },
   "scripts": {
     "build": "bun build src/index.ts --outdir dist --target browser --format esm",

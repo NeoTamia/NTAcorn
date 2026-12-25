@@ -13,7 +13,12 @@ import {
   runtimeProjectName,
   shortHash,
   volumeName,
+  isOnServer,
+  withServerLabels,
+  withServerState,
 } from "@/naming";
+import type { DeploymentSpec } from "@/deployment-spec";
+import { LOCAL_SERVER_ID } from "@/servers";
 
 const projectId = "0194f5a0-7c1e-7b3a-9f00-000000000001";
 const environmentId = "0194f5a0-7c1e-7b3a-9f00-000000000002";
@@ -92,5 +97,41 @@ describe("labels (I13)", () => {
     expect(isManagedBy(labels, "other")).toBe(false);
     expect(isManagedBy({ [LABELS.instance]: "i" }, "i")).toBe(false);
     expect(isManagedBy(undefined, "i")).toBe(false);
+  });
+});
+
+describe("server label (spec M2 3.5, I25)", () => {
+  const nodeId = Bun.randomUUIDv7();
+
+  test("objects without a server label belong to the local server only", () => {
+    expect(isOnServer({}, LOCAL_SERVER_ID)).toBe(true);
+    expect(isOnServer(undefined, LOCAL_SERVER_ID)).toBe(true);
+    expect(isOnServer({}, nodeId)).toBe(false);
+    expect(isOnServer({ [LABELS.server]: nodeId }, nodeId)).toBe(true);
+    expect(isOnServer({ [LABELS.server]: nodeId }, LOCAL_SERVER_ID)).toBe(false);
+  });
+
+  test("acornLabels adds the server only when given", () => {
+    const ids = { instanceId: Bun.randomUUIDv7(), kind: "network" } as const;
+    expect(acornLabels(ids)[LABELS.server]).toBeUndefined();
+    expect(acornLabels({ ...ids, serverId: nodeId })[LABELS.server]).toBe(nodeId);
+  });
+
+  test("withServerLabels stamps services, networks and volumes without touching the rest", () => {
+    const spec = {
+      services: [{ key: "web", labels: { a: "1" } }],
+      networks: [{ key: "app", labels: {} }],
+      volumes: [{ key: "data", labels: { b: "2" } }],
+      runtimeProject: "acorn-r-x",
+    } as unknown as DeploymentSpec;
+    const labelled = withServerLabels(spec, nodeId);
+    expect(labelled.services[0]?.labels).toEqual({ a: "1", [LABELS.server]: nodeId });
+    expect(labelled.networks[0]?.labels).toEqual({ [LABELS.server]: nodeId });
+    expect(labelled.volumes[0]?.labels).toEqual({ b: "2", [LABELS.server]: nodeId });
+    expect(labelled.runtimeProject).toBe("acorn-r-x");
+    expect(spec.services[0]?.labels).toEqual({ a: "1" });
+    const desired = withServerState({ instanceId: Bun.randomUUIDv7(), deployments: [spec], networks: [] }, nodeId);
+    expect(desired.serverId).toBe(nodeId);
+    expect(desired.deployments[0]?.networks[0]?.labels[LABELS.server]).toBe(nodeId);
   });
 });

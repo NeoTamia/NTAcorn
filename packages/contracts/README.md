@@ -7,8 +7,9 @@ dependency is `typebox`; nothing here imports Bun, Docker, Elysia or Drizzle.
 
 ```text
 Instance (singleton: instanceId, baseDomain, defaults)
+├── Server                  local (created by the migration) or remote (acorn-agent, M2)
 └── Project                 slug unique on the instance
-    └── Environment         permanent or preview; `production` is created with the project
+    └── Environment         permanent or preview; `production` is created with the project; on one server
         ├── Variable        environment level
         └── Resource        application | database | cache | worker | cron | container
             ├── Variable    resource level, overrides the environment
@@ -28,22 +29,24 @@ Instance (singleton: instanceId, baseDomain, defaults)
 
 ## Files
 
-| File                 | Content                                                                                                                          |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `common.ts`          | Primitives (`IdSchema`, `SlugSchema`, `HostnameSchema`...), `Issue`, `Result`, `parseWith`, `ApiProblemSchema`, `DateTimeSchema` |
-| `formats.ts`         | String formats, registered once                                                                                                  |
-| `naming.ts`          | Docker names, labels, platform hostname                                                                                          |
-| `domain.ts`          | Instance, project, environment defaults and specs, statuses, `DEPLOYMENT_TRANSITIONS`, `canTransition`                           |
-| `resources.ts`       | `ResourceSpec` union                                                                                                             |
-| `deployment-spec.ts` | `DeploymentSpec` and its parts, `validateDeploymentSpec`                                                                         |
-| `edge.ts`            | TLS strategies, domains, edge routes, `validateEdgeRoute`                                                                        |
-| `network.ts`         | Network scope defaults                                                                                                           |
-| `paas.ts`            | `paas.yaml` v1 schema and rules                                                                                                  |
-| `config.ts`          | `EffectiveConfig`, `FieldSource`, `ConfigConflict`, precedences                                                                  |
-| `ports.ts`           | `RuntimeAdapter`, `ConfigEmitter`, `EdgeProvider`, `Builder`, `SourceFetcher`, `AgentClient`, `Authenticator`                    |
-| `events.ts`          | Bus event names and payloads                                                                                                     |
-| `errors.ts`          | Stable error codes, titles and HTTP statuses, `AcornError`                                                                       |
-| `api.ts`             | API v1 bodies                                                                                                                    |
+| File                 | Content                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `common.ts`          | Primitives (`IdSchema`, `SlugSchema`, `HostnameSchema`...), `Issue`, `Result`, `parseWith`, `ApiProblemSchema`, `DateTimeSchema`                       |
+| `formats.ts`         | String formats, registered once                                                                                                                        |
+| `naming.ts`          | Docker names, labels (server label of M2 included), platform hostname                                                                                  |
+| `domain.ts`          | Instance, project, environment defaults and specs, statuses, `DEPLOYMENT_TRANSITIONS`, `canTransition`                                                 |
+| `resources.ts`       | `ResourceSpec` union                                                                                                                                   |
+| `deployment-spec.ts` | `DeploymentSpec` and its parts, `validateDeploymentSpec`                                                                                               |
+| `edge.ts`            | TLS strategies, domains, edge routes, `validateEdgeRoute`                                                                                              |
+| `network.ts`         | Network scope defaults                                                                                                                                 |
+| `paas.ts`            | `paas.yaml` v1 schema and rules                                                                                                                        |
+| `config.ts`          | `EffectiveConfig`, `FieldSource`, `ConfigConflict`, precedences                                                                                        |
+| `ports.ts`           | `RuntimeAdapter`, `ConfigEmitter`, `EdgeProvider`, `Builder`, `SourceFetcher`, `AgentClient`, `AgentRegistry`, `CertificateAuthority`, `Authenticator` |
+| `events.ts`          | Bus event names and payloads                                                                                                                           |
+| `errors.ts`          | Stable error codes, titles and HTTP statuses, `AcornError`                                                                                             |
+| `api.ts`             | API v1 bodies                                                                                                                                          |
+| `servers.ts`         | M2 servers: `ServerSchema`, `SERVER_TRANSITIONS`, `LOCAL_SERVER_ID`, server API bodies, transport defaults                                             |
+| `agent.ts`           | M2 control plane to agent protocol: join, operations and their SSE journal, resource commands, certificate probes and renewal                          |
 
 ## Rules
 

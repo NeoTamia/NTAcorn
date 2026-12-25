@@ -88,6 +88,12 @@ export interface DeploymentContext {
   project: { id: string; slug: string; defaults: ProjectDefaults };
   environment: { id: string; slug: string; kind: EnvironmentKind; defaults: EnvironmentDefaults };
   resource: { id: string; slug: string; spec: ResourceSpec };
+  /**
+   * Server of the environment (M2). Absent means the local server. Its `baseDomain` replaces the
+   * instance one in platform hostnames (M2-F); those are computed by the API when a resource gets
+   * exposed and reach the engine through `domains`.
+   */
+  server?: { id: string; slug: string; kind: "local" | "remote"; baseDomain?: string | undefined } | undefined;
   /** Attached domains, the platform hostname included when the resource is exposed. */
   domains: DomainAttachment[];
   variables: ConfigVariable[];
