@@ -103,6 +103,10 @@
       "component": "git-cli",
       "release-type": "node"
     },
+    "packages/git/github": {
+      "component": "git-github",
+      "release-type": "node"
+    },
     "packages/process": {
       "component": "process",
       "release-type": "node"
