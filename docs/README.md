@@ -232,7 +232,9 @@ GitHub 18591; R: E2E on 18600 and 18601).
 | Q API                   | `apps/api/**`, `packages/database/src/repositories/**`, the schema and migrations, `.env.example` | The routes of spec M3 4, the webhook queue, the trigger engine, the CI gate (events and 60 s poll), the preview lifecycle (template copy, TTL sweeper, limit), the reporter subscriber, `PREVIEW_URL`, the `preview` profile                         | Yes, with `createFakeGitProvider` and `createFakeStatusReporter` until P merges | `gitApps`, `gitInstallations`, `repositoryLinks` and `deployTriggers` repositories, then `POST /webhooks/github` on `webhookDeliveries.record` and `createFakeGitProvider` |
 | R CLI and web           | `apps/cli/**`, `apps/web/**`                                                                      | `acorn git app setup\|show\|remove`, `acorn git repos`, `acorn resource link`, `acorn trigger add\|list\|remove`, `acorn preview policy\|list\|approve\|destroy`, `acorn var set --profile preview`, read views                                      | Yes against the route types; the routes answer 501 until Q merges               | `acorn trigger add\|list\|remove` against `createApp` with a fake `git` service (see `apps/api/tests/unit/app.test.ts`)                                                    |
 
-Lot S (M3 acceptance) starts once P, Q and R are merged.
+Lot S (M3 acceptance) is done: `bun run test:acceptance:m3` replays the 9 criteria of spec M3 6.5
+against the fake GitHub (CI job `M3 acceptance`), and [docs/git.md](git.md) describes the manual run
+against the real GitHub.
 
 ### M3 contracts worth knowing
 
@@ -542,3 +544,19 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
 83. **`acorn trigger add` has no `--env` of its own**: a trigger deploys its resource's environment (deviation 66), so `--env` stays the global option that locates the resource.
 84. **`acorn preview policy` reads, patches and writes back** the whole policy (`PUT` replaces it); `--basic-auth <user>` without a file keeps the stored password of the same user. Extra options: `--org` and `--name` on setup, `--installation` on link, `--disabled` on trigger add, `--no-basic-auth` and `--require-ci|--ignore-ci` on the policy.
 85. **Route expectations of the CLI and web** (lot R, for lot Q): a missing repository link is a 404 other than `RESOURCE_NOT_FOUND`; a missing App answers `GIT_APP_NOT_CONFIGURED`; `GitAppManifestResult.url` carries `?state=`. Optional contract additions proposed: `VARIABLE_PROFILES`, `GitApp.installUrl`, `RepositoryLink.htmlUrl`, `Preview.pullRequestUrl`.
+
+### Found during the M3 acceptance (lot S)
+
+86. **A fork's head was unreachable**: `git clone` brings branches and tags only, while GitHub keeps
+    a pull request head at `refs/pull/<n>/head`. **Resolved**: the git-cli fetcher fetches a full SHA
+    that the clone did not bring (`fetchShaArgs`), which GitHub serves for any reachable commit.
+87. **Deployments carry the commit, not the ref**: `sourceRef.ref` is the commit SHA for every Git
+    trigger (spec M3 5 has `{ ref, commitSha }`), and GitHub deployments name the exact commit (lot
+    P), so a tag's deployment does not show `v1.0.0`. The acceptance matches GitHub deployments
+    through `payload.deploymentId`.
+88. **A preview is `active` before its first deployment ends**: `acorn preview list` shows no URL
+    until the copied resource has its domains. The acceptance waits for the deployment, then the URL.
+89. **The bus events of M3 are not logged** (`trigger.dropped`...): the acceptance proves a dropped
+    trigger by a later CI success on the same commit that deploys nothing.
+90. **Acceptance names** (spec M3 6.4): criterion 9 replays M1 through `acorn-caddy-m3` and M2 in the
+    Compose projects `ntacorn-m3-m2*` on ports 18620 to 18627, its edge `acorn-caddy-m3-m2`.
