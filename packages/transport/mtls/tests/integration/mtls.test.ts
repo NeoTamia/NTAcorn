@@ -53,6 +53,17 @@ const errorOf = (promise: Promise<unknown>) =>
 
 let server: MtlsServer;
 let lastAbort: AbortSignal | undefined;
+// A plain HTTP server an agent could redirect the control plane to (SSRF, finding M4).
+const sinkRequests: string[] = [];
+const sink = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: request => {
+    sinkRequests.push(`${request.method} ${new URL(request.url).pathname}`);
+    return Response.json({ reached: true });
+  },
+});
+const sinkUrl = `http://127.0.0.1:${sink.port}`;
 const url = `https://localhost:${PORT}`;
 
 beforeAll(async () => {
@@ -77,12 +88,14 @@ beforeAll(async () => {
         );
       }
       if (path === "/hang") return new Response(new ReadableStream({ pull: () => new Promise(() => undefined) }));
+      if (path === "/redirect") return new Response(null, { status: 307, headers: { location: `${sinkUrl}/sink` } });
       const body = request.method === "POST" ? await request.text() : "";
       return Response.json({ path, method: request.method, body });
     },
   });
 });
 afterAll(async () => {
+  await sink.stop(true);
   await server.stop();
   await rm(root, { recursive: true, force: true });
 });
@@ -160,6 +173,18 @@ describe("mutual TLS between the control plane and an agent", () => {
     const fetcher = clientFetch({ pinnedFingerprint: "0".repeat(64) });
     const init = { tls: { rejectUnauthorized: false, checkServerIdentity: () => undefined } };
     expect(await errorOf(fetcher(`${url}/v1/health`, init))).toMatchObject({ code: "AGENT_REJECTED" });
+  });
+
+  test("never follows a redirect of the agent, whatever the request asks", async () => {
+    const fetcher = clientFetch();
+    const responses = await Promise.all(
+      ([undefined, "follow"] as const).map(redirect =>
+        fetcher(`${url}/redirect`, { method: "POST", body: "secret", redirect })
+      )
+    );
+    expect(responses.map(response => response.status)).toEqual([307, 307]);
+    expect(sinkRequests).toEqual([]);
+    fetcher.close();
   });
 
   test("streams responses chunk by chunk and aborts the handler when the client leaves", async () => {
