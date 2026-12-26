@@ -36,6 +36,11 @@ interface LogFields {
   hosts?: number;
   changed?: number;
   pending?: number;
+  /** Authentication (M4): ids and provider names, never a token, code, address or password. */
+  userId?: string;
+  tokenId?: string;
+  invitationId?: string;
+  provider?: string;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.

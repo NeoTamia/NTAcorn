@@ -36,6 +36,8 @@ const ORGANIZATION = {
 const authService = createAuthService({
   repositories: {
     organizations: { getDefault: async () => ORGANIZATION, get: async () => ORGANIZATION },
+    instance: { get: async () => null },
+    users: { hasOwner: async () => false },
   },
 } as never);
 
@@ -134,7 +136,7 @@ describe("API v1", () => {
     for (const headers of attempts)
       expect(await problemFor(new Request("http://localhost/api/v1/projects", { headers }))).toMatchObject({
         status: 401,
-        body: { code: "UNAUTHORIZED" },
+        body: { code: "UNAUTHENTICATED" },
       });
   });
 
@@ -219,7 +221,7 @@ describe("API v1", () => {
     expect(paths).toHaveLength(56);
   });
 
-  test("the M4 public routes need no token and answer 501 until lot U", async () => {
+  test("the M4 public routes need no token; without BETTER_AUTH_SECRET sign-in is UNSUPPORTED", async () => {
     const post = (path: string, body: unknown) =>
       new Request(`http://localhost/api/v1${path}`, {
         method: "POST",
@@ -229,11 +231,16 @@ describe("API v1", () => {
     for (const request of [
       new Request("http://localhost/api/v1/auth/get-session"),
       post("/auth/sign-in/email", { email: "ada@example.com", password: "x" }),
-      new Request("http://localhost/api/v1/auth-config"),
-      post("/tokens/device", {}),
-      post("/tokens/device/token", { deviceCode: "d".repeat(43) }),
     ])
-      expect(await problemFor(request)).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
+      expect(await problemFor(request)).toMatchObject({ status: 422, body: { code: "UNSUPPORTED" } });
+    const config = await app().handle(new Request("http://localhost/api/v1/auth-config"));
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({
+      emailPassword: false,
+      passkeys: false,
+      bootstrapRequired: true,
+      providers: [],
+    });
     expect(await problemFor(post("/bootstrap", { token: "short" }))).toMatchObject({ status: 422 });
     // A route-level 410: the invitation link is dead, whatever the reason.
     expect(await problemFor(post("/invitations/inspect", { token: "i".repeat(43) }))).toMatchObject({
@@ -246,13 +253,16 @@ describe("API v1", () => {
     for (const path of ["/users", "/users/me", "/invitations", "/tokens", "/audit"])
       expect(await problemFor(new Request(`http://localhost/api/v1${path}`))).toMatchObject({
         status: 401,
-        body: { code: "UNAUTHORIZED" },
+        body: { code: "UNAUTHENTICATED" },
       });
-    for (const path of ["/users", "/invitations", "/tokens", "/audit?limit=10"])
-      expect(await problemFor(new Request(`http://localhost/api/v1${path}`, { headers: authorized }))).toMatchObject({
-        status: 501,
-        body: { code: "NOT_IMPLEMENTED" },
-      });
+    // The administrator token has no user, hence no personal API token.
+    expect(await problemFor(new Request("http://localhost/api/v1/tokens", { headers: authorized }))).toMatchObject({
+      status: 403,
+      body: { code: "FORBIDDEN" },
+    });
+    expect(
+      await problemFor(new Request("http://localhost/api/v1/audit?limit=10", { headers: authorized }))
+    ).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
     expect(
       await problemFor(new Request("http://localhost/api/v1/audit?limit=1000", { headers: authorized }))
     ).toMatchObject({ status: 422 });
