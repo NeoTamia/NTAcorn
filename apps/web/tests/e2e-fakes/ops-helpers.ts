@@ -20,6 +20,8 @@ export async function signIn(page: Page): Promise<void> {
   await page.getByLabel("Administrator token").fill(E2E_TOKEN);
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page).toHaveURL(/\/$/);
+  // The layout (and its Cmd+K listener) is mounted once the page shows.
+  await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
 }
 
 /** A screenshot for the lot's report, when OPS_SCREENSHOT_DIR is set (desktop project only). */

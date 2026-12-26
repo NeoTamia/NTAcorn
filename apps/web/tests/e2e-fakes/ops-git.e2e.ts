@@ -23,7 +23,7 @@ test("removes the App, then creates one through the manifest flow", async ({ pag
 
   // The fake GitHub answers the form post with the redirect GitHub sends after creating the App.
   await expect(page).toHaveURL(/\/git\/callback$/);
-  await expect(page.getByRole("status")).toContainText("ntacorn-e2e");
+  await expect(page.getByRole("status").filter({ hasText: "is configured" })).toContainText("ntacorn-e2e");
   await expect(page.getByRole("link", { name: /Install the App/ })).toHaveAttribute(
     "href",
     "https://github.com/apps/ntacorn-e2e/installations/new"

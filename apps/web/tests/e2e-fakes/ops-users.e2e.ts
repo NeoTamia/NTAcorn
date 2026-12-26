@@ -29,12 +29,14 @@ test("changes a member's role, refuses to demote the last owner, edits project r
   const roles = page.getByRole("list", { name: "Project roles" }).getByRole("listitem");
   await expect(roles).toHaveCount(1);
   await expect(roles.getByRole("checkbox", { name: "previews only" })).toBeChecked();
-  await roles.getByLabel("Role").selectOption("project_admin");
+  await roles.getByLabel("Role", { exact: true }).selectOption("project_admin");
   await roles.getByRole("checkbox", { name: "previews only" }).uncheck();
   await page.getByRole("button", { name: "Save project roles" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("list", { name: "Project roles" }).getByLabel("Role")).toHaveValue("project_admin");
+  await expect(page.getByRole("list", { name: "Project roles" }).getByLabel("Role", { exact: true })).toHaveValue(
+    "project_admin"
+  );
 });
 
 test("invites someone and shows the link once", async ({ page }, testInfo) => {
@@ -95,5 +97,5 @@ test("the project roles editor lists the projects", async ({ page }) => {
   await signIn(page);
   await page.goto(`/users/${opsIds.owner}`);
   await page.getByRole("button", { name: "Add a project" }).click();
-  await expect(page.getByLabel("Project")).toHaveValue(ids.project);
+  await expect(page.getByLabel("Project", { exact: true })).toHaveValue(ids.project);
 });

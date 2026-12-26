@@ -4,6 +4,7 @@
 // service over an echoing agent). State is reset by POST /__e2e/reset before each test.
 import {
   AcornError,
+  DEFAULT_INSTANCE_DEFAULTS,
   DEFAULT_ORGANIZATION_ID,
   LOCAL_SERVER_ID,
   type ApiToken,
@@ -129,10 +130,10 @@ const fixtureSettings: InstanceSettingsView = {
   instanceId: "0194f5a0-0000-7000-8000-000000000071",
   baseDomain: "example.com",
   previewDomain: "preview.example.com",
-  defaults: {},
+  defaults: DEFAULT_INSTANCE_DEFAULTS,
   auth: { registrationEnabled: false, requireTwoFactorForAdmins: false },
   updatedAt: at("2026-12-25T08:00:00Z"),
-} as InstanceSettingsView;
+};
 
 function initialState() {
   return {
@@ -218,7 +219,8 @@ async function openEchoTerminal(): Promise<TerminalChannel> {
           if (line.startsWith("echo ")) push(`${line.slice(5)}\r\n`);
           line = "";
           push("$ ");
-        } else {
+        } else if (char >= " ") {
+          // Control characters (Escape...) are not echoed, as a shell's line editor would not.
           line += char;
           push(char);
         }
@@ -265,7 +267,7 @@ export function opsControlPlane(apiOrigin: string) {
           ...rest,
           ...(auth ? { auth: { ...state.settings.auth!, ...auth } } : {}),
           updatedAt: new Date(),
-        } as InstanceSettingsView;
+        };
         return state.settings;
       },
     },
