@@ -173,8 +173,14 @@ export function createGitCliFetcher(options: GitCliFetcherOptions = {}): SourceF
           break;
         }
       }
-      // A pull request head from a fork is outside the cloned branches and tags: fetch it by sha.
+      // A pull request head from a fork is outside the cloned branches and tags: fetch it by sha,
+      // once the pipeline said this commit may deploy (NTA-115).
       if (sha === undefined && isFullSha(source.ref)) {
+        if (ctx.allowCommitOutsideRefs && !(await ctx.allowCommitOutsideRefs(source.ref)))
+          throw new AcornError(
+            "PREVIEW_FORK_NOT_APPROVED",
+            `No branch or tag holds commit ${source.ref.slice(0, 12)}: only an approved pull request deploys it`
+          );
         const fetched = await exec(fetchShaArgs(git, directory, source.ref), line => log.write(line));
         if (fetched.exitCode === 0) {
           const result = await exec(revParseArgs(git, directory, source.ref));

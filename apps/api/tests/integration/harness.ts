@@ -79,6 +79,8 @@ export interface FakeRemoteAgent
   /** Servers the registry built a connection for (endpoint and pinned fingerprint). */
   connections: Server[];
   installed: string[];
+  /** A fingerprint the agent reports instead of the installed certificate's (L4). */
+  reportedFingerprint?: string | undefined;
   /** Connections the registry closed (renewal, removal). */
   closed: number;
 }
@@ -116,7 +118,7 @@ export function createFakeRemoteAgent(): FakeRemoteAgent {
       unreachable();
       remote.installed.push(certificatePem);
       return {
-        fingerprint: new Bun.CryptoHasher("sha256").update(certificatePem).digest("hex"),
+        fingerprint: remote.reportedFingerprint ?? new Bun.CryptoHasher("sha256").update(certificatePem).digest("hex"),
         notAfter: new Date(Date.now() + 90 * 86_400_000).toISOString(),
       };
     },
@@ -249,6 +251,10 @@ export async function createHarness(options: HarnessOptions = {}) {
     bus,
     leaseMs: options.leaseMs,
     secrets: options.secrets?.(repositories),
+    // NTA-115, as index.ts wires it.
+    pullRequestCommits: {
+      deployed: (projectId, commitSha) => repositories.pendingTriggers.pullRequestDeployed(projectId, commitSha),
+    },
   });
   const controlPlane = createControlPlane({
     repositories,

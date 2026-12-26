@@ -24,18 +24,26 @@ ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=203.0.11
 docker compose -f deploy/agent/compose.yaml up -d
 ```
 
-| Variable                    | Default                      | Meaning                                                          |
-| --------------------------- | ---------------------------- | ---------------------------------------------------------------- |
-| `ACORN_AGENT_ENDPOINT`      | required                     | `https://host:port` the control plane calls; its host is the SAN |
-| `ACORN_CONTROL_PLANE_URL`   | first start only             | API the agent joins (`http` or `https`)                          |
-| `ACORN_JOIN_TOKEN`          | first start only             | One-time join token (I22); never logged nor stored               |
-| `ACORN_JOIN_TOKEN_FILE`     | unset                        | File holding the token, read once at start; wins over the above  |
-| `ACORN_AGENT_LISTEN`        | `0.0.0.0:7443`               | mTLS listener, `host:port` or `[ipv6]:port`                      |
-| `ACORN_AGENT_STATE_DIR`     | `/var/lib/acorn`             | Identity, Compose projects, build clones                         |
-| `ACORN_DOCKER_SOCKET`       | `/var/run/docker.sock`       | Docker engine of the node                                        |
-| `ACORN_EDGE_CONTAINER`      | `acorn-caddy`                | Edge the runtime attaches to exposed networks                    |
-| `ACORN_EDGE_PROBE_ADDRESS`  | `<ACORN_EDGE_CONTAINER>:443` | HTTPS listener the certificate probes reach (M2-G)               |
-| `ACORN_GIT_ALLOW_FILE_URLS` | `false`                      | Test only: lets builds clone `file://` repositories              |
+| Variable                         | Default                      | Meaning                                                          |
+| -------------------------------- | ---------------------------- | ---------------------------------------------------------------- |
+| `ACORN_AGENT_ENDPOINT`           | required                     | `https://host:port` the control plane calls; its host is the SAN |
+| `ACORN_CONTROL_PLANE_URL`        | first start only             | API the agent joins, `https` (plain `http` on localhost only)    |
+| `ACORN_JOIN_TOKEN`               | first start only             | One-time join token (I22); never logged nor stored               |
+| `ACORN_JOIN_TOKEN_FILE`          | unset                        | File holding the token, read once at start; wins over the above  |
+| `ACORN_AGENT_LISTEN`             | `0.0.0.0:7443`               | mTLS listener, `host:port` or `[ipv6]:port`                      |
+| `ACORN_AGENT_STATE_DIR`          | `/var/lib/acorn`             | Identity, Compose projects, build clones                         |
+| `ACORN_DOCKER_SOCKET`            | `/var/run/docker.sock`       | Docker engine of the node                                        |
+| `ACORN_EDGE_CONTAINER`           | `acorn-caddy`                | Edge the runtime attaches to exposed networks                    |
+| `ACORN_EDGE_PROBE_ADDRESS`       | `<ACORN_EDGE_CONTAINER>:443` | HTTPS listener the certificate probes reach (M2-G)               |
+| `ACORN_GIT_ALLOW_FILE_URLS`      | `false`                      | Test only: lets builds clone `file://` repositories              |
+| `ACORN_ALLOW_HTTP_CONTROL_PLANE` | `false`                      | Development only: lets the first join use plain `http` elsewhere |
+
+The first join brings the CA the agent trusts from then on, and carries the join token: over plain
+HTTP, whoever answers first could pose as the control plane or take the node's place. The agent
+therefore refuses an `http` control plane URL for the join unless its host is `localhost`,
+`127.0.0.0/8` or `::1`. `ACORN_ALLOW_HTTP_CONTROL_PLANE=true` lifts that check for a development
+or test network only; never set it on a node reached over an untrusted network. The join request
+follows no redirect.
 
 With `ACORN_JOIN_TOKEN_FILE=<path on the node>`, `deploy/agent/compose.yaml` mounts that file as the
 secret `/run/secrets/acorn_join_token` and points the agent at it, so the token never shows in

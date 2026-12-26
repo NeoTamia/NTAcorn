@@ -4,6 +4,7 @@ import {
   DEFAULT_ORGANIZATION_ID,
   isExecutableDatabase,
   validateCronExpression,
+  type Authorizer,
   type BackupDestinationConfig,
   type BackupDestinationList,
   type BackupDestinationSettings,
@@ -73,6 +74,11 @@ function validSchedule(schedule: string): void {
 export interface BackupServiceOptions {
   /** Default: lookups on the dependencies' repositories. */
   find?: Lookups | undefined;
+  /**
+   * The guard's authorizer, for the target of a restore. Absent (tests of the service alone): only
+   * the run's own resource may be restored into, as the guard checked it.
+   */
+  authorizer?: Authorizer | undefined;
   /** Default: an engine on the dependencies (tests give theirs). */
   engine?: BackupEngine | undefined;
 }
@@ -233,9 +239,30 @@ export function createBackupService(
       if (!found) throw new AcornError("NOT_FOUND", "Backup run not found");
       return found;
     },
-    async restore(_principal, runId, input) {
+    /**
+     * The guard checked `manage` on the run's resource. The run must belong to the caller's
+     * organization, and a restore into another resource needs `manage` on that one too: it
+     * overwrites its data (NTA-118).
+     */
+    async restore(principal, runId, input) {
       const found = await repositories.backupRuns.findById(runId);
-      if (!found) throw new AcornError("NOT_FOUND", "Backup run not found");
+      if (!found || (await orgOfResource(found.resourceId).catch(() => null)) !== orgOf(principal))
+        throw new AcornError("NOT_FOUND", "Backup run not found");
+      if (input.resourceId !== undefined && input.resourceId !== found.resourceId) {
+        const target = await find.resource(input.resourceId);
+        if (!options.authorizer) throw new AcornError("FORBIDDEN", "Not allowed to restore into another resource");
+        const { environment, project } = await find.lineage(target);
+        options.authorizer.assert(principal, "manage", {
+          type: "Resource",
+          id: target.id,
+          project: { id: project.id },
+          environment: {
+            id: environment.id,
+            kind: environment.kind,
+            ...(environment.serverId ? { serverId: environment.serverId } : {}),
+          },
+        });
+      }
       await engine.restore(found, input);
       return ACCEPTED;
     },

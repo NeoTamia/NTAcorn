@@ -1,16 +1,21 @@
 # Security review before the first release
 
 End-to-end review of NTAcorn asked by spec M5 (3.3) before any release proposal to `main`. It
-covers `dev` at `3ab8232` (M1 to M5 delivered) and the fixes of branch `lot/security-review`.
+covers `dev` at `3ab8232` (M1 to M5 delivered) and the fixes of branch `lot/security-review`. Lot J6
+(branch `lot/j6-security-fixes`) then fixed the medium findings and four low ones: each is marked
+below with its commit and its regression test.
 
 ## Summary
 
-| Severity | Found | Fixed on this branch | Left as tickets |
-| -------- | ----- | -------------------- | --------------- |
-| Critical | 0     | 0                    | 0               |
-| High     | 7     | 7                    | 0               |
-| Medium   | 13    | 0                    | 13              |
-| Low      | 13    | 0                    | 13              |
+| Severity | Found | Fixed (security review) | Fixed (lot J6) | Left as tickets |
+| -------- | ----- | ----------------------- | -------------- | --------------- |
+| Critical | 0     | 0                       | 0              | 0               |
+| High     | 7     | 7                       | 0              | 0               |
+| Medium   | 13    | 0                       | 12             | 1 (M13)         |
+| Low      | 13    | 0                       | 4              | 9               |
+
+M12 is fixed in the interim by lot J6 (`caddy validate` on the edge); lot J7 replaces it with an
+allowlist of directives.
 
 No finding gives an anonymous caller code execution or data access: every high finding needs a
 signed-in role (project admin, deployer) or write access to a linked repository. Three of the
@@ -132,7 +137,7 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
   1. The API and web hosts are labels of their containers (`compose.production.yaml:138`), not domain rows, so the unique index did not cover them.
   2. The admin attaches `ACORN_API_HOST` to a resource, whose DNS already points at the edge.
   3. caddy-docker-proxy merges sites with the same address across containers (the wildcard design relies on it), so the resource joins the control plane's site: part of the sign-in traffic, cookies and passwords included, reaches the tenant's upstream.
-- **Status:** the exact merged config was not tested on a live caddy-docker-proxy (needs validation), but the precondition is in the code. Fixed as a precaution.
+- **Status:** confirmed by lot J6 on a lab caddy-docker-proxy 2.13.1 (Caddy 2.11.9, image `acorn-caddy`, its own label prefix, loopback ports): a container labelled like the API (`caddy=api.lab.test`, `caddy.reverse_proxy={{upstreams 80}}`) and a tenant attaching the same host merge into one site, `api.lab.test { reverse_proxy <api>:80 <tenant>:80 }`, load balanced: 3 of 8 requests to the API host reached the tenant. The fix below is therefore required, not a precaution.
 - **Fix:** `ControlPlaneDependencies.reservedHosts` (hosts of `ACORN_PUBLIC_URL`, `BETTER_AUTH_URL`, `ACORN_WEB_URL` and `CORS_ORIGINS`, set in `apps/api/src/index.ts`). `attachDomain` answers `DOMAIN_TAKEN` for them.
 - **Regression test:** `apps/api/tests/integration/catalog.integration.test.ts`, "the hosts of the API and the web app cannot be attached".
 
@@ -140,6 +145,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M1. The 2FA requirement is not checked for API tokens
 
+- **Fixed** in `7a3948a` `fix(api): require the admin second factor for API tokens too` (NTA-108): The token authenticator runs the session's check (`ensureSecondFactor`, TOTP or passkey) on the token's current roles.
+- **Regression test:** `apps/api/tests/integration/auth.integration.test.ts`, "the API token of an admin without a second factor gets TWO_FACTOR_REQUIRED too".
 - **Principal:** an admin without a second factor, or anyone holding their token.
 - **Scenario:** a member creates a `*` token, is later promoted to admin, or the owner turns the setting on after admins created tokens. `createApiTokenAuthenticator` rebuilds the principal with current roles and no 2FA check, so the account keeps full admin rights without ever enrolling.
 - **Evidence:** `apps/api/src/auth/authenticators.ts:110-123`.
@@ -147,6 +154,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M2. An admin can demote or remove an owner
 
+- **Fixed** in `372ad16` `fix(api): let only an owner demote or remove an owner` (NTA-109): `ensureMayChange` in `apps/api/src/auth/service.ts`: changing or removing an owner, or replacing or revoking its pending owner invitation, needs an owner or the administrator token; the last owner still cannot go.
+- **Regression test:** `apps/api/tests/integration/tokens.integration.test.ts`, "only an owner demotes or removes an owner, and the last owner stays".
 - **Principal:** an organization admin, while there are two or more owners.
 - **Scenario:** `PATCH /users/<owner> {role: "member"}` or `DELETE /users/<owner>`. `ensureMayGrant` only checks the granted role; the repository only protects the last owner.
 - **Evidence:** `apps/api/src/auth/service.ts:130-133, 285-299, 393-406`.
@@ -154,6 +163,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M3. OAuth and OIDC sign-in links accounts by verified email and skips TOTP
 
+- **Fixed** in `0573197` `fix(api): ask the second factor after a provider sign-in` (NTA-110, owner decision): a provider sign-in of a user with TOTP gets Better Auth's pending two-factor step and goes to `/auth/two-factor`; a passkey user goes back to `/auth/login?error=PASSKEY_REQUIRED` (`secondFactorOnProviderSignIn`). Implicit linking stays, with `trustedProviders: []` and `requireLocalEmailVerified: true`, so only an email the provider verified links. `docs/acceptance-m4.md` section 2 and the M4 acceptance updated.
+- **Regression test:** `apps/api/tests/integration/oauth.integration.test.ts`, "second factor after a provider sign-in (NTA-110)".
 - **Principal:** someone who controls the victim's mailbox.
 - **Scenario:** the attacker verifies the victim's address on GitHub or Google, then uses "Continue with GitHub". `accountLinking: { enabled: true }` links implicitly, and the session is issued without TOTP (deviation 125 accepts the IdP as the factor). The account is taken over, admins included.
 - **Evidence:** `apps/api/src/auth/better-auth.ts:182`; Better Auth `oauth2/link-account.mjs`.
@@ -161,6 +172,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M4. The control plane follows an agent's redirects to plain HTTP, with method and body
 
+- **Fixed** in `6ec5c15` `fix(transport-mtls): never follow a redirect of an agent` (NTA-111): `mtlsFetch` forces `redirect: "manual"`, which no caller can override.
+- **Regression test:** `packages/transport/mtls/tests/integration/mtls.test.ts`, "never follows a redirect of the agent, whatever the request asks" (a 307 to a plain HTTP sink that must see no request).
 - **Principal:** a compromised node (agent operator, or code execution in the agent container).
 - **Scenario:** the agent answers a control-plane call with `307 Location: http://<internal host>/...`. `mtlsFetch` sets no redirect policy, so Bun follows it without TLS, pin or chain check; POST bodies are kept on 307 and 308, and up to 300 characters of a JSON `detail` come back in `AGENT_REJECTED`. This is SSRF from the API's networks (reproduced with local servers).
 - **Evidence:** `packages/transport/mtls/src/fetch.ts:91-98`; `packages/agent-client/src/errors.ts:28-38`.
@@ -168,6 +181,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M5. An agent's first join over plain HTTP trusts whoever answers
 
+- **Fixed** in `60fa200` `fix(agent): require https for the first join outside loopback` (NTA-112): the first join refuses an `http` control plane URL unless its host is `localhost`, `127.0.0.0/8` or `::1`, or `ACORN_ALLOW_HTTP_CONTROL_PLANE=true` (development only, documented in `apps/agent/README.md` and forwarded by `deploy/agent/compose.yaml`); the join follows no redirect. The CA fingerprint in `joinCommand` is not done.
+- **Regression test:** `apps/agent/tests/unit/agent.test.ts`, "joins over plain HTTP only on loopback, or with the development flag".
 - **Status:** needs validation (is `http://` meant for production?).
 - **Principal:** a network attacker on the path of a node's first join.
 - **Scenario:** `ACORN_CONTROL_PLANE_URL` accepts `http:`. The attacker either answers with their own CA and `controlPlaneSubject` (consistent with themselves, so `checkJoinResponse` accepts it, and they then drive the node's Docker), or replays the sniffed token first and gets the node's place.
@@ -176,6 +191,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M6. Live runtime logs of `env`-only secrets are not redacted after a restart
 
+- **Fixed** in `22e36b3` `fix(runtime-docker): keep env-only secrets in the tmpfs for redaction` (NTA-113): every secret value of a deployment is written to its tmpfs, `env` ones included; only the `file` targets are mounted.
+- **Regression test:** `packages/runtime/docker/tests/unit/runtime/secrets.test.ts`, "keeps env-only secrets in the tmpfs, unmounted, so logs stay redacted after a restart".
 - **Principal:** a project viewer (`read Deployment`).
 - **Scenario:** a deployment has only `env` secrets, so no tmpfs file is written. After an agent or API restart the in-memory map is empty, the redactor falls back to identity, and `GET /deployments/:id/logs?stream=runtime&follow=true` shows any secret the app prints (M5-D says every line).
 - **Evidence:** `packages/runtime/docker/src/adapter/index.ts:215-231, 532-549`.
@@ -183,6 +200,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M7. A fork approval is not tied to the commit that was reviewed
 
+- **Fixed** in `5d1ad46` `fix(api): bind a fork preview approval to the reviewed head commit` (NTA-114, owner decision): `POST /projects/:projectId/previews/:pr/approve` takes `{ headSha }` (`acorn preview approve <pr> --sha <commit>`, the head shown by the web page); a newer head answers `CONFIG_CONFLICT` with that head and waits for an approval of its own.
+- **Regression test:** `apps/api/tests/integration/git.integration.test.ts`, "a fork approval covers the reviewed head only: a new push needs a new approval (NTA-114)".
 - **Principal:** the author of a fork pull request, with no rights on the repository.
 - **Scenario:** the admin reviews commit X. The attacker pushes Y. The `synchronize` webhook replaces the held row's `commitSha`, and `acorn preview approve <n>` releases every held row of the PR, so Y deploys with the template's variables. This needs a push between review and approval, which the attacker cannot time: medium rather than high.
 - **Evidence:** `apps/api/src/control-plane/triggers.ts:332, 396-423`; `packages/database/src/repositories/git-gates.ts:193-205`; the route has no body (`apps/api/src/routes/v1.ts:302-306`).
@@ -190,6 +209,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M8. A deployer can deploy the code of an unapproved fork pull request
 
+- **Fixed** in `579745f` `fix(core): refuse a manual deploy of an unapproved fork commit` (NTA-115, owner decision): the fetcher asks `SourceFetchContext.allowCommitOutsideRefs` before fetching a commit no branch or tag holds; the pipeline allows `pull_request` deployments and the commits a pull request deployment of the project already ran (`pendingTriggers.pullRequestDeployed`). Otherwise the deployment fails with `PREVIEW_FORK_NOT_APPROVED`.
+- **Regression test:** `apps/api/tests/integration/git.integration.test.ts`, "a manual deployment refuses a commit only an unapproved fork pull request holds (NTA-115)", and `packages/git/cli/tests/integration/fetcher.integration.test.ts`.
 - **Principal:** a project deployer (no `manage` right), alone or with a fork author.
 - **Scenario:** `POST /resources/:id/deployments {ref: <40-hex head SHA of a fork PR>}`. The clone lacks the object, so the fetcher runs `git fetch origin <sha>`; GitHub serves `refs/pull/*/head` from the base repository, so unreviewed fork code runs in production with its secrets. Reproduced with a local `file://` repository.
 - **Evidence:** `packages/git/cli/src/index.ts:164-170`; `packages/core/src/pipeline.ts:369-371`.
@@ -197,6 +218,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M9. A trigger pattern can freeze the API (ReDoS)
 
+- **Fixed** in `d360937` `fix(contracts): match trigger patterns without backtracking` (NTA-116): the glob runs as a state-set automaton (`globMatches`), linear in the name length; checked equal to the old RegExp on 126 000 random cases.
+- **Regression test:** `packages/contracts/tests/unit/git.test.ts`, "matches in linear time, whatever the stars (no ReDoS)" (patterns that took more than 120 s now under 500 ms in all).
 - **Principal:** a project admin who writes the pattern, plus anyone who can push a branch name.
 - **Scenario:** `**a**a**a**a**a**a**ac` passes `validateTriggerPattern` and compiles to a backtracking RegExp. A 100-character branch name takes 1.6 s with 6 groups and more than 120 s with 8. The git worker runs in the API process, so the API stops answering.
 - **Evidence:** `packages/contracts/src/git.ts:518-563`.
@@ -204,7 +227,9 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M10. Wildcard-zone matcher names can collide between tenants
 
-- **Status:** needs validation on a live caddy-docker-proxy.
+- **Fixed** in `a4645ab` `fix(edge-caddy): name wildcard matchers with a full SHA-256 of the host` (NTA-117): the matcher name is `@acorn-<SHA-256 of the host>`.
+- **Regression test:** `packages/edge/caddy/tests/unit/labels.test.ts` and, on a live acorn-caddy, `packages/edge/caddy/tests/integration/caddy-edge.test.ts`, "wildcard_dns01 tenants whose hosts share a short hash keep their own handle (NTA-117)".
+- **Status:** confirmed by lot J6 on the lab caddy-docker-proxy 2.13.1 of H7: `t439599.lab.test` and `t622382.lab.test` share the FNV-1a hash `9675895b` (found in half a second), and their labels merge into `@acorn-9675895b { host t439599... ; host t622382... }` with `handle @acorn-9675895b { reverse_proxy <tenant A> <tenant B> }`: 3 of 8 requests to A's host reached B. With the fix, each host keeps its own matcher and handle, 8 of 8.
 - **Principal:** a project admin using `wildcard_dns01` on the shared zone.
 - **Scenario:** the matcher name is a 32-bit FNV-1a hash of the host, so a colliding host is cheap to find. Merged under one `*.<zone>` site, two tenants would share a matcher and its `handle` (traffic leak), or the merged config would be rejected (the zone's updates stop).
 - **Evidence:** `packages/edge/caddy/src/labels.ts:177`; `packages/contracts/src/naming.ts:62`.
@@ -212,6 +237,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M11. A restore authorizes neither its target nor its run beyond organization roles
 
+- **Fixed** in `ebd2360` `fix(api): authorize restores on the projects of the run and target` (NTA-118): the subject loader resolves `:runId` and `:policyId` to their resource, so project roles apply to the backup routes; `restore` checks the run's organization and `manage` on a different target resource.
+- **Regression test:** `apps/api/tests/integration/backups.integration.test.ts`, "a restore is authorized on the run's project and on its target, by project roles".
 - **Principal:** an organization admin; reachable across organizations once several exist (one organization in M4-A).
 - **Scenario:** `POST /backup-runs/:runId/restore` resolves no project from `:runId`, looks the run up without its organization, and accepts any `body.resourceId`.
 - **Evidence:** `apps/api/src/authz/routes.ts:250-257`; `apps/api/src/backups/engine.ts:289`.
@@ -219,7 +246,9 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M12. One unknown custom label can freeze the edge for every tenant
 
-- **Status:** partly mitigated by H6 (braces refused); needs validation for unknown directives.
+- **Fixed** in `c54737c` `fix(edge-caddy): validate custom labels with the edge's Caddy first` (NTA-119, interim: lot J7 replaces it with an allowlist): the Docker runtime renders the labels of each service with custom labels as caddy-docker-proxy does and runs `caddy validate` in the edge container before Compose (`createCaddyLabelCheck`, `edgeLabelCheck`); a refusal answers `EDGE_LABEL_CONFLICT` with Caddy's error.
+- **Regression test:** `packages/runtime/docker/tests/unit/runtime/adapter.test.ts`, "refuses custom edge labels the edge's Caddy cannot load, before Compose (NTA-119)", and the live check in `packages/edge/caddy/tests/integration/caddy-edge.test.ts`.
+- **Status:** checked by lot J6 on the lab caddy-docker-proxy: an unknown directive only loses its own site (caddy-docker-proxy logs "Removing invalid block" and applies the rest), but a block that adapts and fails when Caddy provisions it (`caddy.@bad.path_regexp: "("`) makes Caddy refuse the whole merged configuration ("Failed to send configuration"): a route added afterwards for another tenant was not applied.
 - **Principal:** a project admin.
 - **Scenario:** a `caddy.<unknown directive>` label passes the key check; caddy-docker-proxy then fails to adapt the whole Caddyfile and keeps the last good config, so no route, domain or certificate change of any tenant applies while the label stays.
 - **Fix:** the directive allowlist of H6, or a `caddy adapt` check of the generated route before deploying.
@@ -249,6 +278,15 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 | L11 | A `paas.yaml` symlink makes the control plane read a file outside the clone; parse errors reveal whether it exists and its key names.                                                                                        | `apps/api/src/worker/workspace.ts:11-14`                                                  | Resolve it with `resolveInside` (or refuse symlinks) and check its size first.          |
 | L12 | The manifest callback silently replaces an existing GitHub App, dropping every installation and link.                                                                                                                        | `packages/database/src/repositories/git-links.ts:109-117`                                 | Refuse unless the manifest request asked to replace.                                    |
 | L13 | Another tenant's custom label holding a certificate path stops `servedBy` from removing that certificate.                                                                                                                    | `packages/edge/caddy/src/certificates/install.ts`                                         | Match only `tls` keys of managed containers.                                            |
+
+Fixed by lot J6 (NTA-121), each with its regression test:
+
+- **L4** in `286d410` `fix(api): pin the renewed agent certificate the CA signed`: the pin is `ca.fingerprint` of the signed certificate, and a mismatching report fails the renewal with the old pin kept (`servers.integration.test.ts` and `heartbeat.test.ts`, "(L4)").
+- **L7** in `dd633a1` `fix(secrets): redact JSON-escaped and unaligned base64 secret forms`: `variantsOf` adds the JSON-escaped form, base64 at offsets 1 and 2 and lowercase percent-encoding (`packages/secrets/tests/unit/redact.test.ts`, "(L7)").
+- **L11** in `77eaf2c` `fix(api): read paas.yaml only from inside the checkout`: a symlink is followed only inside the clone, the file is capped at 1 MiB (`apps/api/tests/unit/workspace.test.ts`).
+- **L12** in `e7955b2` `fix(api): never replace a configured GitHub App through the manifest`: the manifest request and its callback answer `CONFIG_CONFLICT` while an App is configured (`git.integration.test.ts`, the manifest flow).
+
+L6 (CSR key type, renewal scheduled from the reported expiry) and L10 (webhook replay under a new delivery id) were not done: neither is local to one function.
 
 ## Hardening (no reachable violation found)
 
@@ -303,7 +341,7 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 Not as `dev` stood at `3ab8232`: H1 to H7 let a project admin, a deployer or a repository writer take the host or read other projects' secrets and data. With this branch merged, I would accept a first release for **instances whose project admins and deployers are trusted members of one team**, on these conditions:
 
-1. Merge this branch, and validate H7 and M10 on a lab caddy-docker-proxy.
-2. Fix M1, M2, M4, M6 and M9 before the release: each is a small, local change.
-3. Take the owner decisions on M3 (implicit account linking), M7 and M8 (fork policy), M13 (repository access) and the customLabels allowlist of H6.
+1. Merge this branch, and validate H7 and M10 on a lab caddy-docker-proxy (done by lot J6: both confirmed).
+2. Fix M1, M2, M4, M6 and M9 before the release: each is a small, local change (done by lot J6, with M3, M5, M7, M8, M10, M11 and M12).
+3. Take the owner decisions on M3 (implicit account linking), M7 and M8 (fork policy), M13 (repository access) and the customLabels allowlist of H6 (M3, M7 and M8 decided and fixed by lot J6; M13 and the allowlist, lot J7, remain).
 4. Move `acorn-caddy` to a read-only Docker socket proxy before offering NTAcorn to mutually untrusted tenants. Until then, document that a project admin is close to an instance administrator.

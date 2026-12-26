@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createFakeOidcProvider, type FakeOidcProvider } from "@neotamia/ntacorn-test-utils/oidc";
 import { WEB_ORIGIN, bootstrapOwner, createAuthHarness, type AuthHarness, type Browser } from "./auth-support";
+import { createSoftwareAuthenticator, totpCode } from "./webauthn";
 
 // OAuth and OIDC sign-in (spec M4 4.3, lot U) against the fake provider of test-utils: the generic
 // OIDC provider (NTAuth) with its explicit issuer, PKCE and nonce, and GitHub sign-in on the
@@ -178,6 +179,75 @@ describe("generic OIDC (NTAuth)", () => {
     const attacker = h.browser();
     await attacker.request("GET", authorize.headers.get("location") ?? "", { headers: { origin: "" } });
     expect((await attacker.request("GET", "/api/v1/users/me")).status).toBe(401);
+  });
+});
+
+describe("second factor after a provider sign-in (NTA-110)", () => {
+  /** An invited user with a password, signed in by email. */
+  async function passwordUser(email: string) {
+    const token = await invite(email);
+    const browser = h.browser();
+    const password = `${email.split("@")[0]}-password-123`;
+    const signUp = await browser.request("POST", "/api/v1/auth/sign-up/email", {
+      body: { email, password, name: email },
+      headers: { "x-acorn-invitation": token },
+    });
+    expect(signUp.status).toBe(200);
+    return { browser, password };
+  }
+
+  test("a user with TOTP passes it after an OIDC sign-in linked by verified email", async () => {
+    const { browser: own, password } = await passwordUser("totp-linked@example.com");
+    const enabled = await own.request("POST", "/api/v1/auth/two-factor/enable", { body: { password } });
+    expect(enabled.status).toBe(200);
+    const totpURI = enabled.body.totpURI as string;
+    await own.request("POST", "/api/v1/auth/two-factor/verify-totp", { body: { code: await totpCode(totpURI) } });
+
+    fake.signInAs({ sub: "ntauth-totp", email: "totp-linked@example.com", name: "Totp" });
+    const browser = h.browser();
+    const { callback } = await signInWith(browser, "ntauth");
+    // No session yet: the UI asks for the code, Better Auth keeps the first step in its cookie.
+    expect(callback.status).toBe(302);
+    const location = new URL(callback.headers.get("location") ?? "");
+    expect(`${location.origin}${location.pathname}`).toBe(`${WEB_ORIGIN}/auth/two-factor`);
+    expect((await browser.request("GET", "/api/v1/users/me")).status).toBe(401);
+    const verified = await browser.request("POST", "/api/v1/auth/two-factor/verify-totp", {
+      body: { code: await totpCode(totpURI) },
+    });
+    expect(verified.status).toBe(200);
+    expect((await browser.request("GET", "/api/v1/users/me")).body.user.email).toBe("totp-linked@example.com");
+  });
+
+  test("a user whose second factor is a passkey signs in with it, not with the provider alone", async () => {
+    const { browser: own } = await passwordUser("passkey-linked@example.com");
+    const authenticator = createSoftwareAuthenticator(WEB_ORIGIN, "localhost");
+    const options = await own.request("GET", "/api/v1/auth/passkey/generate-register-options");
+    const registered = await own.request("POST", "/api/v1/auth/passkey/verify-registration", {
+      body: { response: await authenticator.register(options.body), name: "Key" },
+    });
+    expect(registered.status).toBe(200);
+
+    fake.signInAs({ sub: "github-passkey", email: "passkey-linked@example.com", name: "Passkey" });
+    const browser = h.browser();
+    const { callback } = await signInWith(browser, "github");
+    const location = new URL(callback.headers.get("location") ?? "");
+    expect(location.pathname).toBe("/auth/login");
+    expect(location.searchParams.get("error")).toBe("PASSKEY_REQUIRED");
+    expect((await browser.request("GET", "/api/v1/users/me")).status).toBe(401);
+  });
+
+  test("an address the provider did not verify is not linked to the existing user", async () => {
+    await passwordUser("unverified-linked@example.com");
+    fake.signInAs({
+      sub: "ntauth-unverified",
+      email: "unverified-linked@example.com",
+      name: "X",
+      emailVerified: false,
+    });
+    const browser = h.browser();
+    const { callback } = await signInWith(browser, "ntauth");
+    expect(new URL(callback.headers.get("location") ?? "").searchParams.get("error")).toBeTruthy();
+    expect((await browser.request("GET", "/api/v1/users/me")).status).toBe(401);
   });
 });
 

@@ -24,6 +24,8 @@ services:
     restart: unless-stopped
     environment:
       ACORN_CONTROL_PLANE_URL: ${ACORN_CONTROL_PLANE_URL:-}
+      # Development only: lets the first join use plain http outside loopback (apps/agent/README.md).
+      ACORN_ALLOW_HTTP_CONTROL_PLANE: ${ACORN_ALLOW_HTTP_CONTROL_PLANE:-false}
       # First start only; unused once the state volume holds the agent identity. The file variant
       # points at the secret below only when ACORN_JOIN_TOKEN_FILE is given.
       ACORN_JOIN_TOKEN: ${ACORN_JOIN_TOKEN:-}

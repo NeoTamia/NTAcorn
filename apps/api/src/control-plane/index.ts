@@ -67,7 +67,11 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     secrets: createSecretService(dependencies),
     observability: createObservabilityService(dependencies),
     notifications,
-    backups: createBackupService(dependencies, { find, engine: dependencies.backups?.engine }),
+    backups: createBackupService(dependencies, {
+      find,
+      engine: dependencies.backups?.engine,
+      authorizer: authz.authorizer,
+    }),
     certificates: createCertificateService(dependencies),
     /** Resolves once the background deletions and the GitHub reports are done (tests, shutdown). */
     async idle() {

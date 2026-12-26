@@ -7,7 +7,6 @@ import {
   manualCertificatePaths,
   pointer,
   schemaIssues,
-  shortHash,
   validateEdgeRoute,
   type DnsProvider,
   type DomainAttachment,
@@ -16,6 +15,7 @@ import {
   type ResolvedTlsContext,
   type TlsStrategy,
 } from "@neotamia/ntacorn-contracts";
+import { createHash } from "node:crypto";
 import { INGRESS_NETWORK_LABEL, mergeCustomLabels, type MergedLabels, type SiteInfo } from "./custom-labels";
 
 // Labels for caddy-docker-proxy per TLS strategy (spec 3.7). A site is one `caddy` or `caddy_<n>`
@@ -169,12 +169,16 @@ function buildSites(route: EdgeRouteSpec, tls: ResolvedTlsContext): Site[] {
   }
 
   if (handles.length > 0 && tls.wildcardZone) {
-    // Matcher names are global to the merged site: derive them from a host, unique on the edge.
+    // Matcher names are global to the merged site: derive them from a host, unique on the edge,
+    // with a full SHA-256. A short hash could be made to collide by another tenant of the zone, and
+    // caddy-docker-proxy then merges both matchers and both upstreams into one handle (NTA-117).
     // No `_` before the hash: caddy-docker-proxy reads a trailing `_<digits>` as an ordering index
     // and strips it, so an all-digit hash would rename the matcher and break the whole site.
     const directives: [string, string][] = [];
     handles.forEach((handle, index) => {
-      const matcher = `@acorn-${shortHash(handle.hosts[0] ?? "", 8)}`;
+      const matcher = `@acorn-${createHash("sha256")
+        .update(handle.hosts[0] ?? "")
+        .digest("hex")}`;
       const name = handles.length === 1 ? "handle" : `handle_${index}`;
       directives.push([`${matcher}.host`, handle.hosts.join(" ")], [name, matcher]);
       for (const [key, value] of handle.body) directives.push([`${name}.${key}`, value]);

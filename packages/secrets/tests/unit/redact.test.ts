@@ -21,6 +21,24 @@ describe("createRedactor (M5-D)", () => {
     expect(redactor.redact(`GET /?p=${encodeURIComponent(secret)} 200`)).toBe(`GET /?p=${MASK} 200`);
   });
 
+  test("masks the JSON-escaped form, lowercase percent-encoding and unaligned base64 (L7)", () => {
+    const quoted = 'pa"ss\\word-with-quote';
+    const quoting = createRedactor([quoted]);
+    expect(quoting.redact(`{"password":${JSON.stringify(quoted)}}`)).toBe(`{"password":"${MASK}"}`);
+    const lower = encodeURIComponent(secret).replaceAll(/%[0-9A-F]{2}/g, hex => hex.toLowerCase());
+    expect(redactor.redact(`GET /?p=${lower} 200`)).toBe(`GET /?p=${MASK} 200`);
+    // A Basic header encodes `user:secret`: the secret starts 1 or 2 bytes into a base64 group.
+    for (const user of ["u", "ab", "abc", "deploy"]) {
+      const header = Buffer.from(`${user}:${secret}`).toString("base64");
+      const masked = redactor.redact(`Authorization: Basic ${header}`);
+      expect(masked).toContain(MASK);
+      // What is left in clear is at most the user and two characters around the secret.
+      expect(masked.replace("Authorization: Basic ", "").replace(MASK, "").length).toBeLessThanOrEqual(
+        Math.ceil(((user.length + 1) * 4) / 3) + 4
+      );
+    }
+  });
+
   test("ignores values shorter than the minimum length", () => {
     expect(redactor.redact("short and admin stay")).toBe("short and admin stay");
     expect(createRedactor(["12345"])).toBe(NO_REDACTION);

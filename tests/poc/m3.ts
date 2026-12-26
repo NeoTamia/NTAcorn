@@ -821,8 +821,8 @@ async function criteria(): Promise<void> {
         `fork PR 2 (${sha.slice(0, 7)}): awaiting_approval after ${QUIET_MS / 1000} s, no pr-2, no deployment`
       );
 
-      const approved = await acornJson<Preview>(...scope, "preview", "approve", "2");
-      evidence.push(`acorn preview approve 2: ${approved.state}`);
+      const approved = await acornJson<Preview>(...scope, "preview", "approve", "2", "--sha", sha);
+      evidence.push(`acorn preview approve 2 --sha ${sha.slice(0, 7)}: ${approved.state}`);
       const active = await eventually(
         "the approved preview",
         async () => (await previews()).find(item => item.pullRequest === 2 && item.state === "active"),

@@ -128,6 +128,12 @@ export interface PipelineDependencies {
   secrets?: PipelineSecrets | undefined;
   /** M5-K: seeds preview databases (`seed` step). Without it previews start unseeded. */
   seeder?: PreviewSeeder | undefined;
+  /**
+   * NTA-115: whether a pull request deployment of the project already deployed a commit (its
+   * approval, for a fork). A deployment that is not a pull request's may then fetch that commit
+   * although no branch or tag holds it; without it, only pull request deployments may.
+   */
+  pullRequestCommits?: { deployed(projectId: string, commitSha: string): Promise<boolean> } | undefined;
 }
 
 export type PipelineOutcome =
@@ -371,6 +377,7 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
         source?.kind === "git" ? { ...source.repository, ...(gitRef ? { ref: gitRef } : {}) } : undefined;
       // A rollback reuses the artifact and the effective configuration it rolls back to.
       if (!record.artifact && repository) {
+        const loaded = ctx;
         await enter("fetch");
         // M3: a linked repository is cloned with a short-lived installation token, here and on the
         // node that builds (M2-B). It is never stored nor logged.
@@ -381,6 +388,11 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
           workdir: workspace.workdir(deploymentId),
           log,
           ...(credential ? { credential: { username: credential.username, token: credential.token } } : {}),
+          // NTA-115: a commit only a pull request holds deploys from that pull request (approved,
+          // for a fork), or once such a deployment ran it; never from a manual deployment alone.
+          allowCommitOutsideRefs: async commitSha =>
+            record.trigger === "pull_request" ||
+            ((await dependencies.pullRequestCommits?.deployed(loaded.project.id, commitSha)) ?? false),
         });
         const text = await workspace.readPaasYaml(fetched);
         if (text !== null) {

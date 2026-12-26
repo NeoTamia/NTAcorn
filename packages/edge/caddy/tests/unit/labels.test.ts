@@ -74,7 +74,7 @@ describe("labels per TLS strategy (spec 3.7)", () => {
     );
     const result = labels(input, cloudflare);
     const matcher = result["caddy.handle"];
-    expect(matcher).toMatch(/^@acorn-[0-9a-f]{8}$/);
+    expect(matcher).toMatch(/^@acorn-[0-9a-f]{64}$/);
     expect(result).toEqual({
       caddy: "*.client.neotamia.re",
       [`caddy.${matcher}.host`]: "web-production-shop.client.neotamia.re api-production-shop.client.neotamia.re",
@@ -83,16 +83,29 @@ describe("labels per TLS strategy (spec 3.7)", () => {
     });
   });
 
-  test("wildcard_dns01 matcher names survive an all-digit hash", () => {
-    // shortHash("web18.client.neotamia.re", 8) is all digits: with `@acorn_<hash>`, caddy-docker-proxy
-    // would strip `_65295502` as an ordering index.
+  test("wildcard_dns01 matcher names never put `_<digits>` at the end", () => {
+    // caddy-docker-proxy reads a trailing `_<digits>` as an ordering index and strips it.
     const input = labelInput(
       { tlsDefault: "wildcard_dns01", domains: [{ host: "web18.client.neotamia.re", origin: "platform" }] },
       dnsContext
     );
     const matcher = labels(input, cloudflare)["caddy.handle"] ?? "";
-    expect(matcher).toBe("@acorn-65295502");
+    expect(matcher).toStartWith("@acorn-");
     expect(matcher).not.toMatch(/_\d+$/);
+  });
+
+  test("wildcard_dns01 matcher names of two tenants do not collide (NTA-117)", () => {
+    // Both hosts have the same 32-bit FNV-1a hash: merged under *.<zone> by caddy-docker-proxy,
+    // the two tenants shared one matcher and one reverse_proxy, load balanced between them (checked
+    // on a lab caddy-docker-proxy v2.13.1).
+    const matcherOf = (host: string) =>
+      labels(
+        labelInput({ tlsDefault: "wildcard_dns01", domains: [{ host, origin: "platform" }] }, dnsContext),
+        cloudflare
+      )["caddy.handle"];
+    const first = matcherOf("t439599.client.neotamia.re");
+    const second = matcherOf("t622382.client.neotamia.re");
+    expect(first).not.toBe(second);
   });
 
   test("wildcard_dns01 refuses an undeclared zone and a host deeper than one label", () => {

@@ -27,6 +27,8 @@ export interface JoinOptions {
   store: IdentityStore;
   /** ACORN_CONTROL_PLANE_URL. */
   controlPlaneUrl: string | undefined;
+  /** ACORN_ALLOW_HTTP_CONTROL_PLANE=true: development only, joins over plain HTTP outside loopback. */
+  allowHttpControlPlane?: boolean | undefined;
   /** ACORN_JOIN_TOKEN_FILE or ACORN_JOIN_TOKEN. */
   joinToken: string | undefined;
   /** ACORN_AGENT_ENDPOINT. */
@@ -55,6 +57,27 @@ class JoinFailure extends Error {
   }
 }
 
+/** `localhost`, 127.0.0.0/8 and ::1: plain HTTP never leaves the host there. */
+function isLoopback(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+/**
+ * The join answer brings the CA the agent trusts from then on, and the token travels in it: over
+ * plain HTTP, whoever answers first becomes the control plane, or takes the node's place with the
+ * sniffed token. Only loopback, or the explicit development flag, may join that way.
+ */
+function ensureSecureJoin(controlPlaneUrl: string, allowHttp: boolean): void {
+  const url = new URL(controlPlaneUrl);
+  if (url.protocol === "https:" || allowHttp || isLoopback(url.hostname)) return;
+  throw new AcornError(
+    "VALIDATION_ERROR",
+    "ACORN_CONTROL_PLANE_URL must be an https URL for the first join (plain HTTP only on localhost, " +
+      "or with ACORN_ALLOW_HTTP_CONTROL_PLANE=true in development)"
+  );
+}
+
 async function attemptJoin(fetcher: typeof fetch, url: string, request: JoinRequest): Promise<JoinResponse> {
   let response: Response;
   try {
@@ -62,6 +85,8 @@ async function attemptJoin(fetcher: typeof fetch, url: string, request: JoinRequ
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify(request),
+      // A redirect would carry the token elsewhere, to plain HTTP too.
+      redirect: "error",
       signal: AbortSignal.timeout(JOIN_TIMEOUT_MS),
     });
   } catch {
@@ -107,6 +132,7 @@ export async function ensureIdentity(options: JoinOptions): Promise<AgentIdentit
   if (!options.joinToken)
     throw new Error("ACORN_JOIN_TOKEN_FILE or ACORN_JOIN_TOKEN is required on the first start of the agent");
   if (!options.controlPlaneUrl) throw new Error("ACORN_CONTROL_PLANE_URL is required on the first start of the agent");
+  ensureSecureJoin(options.controlPlaneUrl, options.allowHttpControlPlane ?? false);
 
   const host = endpointSan(options.endpoint);
   // The agent does not know its server slug before the join: the CA sets the CN `agent:<slug>`

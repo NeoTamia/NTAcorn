@@ -691,6 +691,11 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     `trigger.dropped` and `preview.destroyed`.
 64. **Fork approval is a pending trigger** waiting for `approval` (I34), not a new table: approving moves
     it to the CI gate. The CI event of `NormalizedGitEvent` also carries its `source` and `name`.
+    Since NTA-114 the approval names the reviewed head (`{ headSha }` in the body, `--sha` in the
+    CLI): a newer head answers `CONFIG_CONFLICT` and waits for an approval of its own. Since NTA-115
+    a commit that no branch or tag holds (GitHub serves any pull request head by its SHA) is fetched
+    for a `pull_request` deployment, or once one of the project ran it; a manual deployment of it
+    otherwise fails with `PREVIEW_FORK_NOT_APPROVED` (`SourceFetchContext.allowCommitOutsideRefs`).
 65. **`RepositoryLink.installationId` is the GitHub installation id**, a foreign key on
     `git_installations.installation_id`. Links cascade when the installation or the App goes; the
     resource keeps its `GitSource`, whose `repositoryLinkId` then fails with `REPOSITORY_NOT_ACCESSIBLE`.
@@ -865,7 +870,7 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 
 123. **Better Auth errors** keep their `{ code, message }` shape under `/api/v1/auth`, not RFC 9457. Its origin and CSRF checks are forced on (`disableOriginCheck: false`): Better Auth skips them when `NODE_ENV` is `test` or `TEST` is set, which made the CSRF test fail in CI only.
 124. **GitHub sign-in uses a dedicated OAuth App** (environment variables), not the M3 App, whose manifest does not declare that callback. GitHub Enterprise and the fake provider go through generic OAuth. Google and Microsoft are configured and listed but their full flows are not tested (fixed endpoints).
-125. **Mandatory second factor for admins** requires an active TOTP or passkey, checked on each request: Better Auth asks for TOTP on password sign-in only, so an owner or admin whose second factor is a passkey and not TOTP must sign in with the passkey: a password sign-in answers `PASSKEY_REQUIRED` (403) after the password check (security review). `TWO_FACTOR_REQUIRED` (401) on v1 routes; the Better Auth routes stay reachable to enable it.
+125. **Mandatory second factor for admins** requires an active TOTP or passkey, checked on each request: Better Auth asks for TOTP on password sign-in only, so an owner or admin whose second factor is a passkey and not TOTP must sign in with the passkey: a password sign-in answers `PASSKEY_REQUIRED` (403) after the password check (security review). `TWO_FACTOR_REQUIRED` (401) on v1 routes, for API tokens too (NTA-108); the Better Auth routes stay reachable to enable it. A provider sign-in (GitHub, Google, Microsoft, OIDC) no longer stands for the second factor (NTA-110): a TOTP user goes to `/auth/two-factor` with Better Auth's pending sign-in cookie, a passkey user back to `/auth/login?error=PASSKEY_REQUIRED`; implicit linking by email needs an address both the provider and the instance verified.
 126. **Device flow** codes are hashed in `auth_verification` (not Redis), without `slow_down`; the issued token defaults to scope `*`, 90 days. Bootstrap mutual exclusion and rate limits are in process memory: one API instance is assumed.
 127. **Mail** goes through a small built-in SMTP client (STARTTLS, TLS, AUTH PLAIN): no mail dependency is approved. `install.sh` does not mount the provider client secrets nor the SMTP password yet (NTA-95). **Resolved (NTA-95)**: see 199 and [Sign-in providers and mail](install.md#sign-in-providers-and-mail).
 128. **Only an owner (or the admin token) grants `owner`.** Without `BETTER_AUTH_SECRET`, sign-in is off (`/auth/*` answers 422 `UNSUPPORTED`) and the admin token keeps working. Contracts added: `RATE_LIMITED` (429), `ProjectTagsSchema` and `Project.tags` (migration `20261226122204_project_tags`).
@@ -1114,8 +1119,8 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
      (given `redactor: createRedactor` by both composition roots) redacts each container's output by
      its deployment's secrets, so the collector writes the runtime lines as they come
      (`runtimeRedacts`, no second masking) and also captures, after a restart of the node, a
-     deployment whose values this process no longer knows (the runtime reads them from the tmpfs;
-     AA's limit applies to `env`-only secrets). The collector redacts the build lines on the node
+     deployment whose values this process no longer knows (the runtime reads them from the tmpfs,
+     which holds the `env` secrets too since NTA-113). The collector redacts the build lines on the node
      (`agentRedactor`, `apps/agent/src/logs/index.ts`) with the resource's last values known from
      `RuntimeContext.resolveSecret`, the revision's own being resolved after the build. The API
      masks a build log after the fact with `deploymentSecrets.read` when it serves it

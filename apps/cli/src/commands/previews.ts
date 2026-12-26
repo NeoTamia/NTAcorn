@@ -205,15 +205,26 @@ const NEXT_STEP: Record<Preview["state"], string> = {
 
 export const previewApprove: Command = {
   name: "preview approve",
-  usage: "acorn preview approve <pr> [--project <project>]",
-  summary: "Let the pull request of a fork deploy its preview, after reviewing its code (I34)",
+  usage: "acorn preview approve <pr> --sha <commit> [--project <project>]",
+  summary: "Let the pull request of a fork deploy the head commit you reviewed (I34, NTA-114)",
+  options: { sha: { type: "string" } },
   async run(context) {
     const [pr] = positionalArguments(context.args.positionals, ["pr"]);
     const number = pullRequestArgument(pr);
+    // The approval covers one commit: a push after the review needs an approval of its own.
+    const sha = context.args.values.sha;
+    if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha))
+      throw usageError(
+        "--sha expects the full head commit you reviewed (40 hexadecimal characters); " +
+          "`acorn preview list --json` shows it as headSha."
+      );
     const project = await resolveProject(context);
     const client = await context.client();
     const preview = await unwrap(
-      client.api.v1.projects({ projectId: project.id }).previews({ pr: number }).approve.post()
+      client.api.v1
+        .projects({ projectId: project.id })
+        .previews({ pr: number })
+        .approve.post({ headSha: sha.toLowerCase() })
     );
     emit(
       context,

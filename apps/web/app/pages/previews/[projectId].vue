@@ -112,11 +112,13 @@
     void policy.refresh();
   }
 
+  // NTA-114: the approval covers the head shown in the row, the one reviewed; a newer push answers
+  // 409 and waits for its own approval.
   const act = useMutation((api, preview: Preview) =>
     api.api.v1
       .projects({ projectId: projectId.value })
       .previews({ pr: String(preview.pullRequest) })
-      .approve.post()
+      .approve.post({ headSha: preview.headSha })
   );
   async function approve(preview: Preview) {
     const result = await act.run(preview);
@@ -276,6 +278,7 @@
                 size="sm"
                 :disabled="act.pending.value"
                 :aria-label="`Approve PR #${preview.pullRequest}`"
+                :title="`Approve commit ${shortSha(preview.headSha)} only`"
                 @click="approve(preview)"
                 ><Check /> Approve</UiButton
               >

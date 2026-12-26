@@ -6,6 +6,7 @@ import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "bette
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { deleteSessionCookie } from "better-auth/cookies";
+import { generateRandomString } from "better-auth/crypto";
 import { genericOAuth, type GenericOAuthConfig } from "better-auth/plugins/generic-oauth";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import type { Logger } from "../logger";
@@ -177,6 +178,63 @@ function passkeyFactorOnPasswordSignIn(
   };
 }
 
+/** Better Auth's two-factor plugin: the cookie of a pending sign-in and how long it lasts. */
+const TWO_FACTOR_COOKIE = "two_factor";
+const TWO_FACTOR_COOKIE_MAX_AGE_S = 600;
+
+/**
+ * NTA-110 (security review M3): a provider sign-in (GitHub, Google, Microsoft, OIDC) of a user who
+ * has a second factor does not open a session on the provider alone, since implicit linking by a
+ * verified email would let whoever controls the mailbox in. A TOTP user gets the same pending step
+ * as a password sign-in (the two-factor plugin's signed cookie and verification rows), and the
+ * browser goes to the UI's two-factor page; a passkey user is sent back to sign in with the
+ * passkey. The session the callback just created is removed in both cases.
+ */
+function secondFactorOnProviderSignIn(repositories: Repositories): BetterAuthPlugin {
+  return {
+    id: "acorn-provider-second-factor",
+    hooks: {
+      after: [
+        {
+          matcher: context => context.path === "/callback/:id" || context.path === "/oauth2/callback/:providerId",
+          handler: createAuthMiddleware(async ctx => {
+            const created = ctx.context.newSession;
+            if (!created) return;
+            const totp = created.user.twoFactorEnabled === true;
+            if (!totp && !(await repositories.users.identity(created.user.id))?.hasPasskey) return;
+            deleteSessionCookie(ctx, true);
+            await ctx.context.internalAdapter.deleteSession(created.session.token);
+            ctx.context.setNewSession(null);
+            // The callback URL of the UI, validated by Better Auth against the trusted origins.
+            const callback = URL.parse(ctx.context.responseHeaders?.get("location") ?? "");
+            const origin = callback?.origin ?? "";
+            const next = callback?.searchParams.get("next");
+            const target = new URL(totp ? "/auth/two-factor" : "/auth/login", origin || "http://invalid");
+            if (next) target.searchParams.set("next", next);
+            if (totp) {
+              const identifier = `2fa-${generateRandomString(20)}`;
+              const expiresAt = new Date(Date.now() + TWO_FACTOR_COOKIE_MAX_AGE_S * 1000);
+              await ctx.context.internalAdapter.createVerificationValue({
+                value: created.user.id,
+                identifier,
+                expiresAt,
+              });
+              await ctx.context.internalAdapter.createVerificationValue({
+                value: "0",
+                identifier: `2fa-attempts-${identifier}`,
+                expiresAt,
+              });
+              const cookie = ctx.context.createAuthCookie(TWO_FACTOR_COOKIE, { maxAge: TWO_FACTOR_COOKIE_MAX_AGE_S });
+              await ctx.setSignedCookie(cookie.name, identifier, ctx.context.secret, cookie.attributes);
+            } else target.searchParams.set("error", "PASSKEY_REQUIRED");
+            ctx.setHeader("location", origin ? target.href : `${target.pathname}${target.search}`);
+          }),
+        },
+      ],
+    },
+  };
+}
+
 /** The Better Auth instance of the API. */
 export function createBetterAuth(dependencies: BetterAuthDependencies) {
   const { db, repositories, settings, log } = dependencies;
@@ -203,6 +261,7 @@ export function createBetterAuth(dependencies: BetterAuthDependencies) {
       schema: { passkey: { modelName: "auth_passkey" } },
     }),
     passkeyFactorOnPasswordSignIn(repositories, instanceAuth),
+    secondFactorOnProviderSignIn(repositories),
   ];
   if (oauthConfigs.length > 0) plugins.push(genericOAuth({ config: oauthConfigs }));
   if (settings.oidc) plugins.push(pinOidcIssuer(settings.oidc, log));
@@ -219,7 +278,9 @@ export function createBetterAuth(dependencies: BetterAuthDependencies) {
       modelName: "auth_account",
       // OAuth tokens are only used to sign in; encrypted at rest with the secret.
       encryptOAuthTokens: true,
-      accountLinking: { enabled: true },
+      // Implicit linking by email only when the provider verified it, as was the local address
+      // (NTA-110): no provider is trusted to skip that check.
+      accountLinking: { enabled: true, trustedProviders: [], requireLocalEmailVerified: true },
     },
     verification: { modelName: "auth_verification" },
     trustedOrigins: settings.trustedOrigins,
