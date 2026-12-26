@@ -258,7 +258,8 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       let credential: GitCloneCredential | undefined;
       let paas: PaasConfigV1 | undefined;
       const source = "source" in ctx.resource.spec ? ctx.resource.spec.source : undefined;
-      const gitRef = record.sourceRef.kind === "git" ? record.sourceRef.ref : undefined;
+      // A Git trigger names its ref and the exact commit it decided on (I35): the commit is fetched.
+      const gitRef = record.sourceRef.kind === "git" ? (record.sourceRef.commitSha ?? record.sourceRef.ref) : undefined;
       const repository =
         source?.kind === "git" ? { ...source.repository, ...(gitRef ? { ref: gitRef } : {}) } : undefined;
       // A rollback reuses the artifact and the effective configuration it rolls back to.

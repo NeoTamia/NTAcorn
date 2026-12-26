@@ -54,6 +54,7 @@ const SERVER_TONES: Record<ServerStatus, Tone> = {
 const PREVIEW_TONES: Record<PreviewState, Tone> = {
   awaiting_approval: "warning",
   waiting_ci: "progress",
+  deploying: "progress",
   active: "success",
   deleting: "warning",
 };

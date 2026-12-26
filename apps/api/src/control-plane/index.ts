@@ -1,5 +1,6 @@
 import { createAuditService } from "../audit/service";
 import { createAuthService } from "../auth/service";
+import { logGitEvents } from "../git/events";
 import { createStatusReporting } from "../git/reporting";
 import { createCatalogService } from "./catalog";
 import { createDeletionService } from "./deletion";
@@ -31,6 +32,8 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
           log: dependencies.log,
         })
       : undefined;
+  // NTA-94: webhooks, triggers and previews in the API log.
+  const stopLogging = dependencies.bus ? logGitEvents(dependencies.bus, dependencies.log) : undefined;
   const previews = createPreviewService(dependencies, find, { deletion, reporting });
   const engine = createTriggerEngine(dependencies, find, { deployments, previews, reporting });
   return {
@@ -52,6 +55,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     /** Stops following the bus (shutdown). */
     close() {
       reporting?.stop();
+      stopLogging?.();
     },
   };
 }
