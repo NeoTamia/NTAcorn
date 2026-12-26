@@ -277,8 +277,11 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
       const callback = /^\/(?:oauth2\/)?callback\/([a-z0-9-]+)$/.exec(path);
       if (callback) {
         const location = response.headers.get("location") ?? "";
-        const error = URL.parse(location, "http://localhost")?.searchParams.get("error");
+        const target = URL.parse(location, "http://localhost");
+        const error = target?.searchParams.get("error");
         const provider = callback[1] ?? "unknown";
+        // The second factor is still due (NTA-110): the sign-in ends at its verification.
+        if (target?.pathname === "/auth/two-factor") return;
         if (error || response.status >= 400)
           return record("auth.login_failed", "failure", undefined, {
             method: "oauth",
