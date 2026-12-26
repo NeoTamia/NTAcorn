@@ -117,6 +117,24 @@ export function createBackupService(
     return found;
   }
 
+  /**
+   * An `s3` seed restores a postgres backup of the project itself (security review): another
+   * project's run or policy would copy its data into this project's previews.
+   */
+  async function ensureOwnBackup(projectId: string, source: { runId?: string; policyId?: string }): Promise<void> {
+    const invalid = () =>
+      new AcornError("VALIDATION_ERROR", "The seed must restore a postgres backup of the project", {
+        path: source.runId ? "/source/runId" : "/source/policyId",
+      });
+    const run = source.runId ? await repositories.backupRuns.findById(source.runId) : undefined;
+    if (source.runId && (!run || (source.policyId && run.policyId !== source.policyId))) throw invalid();
+    const policyId = run?.policyId ?? source.policyId;
+    const backup = policyId ? await repositories.backupPolicies.findById(policyId) : null;
+    if (backup?.source.kind !== "postgres") throw invalid();
+    const { project } = await find.lineage(await find.resource(backup.resourceId));
+    if (project.id !== projectId) throw invalid();
+  }
+
   /** The organization of a resource: its destinations are the only ones its policies may use. */
   async function orgOfResource(resourceId: string): Promise<string> {
     const { project } = await find.lineage(await find.resource(resourceId));
@@ -238,6 +256,7 @@ export function createBackupService(
             path: "/source/resourceId",
           });
       }
+      if (input.source.kind === "s3") await ensureOwnBackup(projectId, input.source);
       return repositories.seedPolicies.put(projectId, input);
     },
     async removeSeedPolicy(_principal, projectId) {

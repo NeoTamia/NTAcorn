@@ -10,6 +10,7 @@ import {
   checkStatus,
   createJsonClient,
   createTokenCache,
+  leavesScope,
   notFound,
   record,
   requireScope,
@@ -41,7 +42,7 @@ function locate(scope: VaultScope, key: string): { path: string; field: string }
   const at = key.lastIndexOf("#");
   const sub = at === -1 ? "" : trimSlashes(key.slice(0, at));
   const field = at === -1 ? key : key.slice(at + 1);
-  if (!field) throw notFound(KIND, key);
+  if (!field || leavesScope(sub)) throw notFound(KIND, key);
   return { path: [trimSlashes(scope.path), sub].filter(Boolean).join("/"), field };
 }
 

@@ -164,6 +164,14 @@ describe("domains", () => {
     expect(taken).toMatchObject({ status: 409, body: { code: "DOMAIN_TAKEN" } });
   });
 
+  test("the hosts of the API and the web app cannot be attached (security review)", async () => {
+    const { resource } = await seed(h);
+    for (const host of ["acorn.example.test", "app.acorn.example.test"]) {
+      const refused = await h.api("POST", `/resources/${resource.id}/domains`, { host });
+      expect(refused).toMatchObject({ status: 409, body: { code: "DOMAIN_TAKEN" } });
+    }
+  });
+
   test("one primary domain per resource and redirects within the resource (I8, I9)", async () => {
     const { resource } = await seed(h);
     const a = `${slug("a")}.example.com`;

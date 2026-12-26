@@ -8,6 +8,7 @@ import type {
   EngineClient,
   EngineFilters,
   EngineVersion,
+  ImageInspect,
   LogChunk,
   NetworkCreateBody,
   NetworkInspect,
@@ -176,7 +177,7 @@ export function createEngineClient(options: EngineClientOptions = {}): EngineCli
       yield* readLogStream(response.body, inspect.Config.Tty === true);
     },
 
-    inspectImage: ref => orNull(json<{ Id: string }>("GET", `/images/${ref}/json`, "image inspect")),
+    inspectImage: ref => orNull(json<ImageInspect>("GET", `/images/${ref}/json`, "image inspect")),
     async pullImage(ref, signal) {
       // The Engine answers 200 and reports pull failures inside the JSON progress stream.
       const response = await send("POST", "/images/create", "image pull", { query: { fromImage: ref }, signal });

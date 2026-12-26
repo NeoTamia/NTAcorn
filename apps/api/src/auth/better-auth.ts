@@ -5,6 +5,7 @@ import { authSchema, type Database, type Repositories } from "@neotamia/ntacorn-
 import { betterAuth, type BetterAuthOptions, type BetterAuthPlugin } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
+import { deleteSessionCookie } from "better-auth/cookies";
 import { genericOAuth, type GenericOAuthConfig } from "better-auth/plugins/generic-oauth";
 import { twoFactor } from "better-auth/plugins/two-factor";
 import type { Logger } from "../logger";
@@ -138,6 +139,44 @@ function pinOidcIssuer(oidc: OidcSignInSettings, log: Logger): BetterAuthPlugin 
   };
 }
 
+/**
+ * With `requireTwoFactorForAdmins`, an owner or admin whose second factor is a passkey and not TOTP
+ * signs in with the passkey: Better Auth's two-factor step only runs for TOTP users, so a password
+ * sign-in would open a session on the password alone. Checked after the password, so that the
+ * answer tells nothing to someone who does not know it; the session just created is removed.
+ */
+function passkeyFactorOnPasswordSignIn(
+  repositories: Repositories,
+  instanceAuth: () => Promise<{ requireTwoFactorForAdmins: boolean }>
+): BetterAuthPlugin {
+  return {
+    id: "acorn-passkey-factor",
+    hooks: {
+      after: [
+        {
+          matcher: context => context.path === "/sign-in/email",
+          handler: createAuthMiddleware(async ctx => {
+            const created = ctx.context.newSession;
+            // TOTP users are held by the two-factor plugin, which already removed the session.
+            if (!created || created.user.twoFactorEnabled) return;
+            if (!(await instanceAuth()).requireTwoFactorForAdmins) return;
+            const grants = await repositories.users.grantsOf(created.user.id, DEFAULT_ORGANIZATION_ID);
+            if (!grants?.roles.some(role => role === "owner" || role === "admin")) return;
+            if (!(await repositories.users.identity(created.user.id))?.hasPasskey) return;
+            deleteSessionCookie(ctx, true);
+            await ctx.context.internalAdapter.deleteSession(created.session.token);
+            ctx.context.setNewSession(null);
+            throw new APIError("FORBIDDEN", {
+              code: "PASSKEY_REQUIRED",
+              message: "Owners and admins whose second factor is a passkey sign in with it",
+            });
+          }),
+        },
+      ],
+    },
+  };
+}
+
 /** The Better Auth instance of the API. */
 export function createBetterAuth(dependencies: BetterAuthDependencies) {
   const { db, repositories, settings, log } = dependencies;
@@ -163,6 +202,7 @@ export function createBetterAuth(dependencies: BetterAuthDependencies) {
       origin: settings.passkeys.origins,
       schema: { passkey: { modelName: "auth_passkey" } },
     }),
+    passkeyFactorOnPasswordSignIn(repositories, instanceAuth),
   ];
   if (oauthConfigs.length > 0) plugins.push(genericOAuth({ config: oauthConfigs }));
   if (settings.oidc) plugins.push(pinOidcIssuer(settings.oidc, log));

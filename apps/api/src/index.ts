@@ -173,6 +173,9 @@ const controlPlane = createControlPlane({
   certificateAuthority: platform.certificateAuthority,
   publicUrl: env.publicUrl,
   edgeHttpsPort: env.edgeHttpsPort,
+  reservedHosts: [env.publicUrl, authSettings.baseUrl, authSettings.webUrl, ...env.corsOrigins]
+    .map(url => (typeof url === "string" ? URL.parse(url)?.hostname.toLowerCase() : undefined))
+    .filter((host): host is string => Boolean(host)),
   onServerJoined: server => supervisor.joined(server),
   queue,
   cancellations,

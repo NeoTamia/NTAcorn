@@ -257,6 +257,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     agents,
     certificateAuthority: ca,
     publicUrl: "https://acorn.example.test",
+    reservedHosts: ["acorn.example.test", "app.acorn.example.test"],
     onServerJoined: server => supervisor.joined(server),
     queue,
     cancellations,

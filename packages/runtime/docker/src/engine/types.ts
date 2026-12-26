@@ -108,6 +108,12 @@ export interface EngineClient {
   containerLogs(id: string, options: ContainerLogsOptions, signal?: AbortSignal): AsyncIterable<LogChunk>;
 
   /** Null when the image is not present locally. */
-  inspectImage(ref: string): Promise<{ Id: string } | null>;
+  inspectImage(ref: string): Promise<ImageInspect | null>;
   pullImage(ref: string, signal?: AbortSignal): Promise<void>;
+}
+
+/** What the runtime reads of an image: its id and the labels its containers inherit. */
+export interface ImageInspect {
+  Id: string;
+  Config?: { Labels?: Labels | null } | null;
 }

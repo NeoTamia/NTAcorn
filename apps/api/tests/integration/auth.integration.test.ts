@@ -291,6 +291,60 @@ describe("passkeys (M4-B)", () => {
     });
     expect(refused.status).toBe(400);
   });
+
+  test("an admin whose second factor is a passkey cannot sign in with the password alone", async () => {
+    const password = "passkey-admin-password-123";
+    await owner.request("PATCH", "/api/v1/instance/settings", { body: { auth: { registrationEnabled: true } } });
+    const admin = h.browser();
+    const signUp = await admin.request("POST", "/api/v1/auth/sign-up/email", {
+      body: { email: "passkey-admin@example.com", password, name: "Passkey admin" },
+    });
+    expect(signUp.status).toBe(200);
+    await owner.request("PATCH", "/api/v1/instance/settings", { body: { auth: { registrationEnabled: false } } });
+    expect(
+      (await owner.request("PATCH", `/api/v1/users/${signUp.body.user.id}`, { body: { role: "admin" } })).status
+    ).toBe(200);
+    const authenticator = createSoftwareAuthenticator(WEB_ORIGIN, "localhost");
+    const options = await admin.request("GET", "/api/v1/auth/passkey/generate-register-options");
+    const registered = await admin.request("POST", "/api/v1/auth/passkey/verify-registration", {
+      body: { response: await authenticator.register(options.body), name: "Key" },
+    });
+    expect(registered.status).toBe(200);
+
+    await owner.request("PATCH", "/api/v1/instance/settings", { body: { auth: { requireTwoFactorForAdmins: true } } });
+    try {
+      const attacker = h.browser();
+      const refused = await attacker.request("POST", "/api/v1/auth/sign-in/email", {
+        body: { email: "passkey-admin@example.com", password },
+      });
+      expect(refused.status).toBe(403);
+      expect(refused.body.code).toBe("PASSKEY_REQUIRED");
+      expect((await attacker.request("GET", "/api/v1/projects")).status).toBe(401);
+      // A wrong password learns nothing more than before.
+      const wrong = await h.browser().request("POST", "/api/v1/auth/sign-in/email", {
+        body: { email: "passkey-admin@example.com", password: "x".repeat(16) },
+      });
+      expect(wrong.status).toBe(401);
+
+      // The passkey itself still signs the admin in.
+      const fresh = h.browser();
+      const challenge = await fresh.request("GET", "/api/v1/auth/passkey/generate-authenticate-options");
+      const signedIn = await fresh.request("POST", "/api/v1/auth/passkey/verify-authentication", {
+        body: { response: await authenticator.authenticate(challenge.body) },
+      });
+      expect(signedIn.status).toBe(200);
+      expect((await fresh.request("GET", "/api/v1/projects")).status).toBe(200);
+    } finally {
+      await owner.request("PATCH", "/api/v1/instance/settings", {
+        body: { auth: { requireTwoFactorForAdmins: false } },
+      });
+    }
+    // Without the requirement, the password signs the admin in as before.
+    const later = await h.browser().request("POST", "/api/v1/auth/sign-in/email", {
+      body: { email: "passkey-admin@example.com", password },
+    });
+    expect(later.status).toBe(200);
+  });
 });
 
 describe("audit (lot V's hook)", () => {
@@ -332,7 +386,14 @@ describe("audit (lot V's hook)", () => {
 describe("secrets", () => {
   test("no password, session token, bootstrap token or auth secret in the logs", async () => {
     const text = h.logText();
-    for (const secret of [OWNER_PASSWORD, BOOTSTRAP_TOKEN, AUTH_SECRET, "visitor-password-123", "admin-password-123"])
+    for (const secret of [
+      OWNER_PASSWORD,
+      BOOTSTRAP_TOKEN,
+      AUTH_SECRET,
+      "visitor-password-123",
+      "admin-password-123",
+      "passkey-admin-password-123",
+    ])
       expect(text).not.toContain(secret);
     for (const value of owner.cookies.values())
       expect(text).not.toContain(decodeURIComponent(value).split(".")[0] ?? "");
@@ -347,6 +408,7 @@ describe("secrets", () => {
     expect(users.body.items.map((user: { email: string }) => user.email)).toEqual([
       "admin@example.com",
       "owner@example.com",
+      "passkey-admin@example.com",
       "visitor@example.com",
     ]);
   });

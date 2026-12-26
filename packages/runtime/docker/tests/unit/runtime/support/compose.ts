@@ -110,6 +110,8 @@ export function createFakeCompose(engine: FakeEngine): FakeCompose {
           Name: name,
           Image: definition.image,
           Labels: {
+            // Docker merges the image's labels under the container's own.
+            ...engine.imageLabels.get(definition.image),
             ...definition.labels,
             "com.docker.compose.project": project,
             "com.docker.compose.service": service,

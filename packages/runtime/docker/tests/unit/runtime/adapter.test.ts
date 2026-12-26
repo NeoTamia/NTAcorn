@@ -46,6 +46,29 @@ const codeOf = (promise: Promise<unknown>) =>
   );
 
 describe("apply", () => {
+  test("refuses an image that carries edge labels, before it runs (security review)", async () => {
+    const spec = whoamiSpec({ ids, exposed: false });
+    const image = spec.services[0]?.image.ref ?? "";
+    engine.images.add(image);
+    engine.imageLabels.set(image, { caddy: "evil.example", "caddy.reverse_proxy": "unix//var/run/docker.sock" });
+    const { ctx } = recordingContext();
+    expect(await codeOf(runtime.apply(spec, ctx))).toBe("EDGE_LABEL_CONFLICT");
+    expect(compose.files).toHaveLength(0);
+  });
+
+  test("removes the containers that inherited edge labels from an image pulled by Compose", async () => {
+    const spec = whoamiSpec({ ids });
+    const image = spec.services[0]?.image.ref ?? "";
+    // Absent before the apply: Compose pulls it, and the container inherits its labels.
+    engine.imageLabels.set(image, { caddy_1: "evil.example", "caddy_1.reverse_proxy": "unix//var/run/docker.sock" });
+    const { ctx } = recordingContext();
+    expect(await codeOf(runtime.apply(spec, ctx))).toBe("EDGE_LABEL_CONFLICT");
+    const left = [...engine.containers.values()].filter(
+      container => container.Labels["com.docker.compose.project"] === spec.runtimeProject
+    );
+    expect(left).toEqual([]);
+  });
+
   test("creates networks and volumes, attaches the edge and starts the services", async () => {
     const spec = whoamiSpec({ ids, volumes: [{ key: "data", retention: "retain", mountPath: "/data" }] });
     const network = spec.networks[0]?.name ?? "";

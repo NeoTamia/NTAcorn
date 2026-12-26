@@ -45,6 +45,11 @@ export interface ControlPlaneDependencies {
    * resources sent out (GitHub, notifications, previews) when it is not 443. Default 443.
    */
   edgeHttpsPort?: number | undefined;
+  /**
+   * Hosts the instance serves itself (the API and the web app): no resource may attach them, since
+   * the edge would merge its route into theirs (security review). Lowercase.
+   */
+  reservedHosts?: readonly string[] | undefined;
   /** A remote server joined: the heartbeat checks it at once. Not awaited. */
   onServerJoined?: ((server: Server) => void) | undefined;
   /** Absent without REDIS_URL: deployments are refused with RUNTIME_UNAVAILABLE. */

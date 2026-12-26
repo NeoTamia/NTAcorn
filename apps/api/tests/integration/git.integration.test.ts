@@ -8,7 +8,7 @@ import { createFakeGitHub, type FakeGitHub, type FakeRepository } from "@neotami
 import { createGitCredentialPort, createGitHubIntegration } from "@/git/github";
 import { createSecretProviderRegistry } from "@/secrets/registry";
 import { createFileWorkspace } from "@/worker/workspace";
-import { GIT_APP, createHarness, seed, until, type Harness } from "./harness";
+import { GIT_APP, createHarness, seed, slug, until, type Harness } from "./harness";
 
 // The Git integration of M3 on PostgreSQL and Redis, against the fake GitHub with the provider and
 // reporter of lot P: the manifest flow, webhooks, triggers behind the CI gate, previews and the
@@ -294,6 +294,42 @@ describe("repository links and triggers (I30, NTA-21)", () => {
     expect(
       (await h.api("GET", `/resources/${resource.id}`)).body.spec.source.repository.repositoryLinkId
     ).toBeUndefined();
+  });
+});
+
+describe("repository link of a spec (security review)", () => {
+  test("a spec cannot name another resource's link, nor move the URL its own link clones from", async () => {
+    const victim = await linkedProject();
+    const { resource, link, repository } = await linkedProject();
+    const current = (await h.api("GET", `/resources/${resource.id}`)).body;
+    const patch = (repositoryFields: object) =>
+      h.api(
+        "PATCH",
+        `/resources/${resource.id}`,
+        { spec: { ...current.spec, source: { ...current.spec.source, repository: repositoryFields } } },
+        { "if-match": `"${current.specVersion}"` }
+      );
+    const borrowed = await patch({ url: repository.cloneUrl, ref: "main", repositoryLinkId: victim.link.id });
+    expect(borrowed).toMatchObject({ status: 422, body: { code: "VALIDATION_ERROR" } });
+    const moved = await patch({ url: "https://attacker.invalid/x.git", ref: "main", repositoryLinkId: link.id });
+    expect(moved).toMatchObject({ status: 422, body: { code: "VALIDATION_ERROR" } });
+    // The link and its URL kept, other fields change as before.
+    const kept = await patch({ url: repository.cloneUrl, ref: "release", repositoryLinkId: link.id });
+    expect(kept.status).toBe(200);
+    expect(kept.body.spec.source.repository).toMatchObject({ ref: "release", repositoryLinkId: link.id });
+
+    const created = await h.api("POST", `/environments/${resource.environmentId}/resources`, {
+      slug: slug("borrow"),
+      name: "Borrow",
+      spec: {
+        ...GIT_APP,
+        source: {
+          ...GIT_APP.source,
+          repository: { url: "https://attacker.invalid/x.git", repositoryLinkId: victim.link.id },
+        },
+      },
+    });
+    expect(created).toMatchObject({ status: 422, body: { code: "VALIDATION_ERROR" } });
   });
 });
 

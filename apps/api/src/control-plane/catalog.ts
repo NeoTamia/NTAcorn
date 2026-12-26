@@ -13,6 +13,7 @@ import {
   type Issue,
   type PaasConfigV1,
   type Resource,
+  type ResourceSpec,
   type UpdateDomain,
   type UpdateEnvironment,
   type UpdateInstanceSettings,
@@ -30,6 +31,28 @@ import { ensureActive, type ControlPlaneDependencies, type Lookups } from "./typ
 
 const unescapePointer = (segment: string) => segment.replaceAll("~1", "/").replaceAll("~0", "~");
 const segments = (path: string) => path.split("/").slice(1).map(unescapePointer);
+
+/** The repository of a spec's Git source, if any. */
+const gitRepositoryOf = (spec: ResourceSpec) =>
+  "source" in spec && spec.source.kind === "git" ? spec.source.repository : undefined;
+
+/**
+ * The repository link of a resource is set by `PUT /resources/:id/repository`, never by its spec
+ * (security review): the pipeline clones with the installation token of the link the spec names and
+ * sends it to the spec's URL, so a spec naming another resource's link, or moving the URL of its own,
+ * would hand that token to whoever wrote the spec.
+ */
+function ensureLinkUnchanged(next: ResourceSpec, current: ResourceSpec | undefined): void {
+  const wanted = gitRepositoryOf(next);
+  if (!wanted?.repositoryLinkId) return;
+  const kept = current ? gitRepositoryOf(current) : undefined;
+  if (wanted.repositoryLinkId === kept?.repositoryLinkId && wanted.url === kept.url) return;
+  throw new AcornError(
+    "VALIDATION_ERROR",
+    "repositoryLinkId is set by linking a repository to the resource, with the link's clone URL",
+    { field: "spec.source.repository.repositoryLinkId" }
+  );
+}
 
 /**
  * paas.yaml as far as the active deployment used it, rebuilt from the fields its effective
@@ -157,6 +180,7 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
       const environment = await find.environment(environmentId);
       ensureActive(environment, "environment");
       ensureActive(await find.project(environment.projectId), "project");
+      ensureLinkUnchanged(input.spec, undefined);
       const resource = await repositories.resources.create(environmentId, input, {
         platformHost: await platformHost(environmentId, input.slug),
       });
@@ -167,6 +191,7 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     async updateResource(resourceId: string, input: UpdateResource, ifMatch: string) {
       const current = await find.resource(resourceId);
       ensureActive(current, "resource");
+      if (input.spec) ensureLinkUnchanged(input.spec, current.spec);
       const expected = Number(ifMatch.replaceAll('"', ""));
       const updated = await repositories.resources.update(resourceId, input, expected, {
         platformHost: await platformHost(current.environmentId, current.slug),
@@ -194,6 +219,8 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     },
     async attachDomain(resourceId: string, input: CreateDomain) {
       ensureActive(await find.resource(resourceId), "resource");
+      if (dependencies.reservedHosts?.includes(input.host.toLowerCase()))
+        throw new AcornError("DOMAIN_TAKEN", "This host is served by NTAcorn itself");
       const domain = await repositories.domains.attach(resourceId, { ...input, origin: "custom" });
       await domainEvent("domain.attached", domain);
       return domain;
