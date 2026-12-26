@@ -155,6 +155,18 @@ export function createGitService(
       throw new AcornError("VALIDATION_ERROR", "The template is a permanent environment of the project");
   }
 
+  /**
+   * Security review L12: a new App replaces the old one with its installations and repository
+   * links, so the manifest flow only runs while none is configured; the admin removes it first.
+   */
+  async function ensureNoApp(): Promise<void> {
+    if (await repositories.gitApps.get("github"))
+      throw new AcornError(
+        "CONFIG_CONFLICT",
+        "A GitHub App is already configured: remove it before setting up another"
+      );
+  }
+
   return {
     /** Manifest and single-use state; the state authenticates the callback. */
     async createAppManifest(input: CreateGitAppManifest): Promise<GitAppManifestResult> {
@@ -165,6 +177,7 @@ export function createGitService(
           "UNSUPPORTED",
           "ACORN_PUBLIC_URL is required: GitHub sends the webhooks and the callback there"
         );
+      await ensureNoApp();
       const instance = await repositories.instance.get();
       const name = input.name ?? `NTAcorn ${instance?.baseDomain ?? "instance"}`.slice(0, 34).trim();
       const manifest = setup.manifest({ name, publicUrl });
@@ -181,6 +194,7 @@ export function createGitService(
       const { setup, states } = git();
       if (!(await states.take(query.state)))
         throw new AcornError("UNAUTHORIZED", "The manifest state is unknown, expired or already used");
+      await ensureNoApp();
       const conversion = await setup.convert(query.code);
       const app = await repositories.gitApps.save({ provider: "github", ...conversion });
       log("info", "git.app_configured");

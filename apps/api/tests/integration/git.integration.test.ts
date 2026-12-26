@@ -196,6 +196,7 @@ describe("GitHub App (M3-A, M3-C)", () => {
     expect((await h.api("GET", "/git/installations")).status).toBe(409);
     const manifest = await h.api("POST", "/git/github/app/manifest", { organization: "neotamia" });
     expect(manifest.status).toBe(201);
+    const early = await h.api("POST", "/git/github/app/manifest", {});
     expect(manifest.body.url).toContain(`state=${manifest.body.state}`);
     expect(manifest.body.url).toContain("/organizations/neotamia/settings/apps/new");
     expect(manifest.body.manifest.hook_attributes.url).toBe("https://acorn.example.test/api/v1/webhooks/github");
@@ -214,6 +215,12 @@ describe("GitHub App (M3-A, M3-C)", () => {
     );
     // Spent: replaying the callback is refused.
     expect((await callback(manifest.body.state)).status).toBe(401);
+    expect((await h.api("GET", "/git/github/app")).body.id).toBe(app.id);
+    // L12: a configured App is never replaced silently, which would drop every installation and
+    // link; it is removed first. Neither a new manifest nor a state issued earlier replaces it.
+    expect((await h.api("POST", "/git/github/app/manifest", {})).body.code).toBe("CONFIG_CONFLICT");
+    const earlier = await callback(early.body.state);
+    expect(earlier.status).toBe(409);
     expect((await h.api("GET", "/git/github/app")).body.id).toBe(app.id);
 
     const [row] = await h.database.db.select().from(gitApps);
