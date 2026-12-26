@@ -263,9 +263,10 @@ describe("API v1", () => {
       "/api/v1/backup-runs/{runId}/restore",
       "/api/v1/projects/{projectId}/preview-policy/seed",
       "/api/v1/domains/{domainId}/certificate",
+      "/api/v1/certificates/expiry-check",
     ])
       expect(paths).toContain(path);
-    expect(paths).toHaveLength(82);
+    expect(paths).toHaveLength(83);
   });
 
   test("the M4 public routes need no token; without BETTER_AUTH_SECRET sign-in is UNSUPPORTED", async () => {

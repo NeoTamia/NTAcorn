@@ -1,5 +1,6 @@
 import {
   AcceptedSchema,
+  CertificateExpiryCheckSchema,
   DomainParamsSchema,
   ManualCertificateSchema,
   UploadManualCertificateSchema,
@@ -10,7 +11,10 @@ import { principalPlugin, requirePrincipal } from "../auth/principal";
 import { responses } from "../routes/responses";
 import type { CertificateService } from "./service";
 
-/** The manual certificate of a domain (lot AE, M5-L). Behind the guard of routes/v1.ts. */
+/**
+ * The manual certificate of a domain (lot AE, M5-L), and the expiry job run on demand (NTA-105).
+ * Behind the guard of routes/v1.ts.
+ */
 export function certificateRoutes({
   authenticator,
   certificates,
@@ -39,5 +43,10 @@ export function certificateRoutes({
       { params: DomainParamsSchema, response: responses({ 202: AcceptedSchema }) },
       async ({ principal, params, status }) =>
         status(202, await certificates.remove(requirePrincipal(principal), params.domainId))
+    )
+    .post(
+      "/certificates/expiry-check",
+      { response: responses({ 200: CertificateExpiryCheckSchema }) },
+      ({ principal }) => certificates.checkExpiry(requirePrincipal(principal))
     );
 }

@@ -38,6 +38,11 @@ export interface ApiEnv {
   heartbeatMs: number;
   /** ACORN_AGENT_REATTACH_TIMEOUT (ms, M2-H): how long an operation tries to reattach to an unreachable agent. */
   reattachTimeoutMs: number;
+  /**
+   * ACORN_EDGE_HTTPS_PORT (NTA-101): the public HTTPS port of the edges, kept in the URLs sent out
+   * (GitHub deployment statuses, notifications) when it is not 443. Default 443.
+   */
+  edgeHttpsPort: number;
   /** ACORN_EDGE_PROBE_ADDRESS (`host:port`): the local edge's HTTPS listener for certificate probes. */
   edgeProbeAddress: { host: string; port: number } | undefined;
   /** ACORN_GITHUB_API_URL: GitHub's REST API. Default https://api.github.com. */
@@ -176,6 +181,9 @@ export async function loadApiEnv(): Promise<ApiEnv> {
   )
     throw new Error("ACORN_PUBLIC_URL must be an HTTP(S) URL without a query");
   const stateDir = process.env.ACORN_STATE_DIR || ".acorn-state";
+  const edgeHttpsPort = Number(process.env.ACORN_EDGE_HTTPS_PORT || "443");
+  if (!Number.isInteger(edgeHttpsPort) || edgeHttpsPort < 1 || edgeHttpsPort > 65_535)
+    throw new Error("ACORN_EDGE_HTTPS_PORT must be a port");
   return {
     host: nook.HOST ?? process.env.API_HOST ?? "0.0.0.0",
     port,
@@ -193,6 +201,7 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     caDir: process.env.ACORN_CA_DIR || join(stateDir, "ca"),
     publicUrl: publicUrl?.replace(/\/$/, ""),
     heartbeatMs: milliseconds("ACORN_AGENT_HEARTBEAT_MS", DEFAULT_HEARTBEAT_MS, 1_000, 3_600_000),
+    edgeHttpsPort,
     edgeProbeAddress: hostPort("ACORN_EDGE_PROBE_ADDRESS"),
     githubApiUrl: baseUrl("ACORN_GITHUB_API_URL", ["https:", "http:"]),
     githubWebUrl: baseUrl("ACORN_GITHUB_WEB_URL", ["https:", "http:"]),

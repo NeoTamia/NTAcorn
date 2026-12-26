@@ -476,12 +476,11 @@ const logsCriterion: Criterion = {
     evidence.push(
       `acorn logs journal --revision ${oldest.revision} --stream runtime: exit ${purged.code} (${world.redact(purged.stderr.trim())}); the API answers ${answer.status} ${(answer.body as { code?: string }).code ?? ""}`
     );
-    // Known gap: the local server's build log is the control plane's deployments/<id>/build.log
-    // (deviation 177), which the retention of the node's file logs does not prune.
+    // NTA-103: the local server's build log is the control plane's deployments/<id>/build.log
+    // (deviation 177), pruned to the same number of revisions as the node's file logs.
     const build = await world.apiCall("GET", `/deployments/${oldest.id}/logs?stream=build`);
-    evidence.push(
-      `note: the build stream of revision ${oldest.revision} answers ${build.status} (the control plane keeps build logs)`
-    );
+    check(build.status === 404, `the build stream of revision ${oldest.revision} answered ${build.status}, not 404`);
+    evidence.push(`the build stream of revision ${oldest.revision} answers ${build.status}`);
     const stillThere = await logLines(world, "journal", "--revision", String(second.revision), "--stream", "runtime");
     check(
       stillThere.some(line => line.includes(`deployment ${second.id} listening`)),

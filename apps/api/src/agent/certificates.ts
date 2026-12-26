@@ -22,13 +22,17 @@ import type { ServerAgents } from "./registry";
 // TLS certificate its edge serves for each routed host, stores the result in domain_attachments and
 // publishes `certificate.status_changed` when the stored status changes. The renewal job signs a new
 // server certificate for the agents whose certificate expires within 30 days, and pins it.
+//
+// The probes that follow an activation live in timers: when the poller starts (after a restart of
+// the API), it plans again those still due for the resources activated within the window of
+// `activationDelaysMs` whose hosts are still `pending` (NTA-106), from where they would have been.
 
 /** CertificateProbeRequest accepts at most 200 hosts. */
 const PROBE_BATCH = 200;
 const DAY_MS = 86_400_000;
 
 export interface CertificatePollerOptions {
-  repositories: Pick<Repositories, "domains" | "servers" | "environments" | "projects" | "instance">;
+  repositories: Pick<Repositories, "domains" | "servers" | "environments" | "projects" | "instance" | "deployments">;
   agents: Pick<ServerAgents, "agentOf">;
   bus?: EventBus | undefined;
   /** Default 5 min. */
@@ -38,16 +42,24 @@ export interface CertificatePollerOptions {
    * the certificate on the first TLS handshakes. Default 5 s, 30 s and 2 min.
    */
   activationDelaysMs?: number[] | undefined;
+  now?: (() => Date) | undefined;
   log?: Logger | undefined;
 }
 
 export interface CertificatePoller {
+  /** Polls every interval, probes after each activation, and resumes the probes a restart dropped. */
   start(): void;
   stop(): Promise<void>;
   /** Probes every online server. */
   pollAll(): Promise<void>;
   /** Probes the routed hosts of one server (or of one resource on it). Returns how many stayed pending. */
   pollServer(server: Server, options?: { resourceId?: string | undefined }): Promise<number>;
+  /**
+   * Plans again the activation probes still due for the resources whose hosts are pending and whose
+   * active deployment was activated within the activation window (NTA-106). `start` runs it; it
+   * plans nothing on a stopped poller. Returns the ids of the resources it planned probes for.
+   */
+  resumeActivations(): Promise<string[]>;
 }
 
 export function createCertificatePoller(options: CertificatePollerOptions): CertificatePoller {
@@ -55,6 +67,7 @@ export function createCertificatePoller(options: CertificatePollerOptions): Cert
   const log = options.log ?? defaultLog;
   const intervalMs = options.intervalMs ?? 5 * 60_000;
   const activationDelaysMs = options.activationDelaysMs ?? [5_000, 30_000, 120_000];
+  const now = options.now ?? (() => new Date());
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const tasks = new Set<Promise<unknown>>();
   let interval: ReturnType<typeof setInterval> | undefined;
@@ -149,8 +162,12 @@ export function createCertificatePoller(options: CertificatePollerOptions): Cert
   }
 
   /** After an activation: probes the resource again while a host stays pending, at most once per delay. */
-  function afterActivation(environmentId: string, resourceId: string, attempt = 0): void {
-    const delay = activationDelaysMs[attempt];
+  function afterActivation(
+    environmentId: string,
+    resourceId: string,
+    attempt = 0,
+    delay: number | undefined = activationDelaysMs[attempt]
+  ): void {
     if (stopped || delay === undefined) return;
     const timer = setTimeout(() => {
       timers.delete(timer);
@@ -167,6 +184,44 @@ export function createCertificatePoller(options: CertificatePollerOptions): Cert
     timers.add(timer);
   }
 
+  /**
+   * The attempt still due `elapsed` ms after an activation and the delay until it, or undefined once
+   * the window is over (the periodic poll then takes over).
+   */
+  function dueAttempt(elapsed: number): { attempt: number; delay: number } | undefined {
+    let at = 0;
+    for (const [attempt, delay] of activationDelaysMs.entries()) {
+      at += delay;
+      if (at > elapsed) return { attempt, delay: at - elapsed };
+    }
+    return undefined;
+  }
+
+  async function resumeActivations(): Promise<string[]> {
+    const resumed: string[] = [];
+    // Timers are only planned between start and stop.
+    if (stopped || activationDelaysMs.length === 0) return resumed;
+    const at = now().getTime();
+    for (const server of await repositories.servers.list()) {
+      if (server.status !== "online" || !agents.agentOf(server)) continue;
+      // The resources of the server with a pending host, and their environment.
+      const pending = new Map<string, string>();
+      // oxlint-disable-next-line no-await-in-loop -- one server after the other, at start only
+      for (const target of await repositories.domains.listProbeTargets(server.id))
+        if (target.domain.certificate.status === "pending") pending.set(target.domain.resourceId, target.environmentId);
+      for (const [resourceId, environmentId] of pending) {
+        // oxlint-disable-next-line no-await-in-loop -- see above
+        const activatedAt = (await repositories.deployments.findActive(resourceId))?.activatedAt;
+        const due = activatedAt ? dueAttempt(at - activatedAt.getTime()) : undefined;
+        if (!due) continue;
+        afterActivation(environmentId, resourceId, due.attempt, due.delay);
+        resumed.push(resourceId);
+      }
+    }
+    if (resumed.length > 0) log("info", "certificates.probes_resumed", { count: resumed.length });
+    return resumed;
+  }
+
   return {
     start() {
       if (!stopped) return;
@@ -174,6 +229,7 @@ export function createCertificatePoller(options: CertificatePollerOptions): Cert
       unsubscribe = bus?.on("deployment.succeeded", payload =>
         afterActivation(payload.environmentId, payload.resourceId)
       );
+      void track(resumeActivations().catch(error => log("warn", "certificates.probe_failed", errorFields(error))));
       interval = setInterval(() => {
         void track(pollAll().catch(error => log("warn", "certificates.probe_failed", errorFields(error))));
       }, intervalMs);
@@ -188,6 +244,7 @@ export function createCertificatePoller(options: CertificatePollerOptions): Cert
     },
     pollAll,
     pollServer,
+    resumeActivations,
   };
 }
 

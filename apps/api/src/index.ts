@@ -34,6 +34,7 @@ import { errorFields, log } from "./logger";
 import { createRedisNotificationTransport } from "./notifications/queue";
 import { createNotificationWorker, type NotificationWorker } from "./notifications/worker";
 import { createLocalCancellationChannel, createRedisCancellationChannel } from "./worker/cancellation";
+import { createBuildLogRetention } from "./worker/build-logs";
 import { createRedisDeploymentQueue } from "./worker/redis-queue";
 import { createSecretProviderRegistry } from "./secrets/registry";
 import { createDeploymentWorker, type DeploymentWorker } from "./worker/worker";
@@ -120,6 +121,14 @@ const supervisor = createServerSupervisor({
   heartbeatMs: env.heartbeatMs,
   log,
 });
+// NTA-103: the control plane's build logs keep as many revisions as the node logs.
+const buildLogs = createBuildLogRetention({
+  bus: platform.bus,
+  repositories,
+  stateDir: env.stateDir,
+  keep: platform.logs.store.retention.revisions,
+  log,
+});
 // M5-L (lot AE): daily certificate expiry alerts, as `certificate.expiring` on the bus for lot AC's notifications.
 const certificateExpiry = createCertificateExpiryJob({ repositories, bus: platform.bus, log });
 
@@ -163,6 +172,7 @@ const controlPlane = createControlPlane({
   agents: platform.agents,
   certificateAuthority: platform.certificateAuthority,
   publicUrl: env.publicUrl,
+  edgeHttpsPort: env.edgeHttpsPort,
   onServerJoined: server => supervisor.joined(server),
   queue,
   cancellations,
@@ -171,6 +181,7 @@ const controlPlane = createControlPlane({
   bus: platform.bus,
   log,
   backups: { key: env.backupKey, engine: backups },
+  certificateExpiry,
   git: {
     provider: platform.git.provider,
     reporter: platform.git.reporter,
@@ -293,6 +304,8 @@ async function shutdown(): Promise<void> {
     await worker?.stop({ timeoutMs: 15_000 });
     await controlPlane.idle();
     await backups.idle();
+    buildLogs.stop();
+    await buildLogs.idle();
     controlPlane.close();
     await platform.logs.close();
     await notificationWorker?.stop();

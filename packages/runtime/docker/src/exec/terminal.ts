@@ -8,19 +8,17 @@ import {
   type TerminalOpenOptions,
   type TerminalSize,
 } from "@neotamia/ntacorn-contracts";
+import { DEFAULT_DOCKER_SOCKET } from "../engine";
+import { PROBE_LABEL } from "../probe";
 import { createByteQueue } from "./queue";
 
-// Interactive `docker exec` through the Engine API (M4-E): create an exec with a TTY in a running
-// container of the resource, then hijack the connection of `POST /exec/:id/start` (Upgrade: tcp):
-// with a TTY the stream is the raw terminal, both ways. Resizes go to `POST /exec/:id/resize`.
-//
-// Kept identical to apps/api/src/terminal/docker.ts (the LocalAgent's): the engine client of
-// packages/runtime/docker is internal to that package and has no hijacked stream.
+// Interactive `docker exec` through the Engine API (M4-E, NTA-96): create an exec with a TTY in a
+// running container of the resource, then hijack the connection of `POST /exec/:id/start`
+// (Upgrade: tcp): with a TTY the stream is the raw terminal, both ways. Resizes go to
+// `POST /exec/:id/resize`. Shared by the LocalAgent (apps/api) and acorn-agent (apps/agent); the
+// engine client of src/engine answers JSON only and has no hijacked stream.
 
-const DEFAULT_SOCKET = "/var/run/docker.sock";
 const COMPOSE_SERVICE_LABEL = "com.docker.compose.service";
-/** Probe containers of packages/runtime/docker carry this label; never a terminal target. */
-const PROBE_LABEL = "re.neotamia.acorn.probe";
 /** bash when the image has it, else sh (busybox, alpine). */
 const SHELL = ["/bin/sh", "-c", "if command -v bash >/dev/null 2>&1; then exec bash; fi; exec sh"];
 const HEADER_LIMIT = 16_384;
@@ -30,7 +28,7 @@ export interface DockerTerminalOptions {
   instanceId: string;
   /** The server this runtime serves (I25): only its containers are reachable. */
   serverId: string;
-  /** Command of the exec. Default SHELL. */
+  /** Command of the exec. Default: bash when the image has it, else sh. */
   command?: readonly string[] | undefined;
 }
 
@@ -44,8 +42,9 @@ export type OpenTerminal = (ref: RuntimeResourceRef, options: TerminalOpenOption
 
 const unavailable = (what: string) => new AcornError("RUNTIME_UNAVAILABLE", `Docker refused to ${what}`);
 
+/** Opens interactive terminals in the running containers of this server's resources. */
 export function createDockerTerminals(options: DockerTerminalOptions): { open: OpenTerminal } {
-  const socketPath = options.socketPath ?? DEFAULT_SOCKET;
+  const socketPath = options.socketPath ?? DEFAULT_DOCKER_SOCKET;
   const command = [...(options.command ?? SHELL)];
 
   async function engine(path: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {

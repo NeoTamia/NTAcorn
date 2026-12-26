@@ -90,6 +90,7 @@ export function createNotificationService(dependencies: ControlPlaneDependencies
       bus: dependencies.bus,
       repositories,
       log,
+      edgeHttpsPort: dependencies.edgeHttpsPort,
       dispatcher: createNotificationDispatcher({
         queue: options.queue,
         guard: options.guard ?? createMemoryBurstGuard(),

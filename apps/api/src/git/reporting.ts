@@ -32,10 +32,25 @@ export function primaryDomain(domains: Domain[]): Domain | undefined {
   return domains.find(domain => domain.primary) ?? domains.find(domain => domain.origin === "platform") ?? domains[0];
 }
 
-/** `https://<primary host>` of a resource, or undefined when it has no domain (not exposed). */
-export async function primaryUrl(repositories: Pick<Repositories, "domains">, resourceId: string) {
+/** HTTPS port of the edges when none is configured: the URLs then carry no port. */
+export const DEFAULT_EDGE_HTTPS_PORT = 443;
+
+/** `https://<host>`, with `:<port>` when the edge does not listen on 443 (NTA-101). */
+export function httpsUrl(host: string, httpsPort: number = DEFAULT_EDGE_HTTPS_PORT): string {
+  return httpsPort === DEFAULT_EDGE_HTTPS_PORT ? `https://${host}` : `https://${host}:${httpsPort}`;
+}
+
+/**
+ * `https://<primary host>[:<port>]` of a resource, or undefined when it has no domain (not
+ * exposed). `httpsPort` is the edge's public HTTPS port (ACORN_EDGE_HTTPS_PORT), default 443.
+ */
+export async function primaryUrl(
+  repositories: Pick<Repositories, "domains">,
+  resourceId: string,
+  httpsPort?: number | undefined
+): Promise<string | undefined> {
   const domain = primaryDomain(await repositories.domains.listByResource(resourceId));
-  return domain ? `https://${domain.host}` : undefined;
+  return domain ? httpsUrl(domain.host, httpsPort) : undefined;
 }
 
 export interface StatusReporting {
@@ -52,6 +67,8 @@ export interface StatusReportingOptions {
   repositories: Repositories;
   reporter: DeploymentStatusReporter;
   log: Logger;
+  /** ACORN_EDGE_HTTPS_PORT: kept in the environment URL when it is not 443 (NTA-101). */
+  edgeHttpsPort?: number | undefined;
 }
 
 export function createStatusReporting(options: StatusReportingOptions): StatusReporting {
@@ -114,7 +131,11 @@ export function createStatusReporting(options: StatusReportingOptions): StatusRe
     }),
     bus.on("deployment.succeeded", payload => {
       void enqueue(payload.deploymentId, "success", async () =>
-        update(payload.deploymentId, "success", await primaryUrl(repositories, payload.resourceId))
+        update(
+          payload.deploymentId,
+          "success",
+          await primaryUrl(repositories, payload.resourceId, options.edgeHttpsPort)
+        )
       );
     }),
     bus.on("deployment.failed", payload => {

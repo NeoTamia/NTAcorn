@@ -91,30 +91,69 @@ the `.env`) and run it again.
 
 Everything lives under `/opt/acorn` (`--dir` or `ACORN_INSTALL_DIR`):
 
-| Path                             | Content                                                                                                       | Mode |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---- |
-| `compose.yaml`                   | A copy of `compose.production.yaml`                                                                           | 0644 |
-| `.env`                           | The settings below; Compose reads it, no secret inside                                                        | 0600 |
-| `secrets/` (`ACORN_SECRETS_DIR`) | One file per secret, owned by uid 1000 (the images' `bun` user)                                               | 0700 |
-| `secrets/admin_token`            | Static administrator token (`ACORN_ADMIN_TOKEN_FILE`), for bootstrap and CLI                                  | 0600 |
-| `secrets/secret_key`             | `ACORN_SECRET_KEY`, the AES-256-GCM key of secret variables                                                   | 0600 |
-| `secrets/better_auth_secret`     | Signing secret of the sessions (`BETTER_AUTH_SECRET_FILE`)                                                    | 0600 |
-| `secrets/backup_key`             | Client-side key of encrypted backups (`ACORN_BACKUP_KEY_FILE`): keep a copy off the host to restore elsewhere | 0600 |
-| `secrets/bootstrap_token`        | One-time token of the owner bootstrap link (`ACORN_BOOTSTRAP_TOKEN_FILE`)                                     | 0600 |
-| `secrets/postgres_password`      | PostgreSQL password                                                                                           | 0600 |
-| `secrets/database_url`           | The API's database URL, built from that password                                                              | 0600 |
-| `backups/`                       | Database dumps taken by `upgrade`                                                                             | 0700 |
-| `state/`                         | Installer state (whether the bootstrap link was shown)                                                        | 0750 |
+| Path                                                             | Content                                                                                                       | Mode |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---- |
+| `compose.yaml`                                                   | A copy of `compose.production.yaml`                                                                           | 0644 |
+| `.env`                                                           | The settings below; Compose reads it, no secret inside                                                        | 0600 |
+| `secrets/` (`ACORN_SECRETS_DIR`)                                 | One file per secret, owned by uid 1000 (the images' `bun` user)                                               | 0700 |
+| `secrets/admin_token`                                            | Static administrator token (`ACORN_ADMIN_TOKEN_FILE`), for bootstrap and CLI                                  | 0600 |
+| `secrets/secret_key`                                             | `ACORN_SECRET_KEY`, the AES-256-GCM key of secret variables                                                   | 0600 |
+| `secrets/better_auth_secret`                                     | Signing secret of the sessions (`BETTER_AUTH_SECRET_FILE`)                                                    | 0600 |
+| `secrets/backup_key`                                             | Client-side key of encrypted backups (`ACORN_BACKUP_KEY_FILE`): keep a copy off the host to restore elsewhere | 0600 |
+| `secrets/bootstrap_token`                                        | One-time token of the owner bootstrap link (`ACORN_BOOTSTRAP_TOKEN_FILE`)                                     | 0600 |
+| `secrets/postgres_password`                                      | PostgreSQL password                                                                                           | 0600 |
+| `secrets/database_url`                                           | The API's database URL, built from that password                                                              | 0600 |
+| `secrets/auth_<provider>_client_secret`, `secrets/smtp_password` | Only when given: copies of the sign-in and SMTP secret files ([below](#sign-in-providers-and-mail))           | 0600 |
+| `backups/`                                                       | Database dumps taken by `upgrade`                                                                             | 0700 |
+| `state/`                                                         | Installer state (whether the bootstrap link was shown)                                                        | 0750 |
 
-Each secret is 32 random bytes in hexadecimal, from `/dev/urandom`. Keep `secrets/` with the database
-backups: `secret_key` decrypts the secret variables and the instance CA lives on the `acorn-state`
-volume.
+Each generated secret is 32 random bytes in hexadecimal, from `/dev/urandom`. Keep `secrets/` with
+the database backups: `secret_key` decrypts the secret variables and the instance CA lives on the
+`acorn-state` volume.
 
 ```sh
 cd /opt/acorn
 sudo docker compose ps
 sudo docker compose logs --tail=100 api
 ```
+
+## Sign-in providers and mail
+
+Without any setting, the owner signs in with a password (and a second factor) and invitations are
+links the inviter copies. GitHub, Google, Microsoft and a generic OIDC provider such as NTAuth are
+enabled by their client id and their client secret together; SMTP sends the invitation mails. The
+secrets are files: give the path of a file that holds the value, never the value itself.
+
+```sh
+sudo ACORN_AUTH_GITHUB_CLIENT_ID=Iv23liExample \
+  ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE=/root/github-client-secret \
+  ACORN_SMTP_HOST=smtp.example.com ACORN_SMTP_FROM='NTAcorn <acorn@example.com>' \
+  ACORN_SMTP_USER=acorn ACORN_SMTP_PASSWORD_FILE=/root/smtp-password \
+  ./install.sh --yes
+```
+
+| Variable                                   | Provider or use                                                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `ACORN_AUTH_GITHUB_CLIENT_ID`              | GitHub sign-in: a dedicated OAuth App, callback `<API URL>/api/v1/auth/callback/github`                                         |
+| `ACORN_AUTH_GOOGLE_CLIENT_ID`              | Google                                                                                                                          |
+| `ACORN_AUTH_MICROSOFT_CLIENT_ID`           | Microsoft Entra ID, with `ACORN_AUTH_MICROSOFT_TENANT_ID` (default `common`)                                                    |
+| `ACORN_AUTH_OIDC_CLIENT_ID`                | A generic OIDC provider, with `ACORN_AUTH_OIDC_ISSUER` and `ACORN_AUTH_OIDC_NAME`                                               |
+| `ACORN_AUTH_<PROVIDER>_CLIENT_SECRET_FILE` | The file of that provider's client secret (`GITHUB`, `GOOGLE`, `MICROSOFT`, `OIDC`)                                             |
+| `ACORN_SMTP_HOST`, `ACORN_SMTP_FROM`       | The SMTP server and the sender; `ACORN_SMTP_PORT` (587), `ACORN_SMTP_SECURITY` (`starttls`, `tls` or `none`), `ACORN_SMTP_USER` |
+| `ACORN_SMTP_PASSWORD_FILE`                 | The file of the SMTP password                                                                                                   |
+
+The installer refuses a client id without its secret file and the reverse, an OIDC client without
+its issuer, and SMTP without a sender. It copies each secret file into `secrets/` (mode 0600, uid 1000) and records the copy's path in the `.env`, with the other settings; `compose.yaml` mounts the
+copies as Compose secrets, and `/dev/null` (read as no value) for those not given, so an instance
+without them is unchanged. The settings are kept: later runs need none of them again.
+
+- **To change a secret**, give the variable again with the new file: the copy is replaced and the
+  API restarted to read it.
+- **To remove one**, delete its copy in `secrets/` and the matching client id from the `.env`, then
+  run `install.sh` again.
+
+The values of these settings go to the `.env` as they are: quotes, `$`, `\`, `#` and backquotes are
+refused there.
 
 ## Status
 
@@ -161,22 +200,23 @@ secrets and the install directory. Nothing can be recovered afterwards.
 
 ## Settings
 
-| Variable                   | Default                            | Meaning                                                   |
-| -------------------------- | ---------------------------------- | --------------------------------------------------------- |
-| `ACORN_URL`                | asked                              | Public URL of the web app (`https://`, no path)           |
-| `ACORN_API_URL`            | `https://api.<ACORN_URL host>`     | Public URL of the API, also the join URL of remote agents |
-| `ACORN_BASE_DOMAIN`        | `apps.<ACORN_URL host>`            | Base domain of the apps' platform hostnames               |
-| `ACORN_ACME_EMAIL`         | asked                              | Email of the ACME account                                 |
-| `ACORN_VERSION`            | `sha-<commit>` in a Git checkout   | Image tag                                                 |
-| `ACORN_IMAGE_REGISTRY`     | `ghcr.io/neotamia`                 | Registry of the `ntacorn-*` images                        |
-| `ACORN_API_IMAGE` ...      | `<registry>/ntacorn-api:<version>` | Full image references (also `WEB` and `CADDY`)            |
-| `ACORN_INSTALL_DIR`        | `/opt/acorn`                       | Install directory                                         |
-| `ACORN_SECRETS_DIR`        | `<install dir>/secrets`            | Secret files                                              |
-| `ACORN_EDGE_BIND_ADDRESS`  | `0.0.0.0`                          | Address the edge listens on                               |
-| `ACORN_EDGE_HTTP_PORT`     | `80`                               | HTTP port of the edge                                     |
-| `ACORN_EDGE_HTTPS_PORT`    | `443`                              | HTTPS port of the edge                                    |
-| `ACORN_LOCAL_AGENT`        | `true`                             | `false`: this host runs no app, only remote servers do    |
-| `ACORN_DEPLOY_CONCURRENCY` | `2`                                | Deployments run at the same time                          |
+| Variable                       | Default                            | Meaning                                                          |
+| ------------------------------ | ---------------------------------- | ---------------------------------------------------------------- |
+| `ACORN_URL`                    | asked                              | Public URL of the web app (`https://`, no path)                  |
+| `ACORN_API_URL`                | `https://api.<ACORN_URL host>`     | Public URL of the API, also the join URL of remote agents        |
+| `ACORN_BASE_DOMAIN`            | `apps.<ACORN_URL host>`            | Base domain of the apps' platform hostnames                      |
+| `ACORN_ACME_EMAIL`             | asked                              | Email of the ACME account                                        |
+| `ACORN_VERSION`                | `sha-<commit>` in a Git checkout   | Image tag                                                        |
+| `ACORN_IMAGE_REGISTRY`         | `ghcr.io/neotamia`                 | Registry of the `ntacorn-*` images                               |
+| `ACORN_API_IMAGE` ...          | `<registry>/ntacorn-api:<version>` | Full image references (also `WEB` and `CADDY`)                   |
+| `ACORN_INSTALL_DIR`            | `/opt/acorn`                       | Install directory                                                |
+| `ACORN_SECRETS_DIR`            | `<install dir>/secrets`            | Secret files                                                     |
+| `ACORN_EDGE_BIND_ADDRESS`      | `0.0.0.0`                          | Address the edge listens on                                      |
+| `ACORN_EDGE_HTTP_PORT`         | `80`                               | HTTP port of the edge                                            |
+| `ACORN_EDGE_HTTPS_PORT`        | `443`                              | HTTPS port of the edge, kept in the URLs sent to GitHub          |
+| `ACORN_LOCAL_AGENT`            | `true`                             | `false`: this host runs no app, only remote servers do           |
+| `ACORN_DEPLOY_CONCURRENCY`     | `2`                                | Deployments run at the same time                                 |
+| `ACORN_AUTH_*`, `ACORN_SMTP_*` | empty (off)                        | Sign-in providers and mail, [above](#sign-in-providers-and-mail) |
 
 Hostnames under `.localhost` get certificates from Caddy's own CA (`tls internal`) instead of ACME,
 which is how the install test runs.
@@ -196,7 +236,9 @@ label), that it is valid now and that the chain is coherent, then stores the key
 `secret_key`. The agent of the domain's server writes the pair into the `acorn-certificates` volume
 of `acorn-caddy` (mode 0600). A replacement is served at once, without restarting Caddy; the first
 certificate of a domain needs a deployment. A daily job alerts 30, 14, 7 and 1 days before any
-certificate expires (`certificate.expiring`), manual or ACME.
+certificate expires (`certificate.expiring`), manual or ACME. An owner runs it at once with
+`acorn domain certificates check` (`POST /api/v1/certificates/expiry-check`), which lists the alerts
+it sent; a threshold already alerted is not sent again.
 
 ## Testing the installer
 
@@ -206,6 +248,10 @@ throwaway Docker-in-Docker host (Compose project `ntacorn-loty`), and runs the i
 a fresh server, with the edge published on `127.0.0.1:18670` and `18671`. It checks the refusals,
 the non-interactive install, the secret files, `status`, the API and the web app through the edge in
 `tls internal`, the owner bootstrap (the route answers 501 until sign-in is implemented), an app
-deployed by the LocalAgent, a second run, `rotate-bootstrap`, `upgrade` to `t2`, `uninstall`, a
-reinstall on the kept data and `uninstall --purge`. `--keep` leaves the throwaway host running;
-`LOTY_SKIP_BUILD=1` reuses existing `t1` images. The `Install` CI job runs it.
+deployed by the LocalAgent, a second run, `rotate-bootstrap`, the GitHub sign-in and SMTP password
+files (refusal of half a provider, copies and modes, what the API reads, a replaced secret, the
+provider on the login page), `upgrade` to `t2`, `uninstall`, a reinstall on the kept data and
+`uninstall --purge`. `--keep` leaves the throwaway host running; `LOTY_SKIP_BUILD=1` reuses existing
+`t1` images. `LOTY_PROJECT`, `LOTY_HTTP_PORT` and `LOTY_HTTPS_PORT` move the project (and the image
+tags, `<project>.local/...`) and the ports, so that two runs share a Docker engine. The `Install` CI
+job runs it.

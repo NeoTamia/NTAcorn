@@ -17,6 +17,7 @@ import type { Repositories } from "@neotamia/ntacorn-database";
 import type { ServerAgents } from "../agent/registry";
 import type { AuthServiceOptions } from "../auth/service";
 import type { BackupEngine } from "../backups/engine";
+import type { CertificateExpiryJob } from "../certificates/expiry";
 import type { GitAppSetup } from "../git/github";
 import type { NotificationDependencies } from "../notifications/service";
 import type { GitEventQueue } from "../git/queue";
@@ -39,6 +40,11 @@ export interface ControlPlaneDependencies {
   certificateAuthority?: CertificateAuthority | undefined;
   /** ACORN_PUBLIC_URL, written in the join command. */
   publicUrl?: string | undefined;
+  /**
+   * ACORN_EDGE_HTTPS_PORT (NTA-101): the public HTTPS port of the edges, kept in the URLs of the
+   * resources sent out (GitHub, notifications, previews) when it is not 443. Default 443.
+   */
+  edgeHttpsPort?: number | undefined;
   /** A remote server joined: the heartbeat checks it at once. Not awaited. */
   onServerJoined?: ((server: Server) => void) | undefined;
   /** Absent without REDIS_URL: deployments are refused with RUNTIME_UNAVAILABLE. */
@@ -62,6 +68,11 @@ export interface ControlPlaneDependencies {
    * (bootstrap), so that runs, seeds and pre-deployment backups share one. Default: an engine of its own.
    */
   backups?: { key?: Uint8Array | undefined; engine?: BackupEngine | undefined } | undefined;
+  /**
+   * M5-L (lot AE): the daily certificate expiry job that index.ts runs, also run on demand by
+   * POST /certificates/expiry-check (NTA-105). Default: a job of its own on `bus`.
+   */
+  certificateExpiry?: Pick<CertificateExpiryJob, "run"> | undefined;
   /** M5 (lot AC): the notification queue and burst guard. Absent: the bus is not followed for notifications. */
   notifications?: NotificationDependencies | undefined;
 }

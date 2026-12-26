@@ -1,12 +1,12 @@
 # Throwaway Docker host of the install test (deploy/install/tests/run.sh), in the Compose project
-# `ntacorn-loty` reserved to lot Y (spec M4 4.5). install.sh runs inside it as root, exactly as on a
+# `ntacorn-loty` reserved to lot Y (spec M4 4.5); run.sh moves it with LOTY_PROJECT. install.sh runs inside it as root, exactly as on a
 # fresh server: its engine is a separate daemon with its own images, containers, networks and
 # volumes, so the test shares nothing with the host engine.
 #
 # - privileged: dockerd needs it to manage cgroups, iptables and overlay mounts;
 # - the repository is mounted read-only at /src, where install.sh finds compose.production.yaml;
-# - the edge of the installed instance listens on 18670 and 18671 inside the host, published on the
-#   machine's loopback only;
+# - the edge of the installed instance listens on 18670 and 18671 inside the host (LOTY_HTTP_PORT
+#   and LOTY_HTTPS_PORT), published on the machine's loopback only, on the same ports;
 # - /var/lib/docker is an anonymous volume, removed with `down --volumes`.
 name: ntacorn-loty
 
@@ -20,8 +20,8 @@ services:
       DOCKER_TLS_CERTDIR: ""
     command: ["dockerd", "--host=unix:///var/run/docker.sock"]
     ports:
-      - "127.0.0.1:18670:18670"
-      - "127.0.0.1:18671:18671"
+      - "127.0.0.1:${LOTY_HTTP_PORT:-18670}:${LOTY_HTTP_PORT:-18670}"
+      - "127.0.0.1:${LOTY_HTTPS_PORT:-18671}:${LOTY_HTTPS_PORT:-18671}"
     volumes:
       - ../../..:/src:ro
       - /var/lib/docker

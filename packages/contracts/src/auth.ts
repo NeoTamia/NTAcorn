@@ -569,6 +569,7 @@ export const AUDIT_ACTIONS = [
   "seed_policy.removed",
   "certificate.uploaded",
   "certificate.removed",
+  "certificate.expiry_checked",
 ] as const;
 export type KnownAuditAction = (typeof AUDIT_ACTIONS)[number];
 
