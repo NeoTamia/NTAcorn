@@ -1,5 +1,7 @@
 import {
   AcornError,
+  DATABASE_URL_VARIABLE,
+  isExecutableDatabase,
   type ConfigVariable,
   type ResolvedSecret,
   type SecretProvider,
@@ -28,10 +30,25 @@ const notFound = (key: string): AcornError =>
   });
 
 export function createBuiltinProvider(repositories: BuiltinRepositories, hasInstanceKey: boolean): SecretProvider {
-  /** The owner of a reference must be the deployed environment or resource. */
-  async function owns(level: string, owner: string, ctx: SecretResolveContext): Promise<boolean> {
+  /**
+   * M5-J (lot AD): the connection URL of a postgres database the deployed resource binds to, in its
+   * environment; the binding is what grants it (NTA-83), and only that variable.
+   */
+  async function boundDatabaseUrl(owner: string, key: string, ctx: SecretResolveContext): Promise<boolean> {
+    if (key !== DATABASE_URL_VARIABLE || ctx.resourceId === undefined) return false;
+    const [target, deployed] = await Promise.all([
+      repositories.resources.findById(owner),
+      repositories.resources.findById(ctx.resourceId),
+    ]);
+    if (!target || !deployed || target.environmentId !== ctx.environmentId || !isExecutableDatabase(target.spec))
+      return false;
+    return "bindings" in deployed.spec && (deployed.spec.bindings ?? []).some(binding => binding.resourceId === owner);
+  }
+
+  /** The owner of a reference must be the deployed environment or resource, or a bound database's URL. */
+  async function owns(level: string, owner: string, key: string, ctx: SecretResolveContext): Promise<boolean> {
     if (level === "environment") return owner === ctx.environmentId;
-    if (ctx.resourceId !== undefined) return owner === ctx.resourceId;
+    if (ctx.resourceId !== undefined) return owner === ctx.resourceId || boundDatabaseUrl(owner, key, ctx);
     return (await repositories.resources.findById(owner))?.environmentId === ctx.environmentId;
   }
 
@@ -49,7 +66,9 @@ export function createBuiltinProvider(repositories: BuiltinRepositories, hasInst
     async resolve(refs: SecretRef[], ctx) {
       const loaded = new Map<string, Promise<ConfigVariable[]>>();
       const variablesFor = (resourceId: string) => {
-        if (ctx.variables) return Promise.resolve([...ctx.variables]);
+        // The deployment's own variables; a bound database's are read from the database.
+        if (ctx.variables && (ctx.resourceId === undefined || resourceId === ctx.resourceId))
+          return Promise.resolve([...ctx.variables]);
         let pending = loaded.get(resourceId);
         if (!pending) {
           pending = storedVariables(ctx, resourceId);
@@ -62,7 +81,7 @@ export function createBuiltinProvider(repositories: BuiltinRepositories, hasInst
         const match = REFERENCE.exec(ref.key);
         const [, level, owner, key] = match ?? [];
         // oxlint-disable-next-line no-await-in-loop -- a handful of refs, the variables are cached
-        if (!level || !owner || !key || !(await owns(level, owner, ctx))) throw notFound(ref.key);
+        if (!level || !owner || !key || !(await owns(level, owner, key, ctx))) throw notFound(ref.key);
         // oxlint-disable-next-line no-await-in-loop -- one database read per resource at most
         const variables = await variablesFor(level === "resource" ? owner : (ctx.resourceId ?? NO_RESOURCE));
         const variable = variables.find(

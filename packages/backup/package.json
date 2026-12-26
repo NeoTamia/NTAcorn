@@ -10,7 +10,9 @@
     "./destination/s3": "./src/destination/s3/index.ts",
     "./encryption": "./src/encryption.ts",
     "./postgres": "./src/postgres/index.ts",
+    "./schedule": "./src/schedule.ts",
     "./seed": "./src/seed/index.ts",
+    "./transfer": "./src/transfer.ts",
     "./volume": "./src/volume/index.ts"
   },
   "scripts": {

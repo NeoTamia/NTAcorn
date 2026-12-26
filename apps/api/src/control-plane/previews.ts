@@ -151,11 +151,28 @@ export function createPreviewService(
   /** Copies the template resources linked to the repository into a new preview environment. */
   async function copyTemplate(project: Project, template: Environment, environment: Environment, repoId: number) {
     const links = (await repositories.repositoryLinks.listByRepoId(repoId)).filter(link => link.resourceId);
-    const sources: { resource: Resource; link: (typeof links)[number] }[] = [];
+    const sources: { resource: Resource; link?: (typeof links)[number] | undefined }[] = [];
     for (const link of links) {
       const resource = await repositories.resources.findById(link.resourceId);
       if (resource?.environmentId === template.id && resource.status !== "deleting") sources.push({ resource, link });
     }
+    // M5-K (lot AD): the databases the copies bind to, and the one of the preview seed, have no
+    // repository link; they are copied too, so a preview runs (and seeds) its own database, removed
+    // with it (I33).
+    const seed = await repositories.seedPolicies.get(project.id);
+    const bound = new Set(
+      sources.flatMap(({ resource }) =>
+        "bindings" in resource.spec ? (resource.spec.bindings ?? []).map(binding => binding.resourceId) : []
+      )
+    );
+    for (const resource of await repositories.resources.listByEnvironment(template.id))
+      if (
+        resource.spec.type === "database" &&
+        resource.status !== "deleting" &&
+        !sources.some(source => source.resource.id === resource.id) &&
+        (bound.has(resource.id) || (seed?.enabled === true && seed.resourceSlug === resource.slug))
+      )
+        sources.push({ resource });
     const basicAuth = await basicAuthOf(project.id);
     // First the resources, then their links and bindings, which name the copies.
     const copies = new Map<string, Resource>();
@@ -172,15 +189,17 @@ export function createPreviewService(
     for (const { resource, link } of sources) {
       const copy = copies.get(resource.id);
       if (!copy) continue;
-      const copiedLink = await repositories.repositoryLinks.put(copy.id, {
-        installationId: link.installationId,
-        owner: link.owner,
-        repo: link.repo,
-        repoId: link.repoId,
-        defaultBranch: link.defaultBranch,
-        path: link.path,
-      });
-      const spec = previewSpec(resource.spec, { bindings, basicAuth, linkId: copiedLink.id });
+      const copiedLink = link
+        ? await repositories.repositoryLinks.put(copy.id, {
+            installationId: link.installationId,
+            owner: link.owner,
+            repo: link.repo,
+            repoId: link.repoId,
+            defaultBranch: link.defaultBranch,
+            path: link.path,
+          })
+        : undefined;
+      const spec = previewSpec(resource.spec, { bindings, basicAuth, linkId: copiedLink?.id });
       await repositories.resources.update(copy.id, { spec }, copy.specVersion, {
         platformHost: await platformHostOf(repositories, find, environment.id, copy.slug),
       });

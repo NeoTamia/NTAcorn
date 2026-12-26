@@ -74,6 +74,8 @@ services:
       # the Better Auth secret, the API's own public URL (Better Auth base URL) and the web app's,
       # which bootstrap and invitation links point to.
       ACORN_BOOTSTRAP_TOKEN_FILE: /run/secrets/bootstrap_token
+      # Client-side key of encrypted backups (M5-I), distinct from the instance key.
+      ACORN_BACKUP_KEY_FILE: /run/secrets/backup_key
       BETTER_AUTH_SECRET_FILE: /run/secrets/better_auth_secret
       BETTER_AUTH_URL: ${ACORN_API_URL:?set ACORN_API_URL}
       ACORN_WEB_URL: ${ACORN_URL:?set ACORN_URL}
@@ -120,6 +122,7 @@ services:
       - secret_key
       - bootstrap_token
       - better_auth_secret
+      - backup_key
     # The LocalAgent drives the host's Docker engine (server `local`): the socket is root-equivalent
     # access. A control plane that runs no workload sets ACORN_LOCAL_AGENT=false; the socket is then
     # unused. The bun user joins the group that owns the socket on the host (stat -c %g /var/run/docker.sock).
@@ -293,3 +296,5 @@ secrets:
     file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/bootstrap_token
   better_auth_secret:
     file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/better_auth_secret
+  backup_key:
+    file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/backup_key

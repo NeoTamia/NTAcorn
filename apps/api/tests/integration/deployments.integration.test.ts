@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AcornError, IN_FLIGHT_STATUSES, type Artifact, type DeploymentStatus } from "@neotamia/ntacorn-contracts";
+import {
+  AcornError,
+  IN_FLIGHT_STATUSES,
+  POSTGRES_IMAGES,
+  type Artifact,
+  type DeploymentStatus,
+} from "@neotamia/ntacorn-contracts";
 import { deployments } from "@neotamia/ntacorn-database";
 import { createFakeBuilder, untilAborted, type FakeBuilder } from "@neotamia/ntacorn-test-utils";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -276,7 +282,7 @@ describe("rollback, restart and stop", () => {
     expect((await h.api("GET", `/resources/${resource.id}`)).status).toBe(404);
   });
 
-  test("database resources are refused in M1 (Q6)", async () => {
+  test("postgres databases deploy from their pinned image since M5-J; other engines are refused", async () => {
     const { environment } = await seed(h);
     const db = await h.api("POST", `/environments/${environment.id}/resources`, {
       slug: "db",
@@ -284,7 +290,15 @@ describe("rollback, restart and stop", () => {
       spec: { type: "database", engine: "postgres", version: "18" },
     });
     expect(db.status).toBe(201);
-    expect((await deploy(db.body.id)).body.code).toBe("UNSUPPORTED_RESOURCE_TYPE");
+    const queued = await deploy(db.body.id);
+    expect(queued.status).toBe(202);
+    expect(queued.body.sourceRef).toEqual({ kind: "image", image: POSTGRES_IMAGES["18"] });
+    const mysql = await h.api("POST", `/environments/${environment.id}/resources`, {
+      slug: "legacy",
+      name: "Legacy",
+      spec: { type: "database", engine: "mysql", version: "8" },
+    });
+    expect((await deploy(mysql.body.id)).body.code).toBe("UNSUPPORTED_RESOURCE_TYPE");
   });
 });
 

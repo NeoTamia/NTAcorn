@@ -16,6 +16,7 @@ import type { ConfigEngine, EventBus } from "@neotamia/ntacorn-core";
 import type { Repositories } from "@neotamia/ntacorn-database";
 import type { ServerAgents } from "../agent/registry";
 import type { AuthServiceOptions } from "../auth/service";
+import type { BackupEngine } from "../backups/engine";
 import type { GitAppSetup } from "../git/github";
 import type { NotificationDependencies } from "../notifications/service";
 import type { GitEventQueue } from "../git/queue";
@@ -56,6 +57,11 @@ export interface ControlPlaneDependencies {
   auth?: AuthServiceOptions | undefined;
   /** M4-E: the browser terminal (idle timeout, authorizer, audit log). Defaults of terminal/service.ts. */
   terminal?: TerminalOptions | undefined;
+  /**
+   * M5 (lot AD): the backup key (ACORN_BACKUP_KEY_FILE) and the engine the pipeline already uses
+   * (bootstrap), so that runs, seeds and pre-deployment backups share one. Default: an engine of its own.
+   */
+  backups?: { key?: Uint8Array | undefined; engine?: BackupEngine | undefined } | undefined;
   /** M5 (lot AC): the notification queue and burst guard. Absent: the bus is not followed for notifications. */
   notifications?: NotificationDependencies | undefined;
 }

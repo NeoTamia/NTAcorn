@@ -432,6 +432,8 @@ ensure_secrets() {
   write_secret admin_token "$(random_hex)"
   write_secret secret_key "$(random_hex)"
   write_secret better_auth_secret "$(random_hex)"
+  # Encrypts backups client side (M5-I); keep a copy outside the host to restore elsewhere.
+  write_secret backup_key "$(random_hex)"
   write_secret postgres_password "$(random_hex)"
   # Hexadecimal, so the password needs no URL encoding. Rebuilt from the password when missing.
   write_secret database_url "postgres://app:$(cat "$ACORN_SECRETS_DIR/postgres_password")@postgres:5432/app"
@@ -669,11 +671,15 @@ cmd_uninstall() {
   compose down --volumes --remove-orphans --rmi all
   [ -z "$id" ] || remove_workloads networks-and-volumes "$id"
   # Only what install.sh created: a directory given by mistake (such as /home) keeps its other files.
-  for name in admin_token secret_key better_auth_secret postgres_password database_url bootstrap_token; do
+  for name in admin_token secret_key better_auth_secret backup_key postgres_password database_url bootstrap_token; do
     rm -f "$ACORN_SECRETS_DIR/$name"
   done
   rmdir "$ACORN_SECRETS_DIR" 2>/dev/null || warn "$ACORN_SECRETS_DIR is not empty: left in place"
   rm -rf "$STATE_DIR" "$INSTALL_DIR/backups"
+  # The tmpfs of the deployment secret files holds nothing once the workloads are gone.
+  rm -rf "$DEPLOYMENT_SECRETS_DIR"
+  rmdir "$(dirname "$DEPLOYMENT_SECRETS_DIR")" 2>/dev/null || true
+  rm -f /etc/tmpfiles.d/acorn.conf
   rm -f "$ENV_FILE" "$COMPOSE_FILE"
   rmdir "$INSTALL_DIR" 2>/dev/null || warn "$INSTALL_DIR is not empty: left in place"
   log "NTAcorn is removed"

@@ -1,8 +1,8 @@
 import { Type, type Static, type StaticDecode } from "typebox";
 import { DateTimeSchema, DurationSchema, IdSchema, SlugSchema, issue, type Issue } from "./common";
-import type { DeploymentSpec } from "./deployment-spec";
+import { DeploymentSpecSchema, type DeploymentSpec } from "./deployment-spec";
 import { DeploymentErrorSchema } from "./domain";
-import type { LogSink } from "./ports";
+import type { LogSink, RuntimeEvent } from "./ports";
 
 // Backups and preview seeds of M5 (spec M5 2, M5-I, M5-K, NTA-67). Sources: a volume (tar by a
 // pinned busybox sidecar) and PostgreSQL (pg_dump, custom format, by a postgres sidecar of the same
@@ -198,6 +198,11 @@ export interface BackupContext {
 export interface BackupSubject {
   spec: DeploymentSpec;
   target: BackupTarget;
+  /**
+   * The database password of a postgres subject (its DATABASE_PASSWORD_VARIABLE), kept in memory
+   * and given to the sidecar through its environment, never as an argument.
+   */
+  password?: string | undefined;
 }
 
 export interface BackupSource {
@@ -359,3 +364,70 @@ export const PutSeedPolicySchema = Type.Object(
   strict
 );
 export type PutSeedPolicy = Static<typeof PutSeedPolicySchema>;
+
+// Transfers on the node (lot AD): every backup, restore and preview seed runs on the node of the
+// resource, through the agent (`backup` operation of the M2 protocol; the LocalAgent in process),
+// so the data never crosses the control plane. A transfer reads from a source or a destination
+// and writes to the other kind, or from a source straight into another (`prod-snapshot` seeds).
+
+const Password = Type.String({ minLength: 1, maxLength: 1024 });
+
+/** A resource of the node, as a source reads or restores it (BackupSubject). */
+export const AgentBackupSubjectSchema = Type.Object(
+  {
+    spec: DeploymentSpecSchema,
+    target: BackupTargetSchema,
+    /** Kept in memory by the agent, given to the sidecar through its environment. Never journaled. */
+    password: Type.Optional(Password),
+  },
+  strict
+);
+export type AgentBackupSubject = Static<typeof AgentBackupSubjectSchema>;
+
+/** An object of a destination, with the destination's settings (credentials kept in memory). */
+export const AgentBackupObjectSchema = Type.Object(
+  { destination: BackupDestinationSettingsSchema, key: Type.String({ minLength: 1, maxLength: 1024 }) },
+  strict
+);
+export type AgentBackupObject = Static<typeof AgentBackupObjectSchema>;
+
+export const BackupEndpointSchema = Type.Union([
+  Type.Object({ kind: Type.Literal("source"), subject: AgentBackupSubjectSchema }, strict),
+  Type.Object({ kind: Type.Literal("object"), object: AgentBackupObjectSchema }, strict),
+]);
+export type BackupEndpoint = Static<typeof BackupEndpointSchema>;
+
+/**
+ * The `backup` operation of the agent: `from` a source to an object (a backup), from an object to a
+ * source (a restore, an `s3` seed), or from a source to a source (a `prod-snapshot` seed). With
+ * `encryptionKey` (base64 of the 32-byte backup key, kept in memory) the object side is encrypted
+ * on write and decrypted on read (M5-I).
+ */
+export const BackupTransferSchema = Type.Object(
+  {
+    from: BackupEndpointSchema,
+    to: BackupEndpointSchema,
+    encryptionKey: Type.Optional(Type.String({ minLength: 44, maxLength: 44 })),
+  },
+  strict
+);
+export type BackupTransfer = Static<typeof BackupTransferSchema>;
+
+/** Bytes written to `to` (the object size, encryption included). */
+export const BackupTransferResultSchema = Type.Object({ sizeBytes: Type.Integer({ minimum: 0 }) }, strict);
+export type BackupTransferResult = Static<typeof BackupTransferResultSchema>;
+
+/** Issues of a transfer: an object on at least one side, the encryption only with one. */
+export function validateBackupTransfer(transfer: BackupTransfer): Issue[] {
+  if (transfer.from.kind === "object" && transfer.to.kind === "object")
+    return [issue("/to", "VALIDATION_ERROR", "A transfer copies between a source and a destination object")];
+  if (transfer.encryptionKey !== undefined && transfer.from.kind === "source" && transfer.to.kind === "source")
+    return [issue("/encryptionKey", "VALIDATION_ERROR", "A source to source transfer stores nothing to encrypt")];
+  return [];
+}
+
+/** What a transfer receives beside its payload: cancellation and progress. */
+export interface BackupTransferContext {
+  signal: AbortSignal;
+  emit(event: RuntimeEvent): void;
+}

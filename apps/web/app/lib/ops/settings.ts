@@ -4,4 +4,5 @@ export const SETTINGS_SECTIONS = [
   // Lot AA: the secret providers of the organization.
   { to: "/settings/secrets", label: "Secret providers" },
   { to: "/settings/notifications", label: "Notifications" },
+  { to: "/settings/backups", label: "Backups" },
 ];
