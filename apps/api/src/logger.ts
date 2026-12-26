@@ -36,6 +36,21 @@ interface LogFields {
   hosts?: number;
   changed?: number;
   pending?: number;
+  /** M3 bus events (NTA-94): GitHub ids, refs and commits, never a webhook payload. */
+  provider?: string;
+  deliveryId?: string;
+  /** `X-GitHub-Event`. */
+  gitEvent?: string;
+  installationId?: number;
+  repoId?: number;
+  pendingTriggerId?: string;
+  triggerId?: string;
+  commitSha?: string;
+  ref?: string;
+  waitingFor?: string;
+  cause?: string;
+  pullRequest?: number;
+  slug?: string;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.
