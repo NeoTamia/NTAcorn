@@ -129,6 +129,8 @@ function initialState() {
       [fixtures.ids.web, [{ at: "2026-12-25T09:00:00Z", stream: "stdout", service: "web", line: "Listening on :80" }]],
     ]),
     restarts: [] as string[],
+    /** M4-B: owners and admins without a second factor get TWO_FACTOR_REQUIRED on v1 routes. */
+    requireTwoFactor: false,
     stops: [] as string[],
     nextEventId: 100,
   };
@@ -304,6 +306,10 @@ export function finishDeployment(deploymentId: string) {
   transition(deployment, "active");
   deployment.activatedAt = new Date();
   resourceOf(deployment.resourceId).status = "running";
+}
+
+export function requireTwoFactor() {
+  state.requireTwoFactor = true;
 }
 
 export function resetState() {
@@ -609,6 +615,8 @@ export function sessionThen(next: Authenticator): Authenticator {
   return {
     async authenticate(request) {
       const user = userOfSession(request);
+      if (user && state.requireTwoFactor && !user.totp && (user.role === "owner" || user.role === "admin"))
+        throw new AcornError("TWO_FACTOR_REQUIRED", "Enable a second factor first");
       return user ? principalOf(user) : next.authenticate(request);
     },
   };

@@ -62,6 +62,22 @@ test("signs in through an OAuth provider", async ({ page }) => {
   await expect(page.getByRole("button", { name: /signed in as Olivia Owner/ })).toBeVisible();
 });
 
+test("an owner without a second factor is sent to set one up when the instance requires it", async ({
+  page,
+  request,
+}) => {
+  await request.post(`${apiBaseURL}/__e2e/require-two-factor`);
+  await page.goto("/auth/login");
+  await page.getByLabel("Email").fill("owner@example.com");
+  await page.getByLabel("Password", { exact: true }).fill(E2E_PASSWORD);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/auth\/account\?required=1$/);
+  await expect(page.getByText("Set up a second factor to continue")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Set up" })).toBeVisible();
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/auth\/account\?required=1$/);
+});
+
 test("a variable changed during a deployment stays pending, then logs and restart", async ({ page, request }) => {
   await signInAs(page, "owner@example.com");
   await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();

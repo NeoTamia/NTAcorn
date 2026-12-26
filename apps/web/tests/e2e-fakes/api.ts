@@ -27,6 +27,7 @@ import {
   deployments,
   finishDeployment,
   inspectState,
+  requireTwoFactor,
   resetState,
   sessionThen,
 } from "./core";
@@ -114,6 +115,10 @@ function control(request: Request): Response | undefined {
   if (request.method === "POST" && finish) {
     finishDeployment(finish[1]!);
     return Response.json({ status: "finished" });
+  }
+  if (request.method === "POST" && url.pathname === "/__e2e/require-two-factor") {
+    requireTwoFactor();
+    return Response.json({ status: "required" });
   }
   if (url.pathname === "/__e2e/state") return Response.json(inspectState());
   return new Response("Not found", { status: 404 });
