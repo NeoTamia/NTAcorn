@@ -20,6 +20,7 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import type { CertificateProber } from "@neotamia/ntacorn-edge-caddy";
 import type { CertificateRenewal } from "./certificates";
+import type { EdgeCertificates } from "./edge-certificates";
 import type { NodeHealthProbe } from "./health";
 import type { OperationManager } from "./operations";
 import { sseResponse, type SseMessage } from "./sse";
@@ -66,6 +67,8 @@ export interface AgentServiceDependencies {
   nodeHealth: NodeHealthProbe;
   /** notAfter of the certificate in use, which changes on renewal. */
   certificateExpiresAt(): string;
+  /** Manual certificates of the edge (lot AE, M5-L). */
+  edgeCertificates?: EdgeCertificates | undefined;
 }
 
 /** The resource reference of a request body, without the fields of other payloads. */
@@ -146,5 +149,11 @@ export function createAgentService(dependencies: AgentServiceDependencies): Agen
     probeCertificates: hosts => dependencies.prober.probe(hosts),
     createCsr: () => dependencies.renewal.createCsr(),
     installCertificate: certificatePem => dependencies.renewal.install(certificatePem),
+    ...(dependencies.edgeCertificates
+      ? {
+          installManualCertificate: dependencies.edgeCertificates.install,
+          removeManualCertificate: dependencies.edgeCertificates.remove,
+        }
+      : {}),
   };
 }

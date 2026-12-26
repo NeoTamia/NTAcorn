@@ -38,12 +38,19 @@ type Observation =
 
 /** `O=..., CN=...` of the issuer, the fields a human reads, in a stable order. */
 export function formatIssuer(issuer: PeerCertificate["issuer"] | undefined): string | undefined {
-  if (!issuer) return undefined;
-  const fields = Object.entries(issuer as unknown as Record<string, string | string[] | undefined>)
+  // A Certificate is a record of distinguished name fields, some of them repeated.
+  return issuer
+    ? formatDistinguishedName(issuer as unknown as Record<string, string | string[] | undefined>)
+    : undefined;
+}
+
+/** `CN=..., O=...` of any distinguished name record (manual certificates use it too). */
+export function formatDistinguishedName(fields: Record<string, string | string[] | undefined>): string | undefined {
+  const entries = Object.entries(fields)
     .filter((entry): entry is [string, string | string[]] => entry[1] !== undefined)
     .toSorted(([a], [b]) => fieldRank(a) - fieldRank(b) || a.localeCompare(b))
     .map(([key, value]) => `${key}=${Array.isArray(value) ? value.join("+") : value}`);
-  return fields.length > 0 ? fields.join(", ").slice(0, ISSUER_MAX_LENGTH) : undefined;
+  return entries.length > 0 ? entries.join(", ").slice(0, ISSUER_MAX_LENGTH) : undefined;
 }
 
 function fieldRank(key: string): number {

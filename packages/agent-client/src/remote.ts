@@ -403,6 +403,17 @@ export function createRemoteAgent(options: RemoteAgentOptions): RemoteAgent {
       return valid(CertificateCsrResponseSchema, data, "certificate request");
     },
 
+    // M5-L: PUT and DELETE /v1/edge/certificates/:id, the manual certificates of the node's edge.
+    async installManualCertificate(certificateId, body) {
+      await send(({ signal }) => client.v1.edge.certificates({ certificateId }).put(body, { fetch: { signal } }));
+    },
+
+    async removeManualCertificate(certificateId) {
+      await send(({ signal }) =>
+        client.v1.edge.certificates({ certificateId }).delete(undefined, { fetch: { signal } })
+      );
+    },
+
     async installCertificate(certificatePem) {
       const data = await send(({ signal }) => client.v1.certificate.put({ certificatePem }, { fetch: { signal } }));
       return valid(InstalledCertificateSchema, data, "installed certificate");

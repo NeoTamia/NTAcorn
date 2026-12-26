@@ -327,7 +327,6 @@ describe("API v1", () => {
         headers: { ...authorized, "content-type": "application/json" },
         body: "{}",
       }),
-      new Request(`http://localhost/api/v1/domains/${id}/certificate`, { headers: authorized }),
     ];
     for (const request of requests)
       // oxlint-disable-next-line no-await-in-loop -- one route after the other keeps failures readable

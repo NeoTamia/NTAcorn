@@ -459,7 +459,8 @@ one line each. Lot AF (M5 acceptance) starts once AA to AE are merged.
   (five fields or a macro, UTC), `backup_runs` allows one queued or running run per policy.
 - **Manual certificates (M5-L).** `DomainAttachment.manualCertificateRef` is
   `manualCertificateRef(certificateId)`; the agent writes `manualCertificatePaths(id)` in the edge's
-  volume (`MANUAL_CERTIFICATE_DIR`).
+  volume (`MANUAL_CERTIFICATE_DIR`). Lot AE: `Domain.manualCertificateId`, the label
+  `caddy.tls=<cert> <key>`, and the daily expiry job (`apps/api/src/certificates/expiry.ts`).
 - **Timestamps.** `lastRunAt`, `nextRunAt`, `hour` and `lastSentAt` join `API_TIMESTAMP_KEYS`.
 
 ## Deviations from the spec (Écarts avec la spec)
@@ -1018,3 +1019,56 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 165. **Ports of AC**: Compose project `ntacorn-lotac`, PostgreSQL 55610, Redis 56530, fake Apprise 18730
      and fake Pushover 18731 (`TEST_APPRISE_PORT`, `TEST_PUSHOVER_PORT`); the M1 acceptance ran with
      `ntacorn-lotac-poc` and `ntacorn-lotac-edge` (55611, 56531, API 18732, edge 18733 and 18734).
+
+### Found during lot AE (TLS)
+
+166. **Certificates reach acorn-caddy through the Docker Engine API**, not through a mount of their
+     volume in the agent: `PUT /containers/<edge>/archive` writes `<id>.crt.new` and `<id>.key.new`
+     (mode 0600, root), then a script run with `exec` swaps them in. The LocalAgent runs in the API
+     container or on a development host, so a shared mount would differ per setup; the agent already
+     holds the socket. The volume `acorn-certificates` is mounted on `MANUAL_CERTIFICATE_DIR` in
+     `compose.production.yaml` and `deploy/edge/compose.yaml` only. `deploy/agent/compose.yaml` (not
+     AE's) keeps the files in its `caddy_data` volume at the same path, which works as is; the same
+     two lines can be added there.
+167. **Hot replacement forces a Caddy reload.** Caddy reads `tls <cert> <key>` files when its
+     configuration loads, and caddy-docker-proxy pushes a configuration only when labels change. When
+     a container label already serves the certificate, the swap script posts the running
+     configuration back to Caddy's admin API inside the container (`POST /load`, `Cache-Control:
+must-revalidate`); a refused pair puts the previous files back and answers `CERTIFICATE_INVALID`.
+     Known limit: a configuration caddy-docker-proxy pushes in the milliseconds between that read and
+     that post is overwritten until the next label change.
+168. **A replacement keeps the certificate's id**, hence its files and the labels already deployed:
+     no deployment. The first upload of a domain needs one (the labels live on the application's
+     container). `toAttachment` adds `manualCertificateRef` as soon as a certificate is uploaded,
+     whatever the strategy, so the resource shows pending changes.
+169. **Removal**: `CONFIG_CONFLICT` while the domain's effective strategy is `manual`, and the agent
+     refuses while any container label names the files, because Caddy would refuse every later
+     configuration of the edge. The files reach the edge before the domain references them, for the
+     same reason. Detaching a domain deletes its certificate row (cascade) and leaves the files on the
+     edge, unreferenced.
+170. **Contract additions**: `Domain.manualCertificateId`, and both files in mode 0600 (the comment of
+     `manualCertificatePaths` said 0400 for the key). The repository's `save` takes the id of a new
+     certificate, and `certificateAlerts` joins `ProductionRepositories`.
+171. **Sent alerts in `certificate_expiry_alerts`** (migration `20261226173036`, after AC's
+     `notification_failures`), keyed by domain, `notAfter` and threshold: the job claims a threshold,
+     then emits `certificate.expiring`, which lot AC's subscriber turns into notifications (a warning,
+     a failure from J-7). The job never calls a notifier. Two passes at once (two API replicas) alert
+     once. A pass that dies between its claim and its emit loses that alert.
+172. **Thresholds**: days left rounded up; an expiry alerts under the smallest threshold not below
+     them (20 days: J-30), once per pass, so a skipped threshold never alerts late; an expired
+     certificate not yet alerted gets J-1 with `daysLeft: 0`. `auto_*` domains use the probes of
+     NTA-84 (status `valid` or `expired`) and skip Caddy's internal CA (12-hour leaves Caddy renews).
+     Caddy renews an ACME certificate when about a third of its lifetime is left, around 30 days for
+     a 90-day one and earlier for shorter ones: a J-30 alert of an `auto_*` domain can precede a
+     routine renewal, as the spec asks.
+173. **Validation** (`@neotamia/ntacorn-edge-caddy/certificates`): the chain comes from `chainPem` or
+     after the leaf in `certificatePem`; each certificate must have issued the previous one and be
+     unexpired; no trust store, so a private CA is allowed; an encrypted key is refused; only DNS
+     subjectAltNames count (no CN); the key is stored in PKCS#8. The agent checks the pair again
+     (without the host) before writing it. Agent refusals come back as `AGENT_REJECTED`; the service
+     answers their own code for `CERTIFICATE_INVALID`, `CONFIG_CONFLICT`, `EDGE_UNAVAILABLE` and
+     `NOT_IMPLEMENTED`.
+174. **Ports of AE**: Compose project `ntacorn-lotae`, PostgreSQL 55630, Redis 56550. The edge
+     integration test takes `TEST_EDGE_CONTAINER`, `TEST_EDGE_HTTP_PORT` and `TEST_EDGE_HTTPS_PORT`
+     (AE ran `acorn-caddy-lotae` on 18750 and 18751); the agent's certificate test picks free ports.
+     NTA-86 (real ACME) was not run: no public host was provided.

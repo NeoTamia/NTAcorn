@@ -1,8 +1,10 @@
 import {
   DEFAULT_TLS_STRATEGY,
   EdgeRouteSpecSchema,
+  MANUAL_CERTIFICATE_PROVIDER,
   isDirectSubdomain,
   issue,
+  manualCertificatePaths,
   pointer,
   schemaIssues,
   shortHash,
@@ -25,6 +27,8 @@ export const CLOUDFLARE_TOKEN_PLACEHOLDER = "{env.CLOUDFLARE_API_TOKEN}";
 const BCRYPT_HASH = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
 /** The user name becomes a label key segment: no dot, space or colon. */
 const BASIC_AUTH_USER = /^[A-Za-z0-9_-]{1,64}$/;
+/** The key of a manual certificate reference names files on the edge: only a certificate id. */
+const CERTIFICATE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export interface EdgeSettings {
   /** DNS provider whose module and token acorn-caddy has. */
@@ -57,7 +61,11 @@ function checkStrategies(route: EdgeRouteSpec, tls: ResolvedTlsContext, settings
     const path = pointer("domains", index, "tls");
     const strategy = strategyOf(domain, route, tls);
     if (strategy === "manual") {
-      issues.push(issue(path, "UNSUPPORTED", "manual TLS is not supported yet"));
+      const ref = domain.manualCertificateRef;
+      const refPath = pointer("domains", index, "manualCertificateRef");
+      if (!ref) issues.push(issue(refPath, "VALIDATION_ERROR", "manual TLS requires an uploaded certificate"));
+      else if (ref.provider !== MANUAL_CERTIFICATE_PROVIDER || !CERTIFICATE_ID.test(ref.key))
+        issues.push(issue(refPath, "UNSUPPORTED", "acorn-caddy only serves certificates uploaded to NTAcorn"));
       return;
     }
     if (strategy !== "auto_dns01" && strategy !== "wildcard_dns01") return;
@@ -107,6 +115,12 @@ function redirectValue(domain: DomainAttachment, route: EdgeRouteSpec, tls: Reso
   return `${scheme}://${domain.redirectTo}{uri} ${status}`;
 }
 
+/** `tls <cert> <key>`: the files the agent wrote in the edge's certificate volume (M5-L). */
+function manualTls(certificateId: string): string {
+  const paths = manualCertificatePaths(certificateId);
+  return `${paths.certificate} ${paths.key}`;
+}
+
 function buildSites(route: EdgeRouteSpec, tls: ResolvedTlsContext): Site[] {
   const upstream = `{{upstreams ${route.servicePort}}}`;
   const auth: [string, string][] = route.basicAuth
@@ -114,7 +128,8 @@ function buildSites(route: EdgeRouteSpec, tls: ResolvedTlsContext): Site[] {
     : [];
   const dns: [string, string][] = [["tls.dns", `${tls.dnsProvider} ${CLOUDFLARE_TOKEN_PLACEHOLDER}`]];
   const sites: Site[] = [];
-  const proxied = new Map<TlsStrategy, Site>();
+  // Proxied hosts share a site per strategy; manual ones per certificate, since `tls` is per site.
+  const proxied = new Map<string, Site>();
   const handles: WildcardHandle[] = [];
   let proxiedHandle: WildcardHandle | undefined;
 
@@ -132,12 +147,15 @@ function buildSites(route: EdgeRouteSpec, tls: ResolvedTlsContext): Site[] {
       continue;
     }
     const address = isPlainHttp(strategy) ? `http://${domain.host}` : domain.host;
-    const extra = strategy === "auto_dns01" ? dns : [];
+    const certificate = strategy === "manual" ? domain.manualCertificateRef?.key : undefined;
+    const extra: [string, string][] =
+      strategy === "auto_dns01" ? dns : certificate === undefined ? [] : [["tls", manualTls(certificate)]];
     if (redirect) {
       sites.push({ addresses: [address], directives: [...redirect, ...extra], shared: false });
       continue;
     }
-    const site = proxied.get(strategy);
+    const group = certificate === undefined ? strategy : `${strategy}:${certificate}`;
+    const site = proxied.get(group);
     if (site) site.addresses.push(address);
     else {
       const created: Site = {
@@ -145,7 +163,7 @@ function buildSites(route: EdgeRouteSpec, tls: ResolvedTlsContext): Site[] {
         directives: [["reverse_proxy", upstream], ...auth, ...extra],
         shared: false,
       };
-      proxied.set(strategy, created);
+      proxied.set(group, created);
       sites.push(created);
     }
   }

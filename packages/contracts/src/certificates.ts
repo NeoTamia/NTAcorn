@@ -25,7 +25,7 @@ export const manualCertificateRef = (certificateId: string): SecretRef => ({
 
 /** Folder of the manual certificates in the edge's volume, as acorn-caddy mounts it. */
 export const MANUAL_CERTIFICATE_DIR = "/data/acorn/certificates";
-/** Files of a manual certificate on the edge: the full chain, and the key (mode 0400). */
+/** Files of a manual certificate on the edge: the full chain and the key, both mode 0600. */
 export function manualCertificatePaths(certificateId: string): { certificate: string; key: string } {
   return {
     certificate: `${MANUAL_CERTIFICATE_DIR}/${certificateId}.crt`,
