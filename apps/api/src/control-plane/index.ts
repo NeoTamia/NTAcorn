@@ -45,6 +45,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
   const stopLogging = dependencies.bus ? logGitEvents(dependencies.bus, dependencies.log) : undefined;
   const previews = createPreviewService(dependencies, find, { deletion, reporting });
   const engine = createTriggerEngine(dependencies, find, { deployments, previews, reporting });
+  const notifications = createNotificationService(dependencies);
   return {
     catalog: createCatalogService(dependencies, find),
     deployments,
@@ -64,7 +65,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     // M5 (spec M5 3.2): one service per lot, answering 501 until the lot implements it.
     secrets: createSecretService(dependencies),
     observability: createObservabilityService(dependencies),
-    notifications: createNotificationService(dependencies),
+    notifications,
     backups: createBackupService(dependencies),
     certificates: createCertificateService(dependencies),
     /** Resolves once the background deletions and the GitHub reports are done (tests, shutdown). */
@@ -73,11 +74,13 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
       await reporting?.idle();
       await tasks.idle();
       await audit.idle();
+      await notifications.idle();
     },
     /** Stops following the bus (shutdown). */
     close() {
       reporting?.stop();
       stopLogging?.();
+      notifications.stop();
     },
   };
 }

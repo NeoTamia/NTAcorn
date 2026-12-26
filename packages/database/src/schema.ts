@@ -1005,6 +1005,9 @@ export const notificationChannels = pgTable(
     settings: text("settings").notNull(),
     enabled: boolean("enabled").notNull().default(true),
     lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    // Lot AC: the last send that failed for good, its retries spent, and its safe message.
+    lastFailedAt: timestamp("last_failed_at", { withTimezone: true }),
+    lastError: text("last_error"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1012,6 +1015,7 @@ export const notificationChannels = pgTable(
     uniqueIndex("notification_channels_org_name_key").on(t.orgId, t.name),
     check("notification_channels_kind_valid", sql`${t.kind} in ('apprise', 'pushover')`),
     check("notification_channels_settings_encrypted", ENCRYPTED(t.settings)),
+    check("notification_channels_last_error_length", sql`length(${t.lastError}) <= 500`),
   ]
 );
 
