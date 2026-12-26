@@ -12,6 +12,7 @@ import {
 } from "./common";
 import { HealthCheckSpecSchema, PortSchema, ResourceLimitsSpecSchema, VolumeRetentionSchema } from "./deployment-spec";
 import { BasicAuthSchema } from "./edge";
+import { validateCustomEdgeLabels } from "./edge-labels";
 import { PaasBuildSchema } from "./paas";
 
 // ResourceSpec (NTA-79): the desired configuration of a resource. An extensible discriminated union:
@@ -187,6 +188,9 @@ export function validateResourceSpec(spec: ResourceSpec): Issue[] {
     if (!spec.ports.some(entry => entry.containerPort === port && entry.protocol === "http"))
       issues.push(issue("/exposure/http/port", "VALIDATION_ERROR", "Exposed port must be a declared http port"));
   }
+  // Refused here, before any deployment, so that no label Caddy cannot load reaches the edge (M12).
+  if (isExposable(spec) && spec.exposure?.http.customLabels)
+    issues.push(...validateCustomEdgeLabels(spec.exposure.http.customLabels, ["exposure", "http", "customLabels"]));
   return issues;
 }
 

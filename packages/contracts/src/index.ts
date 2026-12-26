@@ -12,6 +12,7 @@ export * from "./config";
 export * from "./deployment-spec";
 export * from "./domain";
 export * from "./edge";
+export * from "./edge-labels";
 export * from "./errors";
 export * from "./events";
 export { isHostname } from "./formats";
