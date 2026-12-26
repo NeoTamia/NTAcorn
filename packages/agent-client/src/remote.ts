@@ -27,8 +27,6 @@ import {
   type RuntimeResourceRef,
   type RuntimeStatus,
   type StartOperationBody,
-  type TerminalChannel,
-  type TerminalOpenOptions,
 } from "@neotamia/ntacorn-contracts";
 import type { Static, TSchema } from "typebox";
 import { invalidAnswer, isUnreachable, operationError, problemError, transportError } from "./errors";
@@ -72,8 +70,6 @@ export interface RemoteAgent extends AgentClient {
   createCertificateCsr(): Promise<CertificateCsrResponse>;
   /** Renewal, step 2 (PUT /v1/certificate): the agent swaps its TLS identity. Pin the new fingerprint. */
   installCertificate(certificatePem: string): Promise<InstalledCertificate>;
-  /** Interactive exec in a container of the resource (M4-E), held by the agent. */
-  openTerminal(ref: RuntimeResourceRef, options: TerminalOpenOptions): Promise<TerminalChannel>;
 }
 
 interface OperationResults {

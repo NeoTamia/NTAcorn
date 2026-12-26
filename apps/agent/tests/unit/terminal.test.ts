@@ -21,8 +21,7 @@ function echoTerminal() {
   let closed = 0;
   const open: OpenTerminal = async () => {
     const output = createByteQueue();
-    let resolveExit: (value: { exitCode?: number }) => void = () => undefined;
-    const exited = new Promise<{ exitCode?: number }>(resolve => (resolveExit = resolve));
+    const { promise: exited, resolve: resolveExit } = Promise.withResolvers<{ exitCode?: number }>();
     const channel: TerminalChannel = {
       output,
       exited,
@@ -78,6 +77,7 @@ describe("agent terminal sessions", () => {
     const resized = await app.handle(json("POST", at(AGENT_TERMINAL_PATHS.resize), { cols: 100, rows: 30 }));
     expect(resized.status).toBe(202);
     for (const text of ["echo hi\r", "exit\r"]) {
+      // oxlint-disable-next-line no-await-in-loop -- keystrokes are sent in order
       const sent = await app.handle(
         json("POST", at(AGENT_TERMINAL_PATHS.input), { data: Buffer.from(text).toString("base64") })
       );

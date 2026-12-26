@@ -157,11 +157,12 @@ export function createTerminalSessions(options: TerminalSessionsOptions): Termin
   };
 }
 
+const refuse = async (): Promise<never> => {
+  throw new AcornError("NOT_IMPLEMENTED", "This agent opens no terminal");
+};
+
 /** Sessions of an agent that has no Docker exec (tests): every open is refused. */
 export function unavailableTerminalSessions(): TerminalSessions {
-  const refuse = async (): Promise<never> => {
-    throw new AcornError("NOT_IMPLEMENTED", "This agent opens no terminal");
-  };
   return {
     open: refuse,
     output: () => {

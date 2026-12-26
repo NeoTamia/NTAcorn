@@ -175,8 +175,7 @@ export function createDockerTerminals(options: DockerTerminalOptions): { open: O
       const output = createByteQueue();
       if (head.length > 0) output.push(head);
 
-      let resolveExit: (value: { exitCode?: number | undefined }) => void = () => undefined;
-      const exited = new Promise<{ exitCode?: number | undefined }>(resolve => (resolveExit = resolve));
+      const { promise: exited, resolve: resolveExit } = Promise.withResolvers<{ exitCode?: number | undefined }>();
       let ended = false;
       socket.on("data", (chunk: Buffer) => output.push(new Uint8Array(chunk)));
       socket.once("close", () => {

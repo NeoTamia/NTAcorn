@@ -101,8 +101,7 @@ export async function openRemoteTerminal(
   if (!response.body) throw invalidAnswer("terminal stream");
   const stream = response.body;
 
-  let resolveExit: (value: { exitCode?: number | undefined }) => void = () => undefined;
-  const exited = new Promise<{ exitCode?: number | undefined }>(resolve => (resolveExit = resolve));
+  const { promise: exited, resolve: resolveExit } = Promise.withResolvers<{ exitCode?: number | undefined }>();
   let closed = false;
 
   async function* output(): AsyncGenerator<Uint8Array> {
