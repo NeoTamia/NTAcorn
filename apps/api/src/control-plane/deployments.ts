@@ -12,7 +12,7 @@ import {
   type Resource,
 } from "@neotamia/ntacorn-contracts";
 import { errorFields } from "../logger";
-import { buildLogPath, deploymentLogSource, sseResponse } from "./logs";
+import { buildLogPath, deploymentLogSource, frozenSecretsRedaction, sseResponse } from "./logs";
 import { ensureActive, type ControlPlaneDependencies, type Lookups } from "./types";
 import { toDeployment, toDeploymentDetail } from "./views";
 
@@ -159,6 +159,7 @@ export function createDeploymentService(dependencies: ControlPlaneDependencies, 
             agent: await agentOf(resource),
             ref: { ...(await find.runtimeRef(resource)), deploymentId },
           }),
+          redaction: frozenSecretsRedaction(repositories.deploymentSecrets, deploymentId),
         },
         query
       );

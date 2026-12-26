@@ -5,7 +5,6 @@ import {
   type AgentClient,
   type Builder,
   type CertificateProbeResult,
-  type LogSink,
   type RuntimeAdapter,
   type RuntimeResourceRef,
   type TerminalChannel,
@@ -33,9 +32,11 @@ export interface LocalAgentOptions {
   logs?: LocalAgentLogs | undefined;
 }
 
-/** What the LocalAgent needs of the node logs of the control plane's host. */
+/**
+ * What the LocalAgent needs of the node logs of the control plane's host. Build lines are not
+ * written twice on this host: the control plane's build log is the local node's.
+ */
 export interface LocalAgentLogs {
-  buildSink(target: { resourceId: string; deploymentId: string; projectId: string; environmentId: string }): LogSink;
   readDeploymentLogs: NonNullable<AgentClient["readDeploymentLogs"]>;
   edgeStats: NonNullable<AgentClient["edgeStats"]>;
 }
@@ -93,17 +94,7 @@ export function createLocalAgent(
       const builder = builders?.find(request.build.type);
       if (!builder)
         throw new AcornError("UNSUPPORTED_BUILD_TYPE", `Builds of type ${request.build.type} are not supported`);
-      // M5-E: the build output also goes to the node's file log of the deployment.
-      const file = logs?.buildSink(request);
-      const log: LogSink = file
-        ? {
-            write: line => {
-              file.write(line);
-              ctx.log.write(line);
-            },
-          }
-        : ctx.log;
-      return builder.build(request, { signal: ctx.signal, log });
+      return builder.build(request, { signal: ctx.signal, log: ctx.log });
     },
     probeCertificates: hosts => probeCertificates(hosts),
   };
