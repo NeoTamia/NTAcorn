@@ -103,11 +103,12 @@ and says why:
   Chromium refuses the post to the fake GitHub. Criterion 3 records the refusal, then runs the
   manifest step in a browser context with `bypassCSP`, and its report says so (see below).
 - **Network changes.** Chromium aborts its requests with `net::ERR_NETWORK_CHANGED` whenever the
-  machine's interfaces change, which a Docker daemon does at every container start or stop (on a
-  shared workstation, other projects' too). Navigations, and the restart, deploy and terminal steps,
-  are replayed up to three times when, and only when, one of the page's requests failed that way
-  ([`tests/m4/specs/support/network.ts`](../tests/m4/specs/support/network.ts)). Each replay is a
-  `retried:` line of the criterion's report; any other failure fails the criterion at once.
+  machine's network configuration changes, which a Docker daemon causes at container starts and
+  stops (on a shared workstation, other projects' too). Navigations, and the restart, deploy and
+  terminal steps, are replayed up to five times, at once, when, and only when, one of the page's
+  requests failed that way ([`tests/m4/specs/support/network.ts`](../tests/m4/specs/support/network.ts)).
+  Each replay is a `retried:` line of the criterion's report; any other failure fails the criterion
+  at once.
 - **Token expiry.** Criterion 8 moves the expiry of a personal token into the past in PostgreSQL,
   as if its 30 days went by: no shorter expiry can be chosen in the UI.
 
@@ -135,21 +136,24 @@ A criterion that already ran leaves its state (the owner exists after criterion 
 | 6   | A viewer sees no action button, the API refuses with 403, the audit records it; a deployer limited to previews cannot deploy production | Invitations from `/users/invitations` (link shown once), accounts created from the links. The viewer sees none of 16 action buttons on 9 pages (the owner sees Deploy on the same page); deploy, restart, project creation and terminal answer 403; `/settings/audit?action=authz.denied` lists the refusals. The deployer (Deployer, "previews only") has no Deploy button on production and gets 403 there, and has Deploy on the pr-1 preview, where the API accepts it                                                                                                                                                                                                                 |
 | 7   | NTA-44: a variable changed during a deployment is pending, the running deployment is not altered                                        | A push whose build sleeps 45 s starts a deployment in the background; on the resource page the variables editor says the revision is deploying, `COLOR=green` (a resource variable, which wins over the environment's `blue`) is saved and the page says "Saved as a pending change"; the deployment ends active with `COLOR=blue`, the resource page shows "Changes pending"; Deploy from the UI then runs with `green` and the alert is gone                                                                                                                                                                                                                                             |
 | 8   | No v1 route without authentication (enumeration); tokens follow scope and expiry                                                        | Every operation of `/openapi/json` under `/api/v1`, except `/auth/*` and the routes the guard declares public, is called without credentials: all answer 401. A token limited to "read" reads projects and gets 403 on restart; a token with every right gets `TOKEN_EXPIRED` once expired; a revoked token gets 401                                                                                                                                                                                                                                                                                                                                                                       |
-| 9   | Non-regression                                                                                                                          | `bun run check`, then `bun run test:acceptance:m3`, whose criterion 9 replays M1 (its own checks and the integration tests) and M2; skipped by `--skip-checks`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 9   | Non-regression                                                                                                                          | The M1 acceptance in full (its own `bun run check` and the integration tests), then the M2 and M3 acceptances with `--skip-checks`, each report kept in the evidence; skipped by `--skip-checks`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
-Criterion 9 runs the M3 acceptance in the Compose projects `ntacorn-m4-m3*`, on ports chosen for
-lot Z, each movable with its variable: M3 PostgreSQL 55580, Redis 56500, API 18740, fake GitHub 18741,
-edge 18742 and 18743 (`acorn-caddy-m4-m3`, network `acorn-platform-m4-m3`); its M1 run PostgreSQL
-55581, Redis 56501, API 18744; its M2 run 18745 to 18752 (`acorn-caddy-m4-m3-m2`, network
-`acorn-platform-m4-m3-m2`). The variables are `M4_M3_*`, `M4_M1_*` and `M4_M2_*` with the M3 names
-(`M4_M3_API_PORT`, `M4_M2_AGENT_PORT`...).
+Criterion 9 runs each acceptance in its own Compose projects (`ntacorn-m4-m1*`, `-m2*`, `-m3*`), on
+ports chosen for lot Z, each movable with an `M4_M1_*`, `M4_M2_*` or `M4_M3_*` variable named after
+the acceptance's own (`M4_M2_AGENT_PORT` moves `M2_AGENT_PORT`):
+
+| Run | Ports                                                                                             | Edge and network                            |
+| --- | ------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| M1  | PostgreSQL 55581, Redis 56501, API 18744, edge 18753 and 18754                                    | `acorn-caddy-m4-m1`, `acorn-platform-m4-m1` |
+| M2  | PostgreSQL 18745, Redis 18746, API 18747, agent 18748, node 18749 and 18750, edge 18751 and 18752 | `acorn-caddy-m4-m2`, `acorn-platform-m4-m2` |
+| M3  | PostgreSQL 55580, Redis 56500, API 18740, fake GitHub 18741, edge 18742 and 18743                 | `acorn-caddy-m4-m3`, `acorn-platform-m4-m3` |
 
 ## Evidence
 
 With `--artifacts <dir>`, the run keeps there: `install.log` (the bootstrap token masked), one
 `criterion-<n>.md` per criterion with its verdict and evidence lines, the screenshots each criterion
 takes (`criterion-<n>-*.png`), Playwright's screenshots and traces of every test (`playwright/`), its
-HTML report (`html/`) and JSON results, and the logs of criterion 9. Without it, they live in the
+HTML report (`html/`) and JSON results, the logs and reports of criterion 9 (`criterion-9-M<n>.log`, `m<n>-report.md`). Without it, they live in the
 run's temporary directory, removed at the end unless `--keep`. Secrets (bootstrap token, join
 token, client secrets, the fake GitHub's keys) are masked in every log the run writes.
 

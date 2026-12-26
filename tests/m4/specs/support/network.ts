@@ -6,31 +6,40 @@
 import { test, type Browser, type BrowserContext, type Page, type Request } from "@playwright/test";
 
 const NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED";
-const ATTEMPTS = 3;
+const ATTEMPTS = 5;
 
 /**
- * Runs `action`, replaying it when it failed while one of the page's requests was aborted by a
- * network change. `action` must start from a known state (a navigation) and be safe to repeat.
+ * Runs `action`, replaying it when one of the page's requests was aborted by a network change: the
+ * attempt is given up as soon as that happens, rather than after the step's own timeout, since the
+ * changes come in bursts. `action` must start from a known state (a navigation) and be safe to
+ * repeat.
  */
 export async function retryOnNetworkChange<T>(page: Page, what: string, action: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
-    let changed = false;
-    const onFailed = (request: Request) => {
-      if (request.failure()?.errorText.includes(NETWORK_CHANGED)) changed = true;
-    };
-    page.on("requestfailed", onFailed);
+    let onFailed: ((request: Request) => void) | undefined;
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onFailed = (request: Request) => {
+        if (request.failure()?.errorText.includes(NETWORK_CHANGED)) reject(new Error(`${what}: ${NETWORK_CHANGED}`));
+      };
+      page.on("requestfailed", onFailed);
+    });
+    const running = action();
+    // An abandoned attempt may still fail later: that outcome is not this step's any more.
+    running.catch(() => undefined);
     try {
       // Replays are sequential by nature.
       // oxlint-disable-next-line no-await-in-loop
-      return await action();
+      return await Promise.race([running, aborted]);
     } catch (error) {
-      const aborted = changed || String(error).includes(NETWORK_CHANGED);
-      if (!aborted || attempt >= ATTEMPTS) throw error;
+      if (!String(error).includes(NETWORK_CHANGED) || attempt >= ATTEMPTS) throw error;
       test
         .info()
         .annotations.push({ type: "retry", description: `${what}: ${NETWORK_CHANGED}, attempt ${attempt + 1}` });
+      // oxlint-disable-next-line no-await-in-loop
+      await page.waitForTimeout(2000);
     } finally {
-      page.off("requestfailed", onFailed);
+      if (onFailed) page.off("requestfailed", onFailed);
+      aborted.catch(() => undefined);
     }
   }
 }

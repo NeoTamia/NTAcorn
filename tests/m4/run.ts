@@ -413,64 +413,97 @@ async function runPlaywright(): Promise<void> {
 // --- Criterion 9 ----------------------------------------------------------------------------------
 
 /**
- * Non-regression: bun run check, then the M3 acceptance, whose own criterion 9 replays M1 (with its
- * checks and the integration tests) and M2. Its Compose projects are ntacorn-m4-m3*, on ports chosen
- * for lot Z (docs/acceptance-m4.md), so that it never meets the M3 lot's own runs.
+ * Non-regression: the M1 acceptance in full (its own `bun run check` and the integration tests),
+ * then the M2 and M3 acceptances with --skip-checks, each with its report kept in the evidence. They
+ * run in the Compose projects <project>-m1*, -m2* and -m3*, on ports chosen for lot Z
+ * (docs/acceptance-m4.md), so that they never meet the M1 to M3 lots' own runs.
  */
 async function nonRegression(): Promise<void> {
-  await report.criterion(9, "Non-regression: the M1, M2 and M3 acceptances and bun run check", async evidence => {
-    if (flags["skip-checks"]) {
-      evidence.push("--skip-checks: CI runs bun run check and the M1, M2 and M3 acceptances in their own jobs");
-      return "SKIPPED";
+  await report.criterion(
+    9,
+    "Non-regression: the M1, M2 and M3 acceptances, bun run check and the integration tests",
+    async evidence => {
+      if (flags["skip-checks"]) {
+        evidence.push("--skip-checks: CI runs bun run check and the M1, M2 and M3 acceptances in their own jobs");
+        return "SKIPPED";
+      }
+      const short = PROJECT.replace(/^ntacorn-/, "");
+      const m1Caddy = `${PROJECT}-m1/acorn-caddy:local`;
+      const runs: [string, string[], Record<string, string>][] = [
+        [
+          "M1",
+          ["bun", "run", "test:acceptance", "--report", join(artifacts, "m1-report.md")],
+          {
+            POC_COMPOSE_PROJECT: `${PROJECT}-m1`,
+            POC_EDGE_COMPOSE_PROJECT: `${PROJECT}-m1-edge`,
+            POC_POSTGRES_PORT: env.M4_M1_POSTGRES_PORT ?? "55581",
+            POC_REDIS_PORT: env.M4_M1_REDIS_PORT ?? "56501",
+            POC_API_PORT: env.M4_M1_API_PORT ?? "18744",
+            ACORN_EDGE_CONTAINER: `acorn-caddy-${short}-m1`,
+            ACORN_EDGE_HTTP_PORT: env.M4_M1_EDGE_HTTP_PORT ?? "18753",
+            ACORN_EDGE_HTTPS_PORT: env.M4_M1_EDGE_HTTPS_PORT ?? "18754",
+            ACORN_PLATFORM_NETWORK: `acorn-platform-${short}-m1`,
+            ACORN_CADDY_IMAGE: m1Caddy,
+          },
+        ],
+        [
+          "M2",
+          ["bun", "run", "test:acceptance:m2", "--skip-checks", "--report", join(artifacts, "m2-report.md")],
+          {
+            M2_COMPOSE_PROJECT: `${PROJECT}-m2`,
+            M2_EDGE_COMPOSE_PROJECT: `${PROJECT}-m2-edge`,
+            M2_NODE_COMPOSE_PROJECT: `${PROJECT}-m2-node2`,
+            M2_NODE_CONTAINER: `${PROJECT}-m2-node2`,
+            M2_POSTGRES_PORT: env.M4_M2_POSTGRES_PORT ?? "18745",
+            M2_REDIS_PORT: env.M4_M2_REDIS_PORT ?? "18746",
+            M2_API_PORT: env.M4_M2_API_PORT ?? "18747",
+            M2_AGENT_PORT: env.M4_M2_AGENT_PORT ?? "18748",
+            M2_NODE_HTTP_PORT: env.M4_M2_NODE_HTTP_PORT ?? "18749",
+            M2_NODE_HTTPS_PORT: env.M4_M2_NODE_HTTPS_PORT ?? "18750",
+            M2_EDGE_HTTP_PORT: env.M4_M2_EDGE_HTTP_PORT ?? "18751",
+            M2_EDGE_HTTPS_PORT: env.M4_M2_EDGE_HTTPS_PORT ?? "18752",
+            M2_EDGE_CONTAINER: `acorn-caddy-${short}-m2`,
+            M2_PLATFORM_NETWORK: `acorn-platform-${short}-m2`,
+          },
+        ],
+        [
+          "M3",
+          ["bun", "run", "test:acceptance:m3", "--skip-checks", "--report", join(artifacts, "m3-report.md")],
+          {
+            M3_COMPOSE_PROJECT: `${PROJECT}-m3`,
+            M3_POSTGRES_PORT: env.M4_M3_POSTGRES_PORT ?? "55580",
+            M3_REDIS_PORT: env.M4_M3_REDIS_PORT ?? "56500",
+            M3_API_PORT: env.M4_M3_API_PORT ?? "18740",
+            M3_GITHUB_PORT: env.M4_M3_GITHUB_PORT ?? "18741",
+            M3_EDGE_HTTP_PORT: env.M4_M3_EDGE_HTTP_PORT ?? "18742",
+            M3_EDGE_HTTPS_PORT: env.M4_M3_EDGE_HTTPS_PORT ?? "18743",
+            M3_EDGE_CONTAINER: `acorn-caddy-${short}-m3`,
+            M3_PLATFORM_NETWORK: `acorn-platform-${short}-m3`,
+          },
+        ],
+      ];
+      const failures: string[] = [];
+      for (const [name, command, runEnv] of runs) {
+        const started = Date.now();
+        console.info(`\n[9] ${command.join(" ")}`);
+        // Sequential: they drive Turbo over the whole repository and Docker.
+        // oxlint-disable-next-line no-await-in-loop
+        const result = await exec(command, { env: runEnv });
+        // oxlint-disable-next-line no-await-in-loop
+        await writeFile(join(artifacts, `criterion-9-${name}.log`), redact(`${result.stdout}\n${result.stderr}`));
+        for (const row of lines(result.stdout).filter(line => /^\| \d /.test(line))) evidence.push(`${name} ${row}`);
+        const seconds = Math.round((Date.now() - started) / 1000);
+        if (result.code === 0) evidence.push(`${command.slice(1, 3).join(" ")}: exit 0 in ${seconds} s`);
+        else
+          failures.push(
+            `${command.slice(1, 3).join(" ")} exited ${result.code} (report ${name.toLowerCase()}-report.md)`
+          );
+      }
+      // The M1 acceptance builds its edge image under this name and leaves it.
+      await quiet(["docker", "image", "rm", m1Caddy]);
+      check(failures.length === 0, failures.join("; "));
     }
-    const m3 = `${PROJECT}-m3`;
-    const runs: [string, string[], Record<string, string>][] = [
-      ["check", ["bun", "run", "check"], {}],
-      [
-        "M3",
-        ["bun", "run", "test:acceptance:m3", "--report", join(artifacts, "m3-report.md")],
-        {
-          M3_COMPOSE_PROJECT: m3,
-          M3_POSTGRES_PORT: env.M4_M3_POSTGRES_PORT ?? "55580",
-          M3_REDIS_PORT: env.M4_M3_REDIS_PORT ?? "56500",
-          M3_API_PORT: env.M4_M3_API_PORT ?? "18740",
-          M3_GITHUB_PORT: env.M4_M3_GITHUB_PORT ?? "18741",
-          M3_EDGE_HTTP_PORT: env.M4_M3_EDGE_HTTP_PORT ?? "18742",
-          M3_EDGE_HTTPS_PORT: env.M4_M3_EDGE_HTTPS_PORT ?? "18743",
-          M3_EDGE_CONTAINER: `acorn-caddy-${PROJECT.replace(/^ntacorn-/, "")}-m3`,
-          M3_PLATFORM_NETWORK: `acorn-platform-${PROJECT.replace(/^ntacorn-/, "")}-m3`,
-          M3_M1_POSTGRES_PORT: env.M4_M1_POSTGRES_PORT ?? "55581",
-          M3_M1_REDIS_PORT: env.M4_M1_REDIS_PORT ?? "56501",
-          M3_M1_API_PORT: env.M4_M1_API_PORT ?? "18744",
-          M3_M2_POSTGRES_PORT: env.M4_M2_POSTGRES_PORT ?? "18745",
-          M3_M2_REDIS_PORT: env.M4_M2_REDIS_PORT ?? "18746",
-          M3_M2_API_PORT: env.M4_M2_API_PORT ?? "18747",
-          M3_M2_AGENT_PORT: env.M4_M2_AGENT_PORT ?? "18748",
-          M3_M2_NODE_HTTP_PORT: env.M4_M2_NODE_HTTP_PORT ?? "18749",
-          M3_M2_NODE_HTTPS_PORT: env.M4_M2_NODE_HTTPS_PORT ?? "18750",
-          M3_M2_EDGE_HTTP_PORT: env.M4_M2_EDGE_HTTP_PORT ?? "18751",
-          M3_M2_EDGE_HTTPS_PORT: env.M4_M2_EDGE_HTTPS_PORT ?? "18752",
-          M3_M2_EDGE_CONTAINER: `acorn-caddy-${PROJECT.replace(/^ntacorn-/, "")}-m3-m2`,
-          M3_M2_PLATFORM_NETWORK: `acorn-platform-${PROJECT.replace(/^ntacorn-/, "")}-m3-m2`,
-        },
-      ],
-    ];
-    for (const [name, command, runEnv] of runs) {
-      const started = Date.now();
-      console.info(`\n[9] ${command.join(" ")}`);
-      // Sequential: both drive Turbo over the whole repository, M3 also Docker.
-      // oxlint-disable-next-line no-await-in-loop
-      const result = await exec(command, { env: runEnv });
-      // oxlint-disable-next-line no-await-in-loop
-      await writeFile(join(artifacts, `criterion-9-${name}.log`), redact(`${result.stdout}\n${result.stderr}`));
-      for (const row of lines(result.stdout).filter(line => /^\| \d /.test(line))) evidence.push(`${name} ${row}`);
-      check(
-        result.code === 0,
-        `${command.slice(1).join(" ")} exited ${result.code}: ${lines(result.stdout).slice(-3).join(" | ")}`
-      );
-      evidence.push(`${command.slice(1).join(" ")}: exit 0 in ${Math.round((Date.now() - started) / 1000)} s`);
-    }
-  });
+  );
 }
 
 // --- Main -----------------------------------------------------------------------------------------
@@ -621,6 +654,10 @@ async function cleanup(): Promise<void> {
 }
 
 let setupFailed = false;
+// Interrupted (Ctrl+C, a CI cancellation): the hosts and images go all the same, unless --keep.
+if (!flags.hold)
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => void cleanup().finally(() => process.exit(130)));
 try {
   await startWorld();
   if (flags.hold) {
@@ -650,4 +687,5 @@ if (!artifacts.startsWith(scratch) || flags.keep) {
   }
   console.info(`Evidence: ${artifacts}`);
 }
+if (flags.hold) process.exit(setupFailed ? 1 : 0);
 process.exit(!setupFailed && complete && report.passed() ? 0 : 1);
