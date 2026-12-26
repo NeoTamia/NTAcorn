@@ -100,6 +100,10 @@ acceptance host:
 4. Replay criteria 2 to 8 with the CLI against `https://<api host>`, using real hostnames instead of
    `*.localhost`, and check the certificates: `curl -v https://<host>` must show a Let's Encrypt
    issuer, and `acorn domain list` the domains.
+5. Since M5, also check a manual certificate: attach a domain with `--tls manual`, upload its
+   certificate (`acorn domain certificate <resource> <host> --cert ... --key ...`), redeploy, and
+   `curl -v https://<host>` must show the uploaded issuer. Upload a renewed one: it is served without
+   a deployment, and `acorn-caddy` keeps its start time.
 
 The acceptance script does not cover this run: it relies on `ACORN_GIT_ALLOW_FILE_URLS`, which a
 production API must never set.

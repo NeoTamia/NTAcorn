@@ -180,6 +180,23 @@ secrets and the install directory. Nothing can be recovered afterwards.
 Hostnames under `.localhost` get certificates from Caddy's own CA (`tls internal`) instead of ACME,
 which is how the install test runs.
 
+## Manual certificates
+
+A domain whose TLS strategy is `manual` serves a certificate you upload instead of an ACME one:
+
+```sh
+acorn domain certificate web shop.example.com --cert shop.crt --key shop.key [--chain chain.crt]
+acorn domain certificate web shop.example.com          # what is uploaded
+acorn domain certificate web shop.example.com --remove # once the domain left the manual strategy
+```
+
+The API checks that the key matches, that the certificate covers the host (a wildcard covers one
+label), that it is valid now and that the chain is coherent, then stores the key encrypted with
+`secret_key`. The agent of the domain's server writes the pair into the `acorn-certificates` volume
+of `acorn-caddy` (mode 0600). A replacement is served at once, without restarting Caddy; the first
+certificate of a domain needs a deployment. A daily job alerts 30, 14, 7 and 1 days before any
+certificate expires (`certificate.expiring`), manual or ACME.
+
 ## Testing the installer
 
 `sh deploy/install/tests/run.sh` builds the images from `docker/Dockerfile` and `deploy/caddy`
