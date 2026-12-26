@@ -12,6 +12,9 @@ const isId = (value: string | undefined): value is string => value !== undefined
 
 /** Route parameters naming what a route acts on, most specific first, with the type they name. */
 const ID_PARAMS = [
+  // M5 (lot AC): a notification rule acts on its project, or on the organization without one.
+  ["ruleId", "NotificationRule"],
+  ["channelId", "NotificationChannel"],
   ["deploymentId", "Deployment"],
   ["domainId", "Domain"],
   ["triggerId", "Trigger"],
@@ -39,7 +42,8 @@ export function targetOf(fallbackType: string, params: Params): AuditTarget {
 }
 
 export interface SubjectLoaderDependencies {
-  repositories: Pick<Repositories, "environments" | "resources" | "domains" | "deployTriggers">;
+  repositories: Pick<Repositories, "environments" | "resources" | "domains" | "deployTriggers"> &
+    Partial<Pick<Repositories, "notificationRules">>;
   store: Pick<DeploymentStore, "get">;
 }
 
@@ -64,6 +68,10 @@ export function createSubjectLoader({ repositories, store }: SubjectLoaderDepend
 
   /** The project and environment behind the most specific id of the route. */
   async function attributes(params: Params): Promise<Pick<AuthzSubject, "project" | "environment">> {
+    if (isId(params.ruleId)) {
+      const rule = await repositories.notificationRules?.findById(params.ruleId);
+      return rule?.projectId ? { project: { id: rule.projectId } } : {};
+    }
     if (isId(params.deploymentId)) {
       const deployment = await store.get(params.deploymentId);
       return deployment ? resourceAttributes(deployment.resourceId) : {};

@@ -24,6 +24,7 @@ import {
   resourceRepo,
   resourceUnlink,
 } from "./commands/git";
+import { NOTIFICATION_COMMANDS } from "./commands/notifications";
 import { previewApprove, previewDestroy, previewList, previewPolicy } from "./commands/previews";
 import { serverAdd, serverList, serverRemove, serverShow, serverToken } from "./commands/servers";
 import { triggerAdd, triggerList, triggerRemove } from "./commands/triggers";
@@ -73,6 +74,7 @@ export const COMMANDS: readonly Command[] = [
   logs,
   rollback,
   validate,
+  ...NOTIFICATION_COMMANDS,
 ];
 
 const byName = new Map(COMMANDS.map(command => [command.name, command]));

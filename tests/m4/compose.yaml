@@ -1,0 +1,53 @@
+# Throwaway Docker hosts of the M4 acceptance (tests/m4/run.ts, spec M4 4.4), in the Compose
+# project `ntacorn-m4` reserved to lot Z (spec M4 4.5). Each host is Docker-in-Docker: a separate
+# engine with its own images, containers, networks and volumes, so the run shares nothing with the
+# machine's engine and its cleanup is `down --volumes`.
+#
+# - `host` is the server install.sh installs NTAcorn on, as root, exactly as on a fresh server
+#   (deploy/install/tests/run.sh does the same for lot Y). Its edge listens on 18680 and 18681
+#   inside the host, published on the machine's loopback only.
+# - `node2` is the second server (M2): deploy/agent/compose.yaml runs in it with the join command
+#   the UI shows. Its agent (7443) and edge (80, 443) are published on 18682, 18683 and 18684.
+# - Both reach each other over the project network; the fakes (GitHub, OIDC) run in the script
+#   on the machine's loopback and are relayed on the network's gateway (see tests/m4/fakes.ts).
+# - The repository is mounted read-only at /src (install.sh, compose files); the run's directory at
+#   /m4, read-only too: the edge's CA for node 2 and the fake GitHub's repositories, which the run
+#   copies into the host at the path their file:// clone URL names.
+name: ${M4_COMPOSE_PROJECT:-ntacorn-m4}
+
+x-dind: &dind
+  image: docker:29.10.1-dind@sha256:637dfe00c0d4978768f4037864ecf8cb35f7a7ca6125f588fda21846f324141f
+  privileged: true
+  environment:
+    # No TCP listener and no TLS material: the run reaches each engine with `docker exec` only.
+    DOCKER_TLS_CERTDIR: ""
+  command: ["dockerd", "--host=unix:///var/run/docker.sock"]
+  healthcheck:
+    test: ["CMD", "docker", "info", "--format", "{{.ServerVersion}}"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  host:
+    <<: *dind
+    hostname: acorn-host
+    ports:
+      - "127.0.0.1:${M4_EDGE_HTTP_PORT:-18680}:${M4_EDGE_HTTP_PORT:-18680}"
+      - "127.0.0.1:${M4_EDGE_HTTPS_PORT:-18681}:${M4_EDGE_HTTPS_PORT:-18681}"
+    volumes:
+      - ../..:/src:ro
+      - ${M4_RUN_DIR:?set M4_RUN_DIR}:/m4:ro
+      - /var/lib/docker
+
+  node2:
+    <<: *dind
+    hostname: node-2
+    ports:
+      - "127.0.0.1:${M4_AGENT_PORT:-18682}:7443"
+      - "127.0.0.1:${M4_NODE_HTTP_PORT:-18683}:80"
+      - "127.0.0.1:${M4_NODE_HTTPS_PORT:-18684}:443"
+    volumes:
+      - ../..:/src:ro
+      - ${M4_RUN_DIR:?set M4_RUN_DIR}:/m4:ro
+      - /var/lib/docker

@@ -103,6 +103,7 @@ export function createServerSupervisor(options: ServerSupervisorOptions): Server
     intervalMs: options.heartbeatMs,
     timeoutMs: options.heartbeatTimeoutMs,
     onOnline: cameOnline,
+    bus: options.bus,
     log,
   });
 

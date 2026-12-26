@@ -1,17 +1,20 @@
-// A throwaway MinIO for the S3 integration tests (spec M5 3.1): the image pinned by digest, the
-// S3 port (and console) published on 127.0.0.1 only, a labelled container removed by `stop()`.
+// A throwaway S3-compatible server for the integration tests (spec M5 3.1): the image pinned by
+// digest, the S3 port published on 127.0.0.1 only, a labelled container removed by `stop()`.
 // Docker is shared with other projects, so a test only ever removes the container it started.
+//
+// MinIO stopped publishing its community images (the tags are gone from Docker Hub), so this helper
+// runs Adobe S3Mock instead: it creates its buckets from an environment variable and accepts any
+// credentials. The `startMinio` name and its options stay for the lots that already use them.
 
-/** RELEASE.2025-09-07T16-13-09Z, the last community image; it ships `mc`, used to create buckets. */
-export const MINIO_IMAGE =
-  "minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e";
+/** Adobe S3Mock 5.2.3 (multi-arch index). */
+export const MINIO_IMAGE = "adobe/s3mock:5.2.3@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92";
 /** Label of every container this helper starts, valued with its run id. */
 export const MINIO_TEST_LABEL = "re.neotamia.acorn.test.minio";
 
 export interface MinioOptions {
   /** Host port of the S3 API, on 127.0.0.1. Default: a free port chosen by Docker. */
   port?: number | undefined;
-  /** Host port of the web console. Default: not published. */
+  /** Ignored: S3Mock has no console (kept for the callers written against MinIO). */
   consolePort?: number | undefined;
   /** Buckets created before `startMinio` returns. Default `["acorn-test"]`. */
   buckets?: string[] | undefined;
@@ -59,11 +62,6 @@ export async function startMinio(options: MinioOptions = {}): Promise<MinioServe
   const accessKeyId = `acorn${runId}`;
   const secretAccessKey = crypto.randomUUID().replaceAll("-", "");
   const buckets = options.buckets ?? ["acorn-test"];
-  const publish = [
-    "--publish",
-    `127.0.0.1:${options.port ?? 0}:9000`,
-    ...(options.consolePort === undefined ? [] : ["--publish", `127.0.0.1:${options.consolePort}:9001`]),
-  ];
   const run = await docker([
     "run",
     "--detach",
@@ -73,17 +71,12 @@ export async function startMinio(options: MinioOptions = {}): Promise<MinioServe
     "--label",
     `${MINIO_TEST_LABEL}=${runId}`,
     "--env",
-    `MINIO_ROOT_USER=${accessKeyId}`,
-    "--env",
-    `MINIO_ROOT_PASSWORD=${secretAccessKey}`,
-    ...publish,
+    `COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=${buckets.join(",")}`,
+    "--publish",
+    `127.0.0.1:${options.port ?? 0}:9090`,
     MINIO_IMAGE,
-    "server",
-    "/data",
-    "--console-address",
-    ":9001",
   ]);
-  if (run.code !== 0) throw new Error(`MinIO did not start: ${run.stderr}`);
+  if (run.code !== 0) throw new Error(`The S3 server did not start: ${run.stderr}`);
 
   let stopped = false;
   const stop = async () => {
@@ -94,35 +87,24 @@ export async function startMinio(options: MinioOptions = {}): Promise<MinioServe
   };
 
   try {
-    const port = await docker(["port", containerName, "9000/tcp"]);
+    const port = await docker(["port", containerName, "9090/tcp"]);
     const hostPort = /:(\d+)$/m.exec(port.stdout)?.[1];
-    if (!hostPort) throw new Error(`MinIO publishes no S3 port: ${port.stderr}`);
+    if (!hostPort) throw new Error(`The S3 server publishes no port: ${port.stderr}`);
     const endpoint = `http://127.0.0.1:${hostPort}`;
-    const deadline = Date.now() + (options.timeoutMs ?? 30_000);
+    const deadline = Date.now() + (options.timeoutMs ?? 60_000);
+    // Ready once every bucket answers a HEAD (S3Mock creates them at start).
     for (;;) {
-      const ready = await fetch(`${endpoint}/minio/health/ready`).then(
-        response => response.ok,
-        () => false
+      const statuses = await Promise.all(
+        buckets.map(bucket =>
+          fetch(`${endpoint}/${bucket}`, { method: "HEAD" }).then(
+            response => response.status,
+            () => 0
+          )
+        )
       );
-      if (ready) break;
-      if (Date.now() > deadline) throw new Error("MinIO did not become ready in time");
+      if (statuses.every(status => status === 200)) break;
+      if (Date.now() > deadline) throw new Error("The S3 server did not become ready in time");
       await Bun.sleep(250);
-    }
-    const alias = await docker([
-      "exec",
-      containerName,
-      "mc",
-      "alias",
-      "set",
-      "local",
-      "http://127.0.0.1:9000",
-      accessKeyId,
-      secretAccessKey,
-    ]);
-    if (alias.code !== 0) throw new Error(`mc alias failed: ${alias.stderr}`);
-    for (const bucket of buckets) {
-      const made = await docker(["exec", containerName, "mc", "mb", "--ignore-existing", `local/${bucket}`]);
-      if (made.code !== 0) throw new Error(`mc mb ${bucket} failed: ${made.stderr}`);
     }
     return { endpoint, accessKeyId, secretAccessKey, region: "us-east-1", buckets, containerName, stop };
   } catch (error) {

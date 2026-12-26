@@ -1,0 +1,28 @@
+# Test-only additions to deploy/agent/compose.yaml for node 2 of the M4 acceptance (tests/m4/run.ts).
+# The agent is started with the join command the UI shows, as shipped; only this is added:
+#
+# - the instance's edge serves certificates of Caddy's internal CA (*.localhost, tls internal): the
+#   agent trusts that root for its one call to the control plane (a real node sees an ACME
+#   certificate its system trusts);
+# - the control plane URL is under *.localhost, which Bun resolves to the loopback whatever
+#   /etc/hosts says: a forwarder in the agent's network namespace relays that loopback port to the
+#   instance's edge (tests/m4/forward.ts), as a DNS record would on a real network.
+services:
+  acorn-agent:
+    environment:
+      NODE_EXTRA_CA_CERTS: /m4/caddy-root.crt
+    volumes:
+      - /m4/caddy-root.crt:/m4/caddy-root.crt:ro
+
+  acorn-m4-forward:
+    image: ${ACORN_AGENT_IMAGE:?set ACORN_AGENT_IMAGE}
+    network_mode: "service:acorn-agent"
+    restart: unless-stopped
+    entrypoint: ["bun", "/m4-forward/forward.ts"]
+    command:
+      [
+        "${M4_CONTROL_PLANE_PORT:?set M4_CONTROL_PLANE_PORT}",
+        "${M4_INSTANCE_ADDRESS:?set M4_INSTANCE_ADDRESS}:${M4_CONTROL_PLANE_PORT:?set M4_CONTROL_PLANE_PORT}",
+      ]
+    volumes:
+      - /src/tests/m4/forward.ts:/m4-forward/forward.ts:ro

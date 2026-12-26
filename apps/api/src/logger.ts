@@ -57,6 +57,12 @@ interface LogFields {
   userId?: string;
   tokenId?: string;
   invitationId?: string;
+  /** Notifications (M5, lot AC): the channel id, the NTA-71 event and counts, never a message or a setting. */
+  channelId?: string;
+  notificationEvent?: string;
+  attempt?: number;
+  queued?: number;
+  suppressed?: number;
   /** Manual certificates and expiry alerts (M5-L): ids and the threshold, never a PEM. */
   domainId?: string;
   certificateId?: string;
