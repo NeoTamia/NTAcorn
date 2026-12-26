@@ -14,6 +14,7 @@ import {
   type DeliveredSecret,
   type DeploymentSecretFiles,
   type DeploymentSpec,
+  type Issue,
   type DesiredRuntimeState,
   type EmittedSecrets,
   type EdgeProvider,
@@ -92,6 +93,13 @@ export interface DockerRuntimeOptions {
    * apply and verify and to the container logs. Without it, nothing is redacted.
    */
   redactor?: ((values: readonly string[]) => LineRedactor) | undefined;
+  /**
+   * NTA-119: checks the edge labels of a service with custom labels against the edge's Caddy
+   * (`createCaddyLabelCheck` of @neotamia/ntacorn-edge-caddy/labels-check) before Compose starts
+   * it, so that a label Caddy cannot load never freezes the edge of every tenant. Without it,
+   * custom labels are only checked by the label generator.
+   */
+  edgeLabelCheck?: ((labels: Readonly<Record<string, string>>) => Promise<Issue[]>) | undefined;
 }
 
 export interface LineRedactor {
@@ -395,6 +403,20 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         const inherited = foreignEdgeLabels(image?.Config?.Labels, {});
         if (inherited.length > 0) throw edgeLabelConflict(key, inherited);
       }
+      if (options.edgeLabelCheck)
+        for (const service of spec.services) {
+          if (Object.keys(service.edge?.customLabels ?? {}).length === 0) continue;
+          const labels = Object.fromEntries(
+            Object.entries(file.services[service.key]?.labels ?? {}).filter(([key]) => EDGE_LABEL.test(key))
+          );
+          const issues = await options.edgeLabelCheck(labels);
+          if (issues.length > 0)
+            throw new AcornError(
+              "EDGE_LABEL_CONFLICT",
+              `The custom labels of ${service.key} cannot be loaded: ${issues[0]?.message ?? "refused by the edge"}`,
+              { service: service.key }
+            );
+        }
       if (ctx.signal.aborted) throw ctx.signal.reason;
       step(ctx, "compose", `Starting ${project}`);
       await compose.up({

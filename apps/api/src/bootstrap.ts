@@ -35,6 +35,7 @@ import {
 } from "@neotamia/ntacorn-core";
 import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
 import { createManualCertificateInstaller } from "@neotamia/ntacorn-edge-caddy/certificates";
+import { createCaddyLabelCheck } from "@neotamia/ntacorn-edge-caddy/labels-check";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime, createDockerTerminals } from "@neotamia/ntacorn-runtime-docker";
 import type { NodeLogs } from "@neotamia/ntacorn-logs";
@@ -208,6 +209,11 @@ export function bootstrap(options: PlatformOptions): Platform {
       // M5-A and M5-D: the LocalAgent writes secret files to this host's tmpfs, like an agent.
       secretFiles: createSecretFileStore({ root: options.secretsDir }),
       redactor: createRedactor,
+      // NTA-119: custom edge labels go through the edge's `caddy validate` before Compose.
+      edgeLabelCheck: createCaddyLabelCheck({
+        socketPath: options.dockerSocket,
+        edgeContainer: edges.get("caddy").containerName,
+      }),
     }),
     edgeContainer: edges.get("caddy").containerName,
     dockerSocket: options.dockerSocket,

@@ -66,6 +66,14 @@ Values hold `{{upstreams}}` and bcrypt hashes with `$`: the Compose serializer m
   - keys outside `caddy` and `caddy_N` (`VALIDATION_ERROR`).
 - **Any other caddy key belongs to the user**: it is added, or replaces the generated value.
   `explainLabels` traces it as `user` or `user-override`; generated labels are `generated`.
+- **Checked by the edge before the deployment starts** (NTA-119): caddy-docker-proxy drops a site
+  block that does not adapt (an unknown directive only loses its own site), but a block that adapts
+  and fails when Caddy provisions it (a bad `path_regexp`, an invalid IP range...) makes Caddy refuse
+  the whole merged configuration, so no route of any tenant changes until the label goes (checked
+  with caddy-docker-proxy 2.13.1). `createCaddyLabelCheck` (`./labels-check`) renders a service's
+  labels as caddy-docker-proxy does and runs `caddy validate` inside the edge container; the Docker
+  runtime calls it for every service with custom labels before Compose (`edgeLabelCheck`) and
+  answers `EDGE_LABEL_CONFLICT` with Caddy's error.
 
 ## Wildcard spike (`wildcard_dns01`)
 

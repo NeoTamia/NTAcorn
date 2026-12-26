@@ -12,6 +12,7 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { testIds, type TestIds } from "@neotamia/ntacorn-test-utils";
 import { createCaddyEdge, type CaddyEdge } from "@/index";
+import { createCaddyLabelCheck } from "@/labels-check";
 import { labelInput } from "../fixtures";
 import { curl, docker, dockerAvailable, labelArgs, removeInstance, scratchDirectory, waitFor } from "./docker";
 
@@ -223,6 +224,19 @@ describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () =
     );
     expect(redirect.location).toBe(`https://${app}/`);
   }, 180_000);
+
+  test("the edge's caddy validate refuses custom labels Caddy cannot load (NTA-119)", async () => {
+    // A regexp that adapts but fails when Caddy provisions it: caddy-docker-proxy would send it and
+    // Caddy would refuse the whole merged configuration, every tenant's routes included.
+    const check = createCaddyLabelCheck({ edgeContainer: caddyName });
+    const route = (customLabels: Record<string, string>) =>
+      routeLabels(edge, { domains: [{ host: host("checked"), origin: "custom" }], customLabels }).labels;
+    expect(await check(route({ "caddy.header.X-Frame-Options": "DENY" }))).toEqual([]);
+    const refused = await check(route({ "caddy.@bad.path_regexp": "(", "caddy.respond": "@bad 403" }));
+    expect(refused.map(entry => entry.code)).toEqual(["EDGE_LABEL_CONFLICT"]);
+    expect(refused[0]?.message).toContain("path_regexp");
+    expect(refused[0]?.message).not.toContain("/tmp/");
+  }, 60_000);
 
   test("wildcard_dns01 tenants whose hosts share a short hash keep their own handle (NTA-117)", async () => {
     // Two hosts of the zone with the same 32-bit FNV-1a hash, the matcher names before NTA-117:

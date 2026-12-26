@@ -5,6 +5,7 @@ import { createDockerfileBuilder } from "@neotamia/ntacorn-build-dockerfile";
 import { createImageBuilder } from "@neotamia/ntacorn-build-image";
 import type { Builder, RuntimeAdapter } from "@neotamia/ntacorn-contracts";
 import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
+import { createCaddyLabelCheck } from "@neotamia/ntacorn-edge-caddy/labels-check";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
 import { inspectCertificate, serveMtls, serverTlsOptions, type MtlsServer } from "@neotamia/ntacorn-transport-mtls";
@@ -95,6 +96,8 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
         stateDir: env.stateDir,
         secretFiles: secrets.files,
         redactor: secrets.redactor,
+        // NTA-119: custom edge labels go through the edge's `caddy validate` before Compose.
+        edgeLabelCheck: createCaddyLabelCheck({ socketPath: env.dockerSocket, edgeContainer: env.edgeContainer }),
       }),
     settings: options.logs,
     edgeContainer: env.edgeContainer,
