@@ -371,7 +371,7 @@ async function startPlatform(): Promise<void> {
   }
   console.info(`Starting ${EDGE_CONTAINER} on ${PLATFORM_NETWORK} (deploy/edge/compose.yaml, project ${EDGE_PROJECT})`);
   edgeStarted = true;
-  await edgeCompose(["up", "-d", "--no-build", "--pull", "never", "--wait"]);
+  await edgeCompose(["up", "-d", "--no-build", "--pull", "missing", "--wait"]);
 
   console.info(`Starting the fake GitHub on 127.0.0.1:${GITHUB_PORT} with ${REPOSITORY}`);
   github = await startGitHub(Number(GITHUB_PORT));

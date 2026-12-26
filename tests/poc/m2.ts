@@ -389,7 +389,7 @@ async function startPlatform(): Promise<void> {
   });
   console.info(`Starting ${EDGE_CONTAINER} on ${PLATFORM_NETWORK} (deploy/edge/compose.yaml, project ${EDGE_PROJECT})`);
   edgeStarted = true;
-  await edgeCompose(["up", "-d", "--no-build", "--pull", "never", "--wait"]);
+  await edgeCompose(["up", "-d", "--no-build", "--pull", "missing", "--wait"]);
 
   console.info(`Starting node 2 in Docker-in-Docker (Compose project ${NODE_PROJECT})`);
   nodeStarted = true;
@@ -649,7 +649,7 @@ async function criteria(): Promise<void> {
         "sh",
         joinTokenFile
       );
-      await agentCompose(["up", "-d", "--no-build", "--pull", "never"], {
+      await agentCompose(["up", "-d", "--no-build", "--pull", "missing"], {
         ACORN_CONTROL_PLANE_URL: `http://${gateway}:${API_PORT}`,
         // The lab API listens on plain HTTP behind the Docker gateway.
         ACORN_ALLOW_HTTP_CONTROL_PLANE: "true",
