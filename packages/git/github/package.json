@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-git-github",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "GitHub App integration: manifest flow, App JWT, installation tokens, webhooks, CI state and the Deployments API.",
   "type": "module",
