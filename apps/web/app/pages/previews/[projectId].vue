@@ -50,6 +50,15 @@
     ...permanent.value.map(environment => ({ value: environment.id, label: environment.name })),
   ]);
   const sorted = computed(() => (previews.data.value?.items ?? []).toSorted((a, b) => b.pullRequest - a.pullRequest));
+  /** The environment previews copy (M3-F): the policy's, else staging, else production. */
+  const template = computed(() => {
+    const chosen = policy.data.value?.templateEnvironmentId;
+    if (chosen) return permanent.value.find(environment => environment.id === chosen);
+    return (
+      permanent.value.find(environment => environment.slug === "staging") ??
+      permanent.value.find(environment => environment.slug === "production")
+    );
+  });
 
   // The edit form mirrors the policy; PUT replaces it as a whole.
   const editing = ref(false);
@@ -211,6 +220,8 @@
           </div>
         </dl>
       </AppPanel>
+
+      <OpsPreviewSeed :project-id="projectId" :template="template" :can-edit="canEdit" />
 
       <AppPanel title="Previews">
         <AppListSkeleton v-if="previews.loading.value" :rows="2" />

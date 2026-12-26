@@ -40,6 +40,11 @@ export const ids = {
   branchTrigger: "0194f5a0-0000-7000-8000-000000000045",
   tagTrigger: "0194f5a0-0000-7000-8000-000000000046",
   preview12: "0194f5a0-0000-7000-8000-000000000047",
+  // NTA-104: the postgres database a test adds (POST /__e2e/database), its backup policy and run.
+  database: "0194f5a0-0000-7000-8000-000000000081",
+  backupDestination: "0194f5a0-0000-7000-8000-000000000082",
+  backupPolicy: "0194f5a0-0000-7000-8000-000000000083",
+  backupRun: "0194f5a0-0000-7000-8000-000000000084",
 } as const;
 
 export const project: Project = {

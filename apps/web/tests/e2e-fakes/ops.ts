@@ -1,7 +1,8 @@
 // In-memory fakes of the operations services (lot X) for the browser tests: servers, the GitHub
 // App and its manifest flow, repository links, triggers, previews, users, invitations, API tokens,
-// instance settings, the audit log, deploy and restart, and the terminal (the API's real terminal
-// service over an echoing agent). State is reset by POST /__e2e/reset before each test.
+// instance settings, the audit log, deploy and restart, the terminal (the API's real terminal service
+// over an echoing agent), and the backups of the database a test adds with the preview seed
+// (NTA-104). State is reset by POST /__e2e/reset before each test.
 import {
   AcornError,
   DEFAULT_INSTANCE_DEFAULTS,
@@ -9,6 +10,9 @@ import {
   LOCAL_SERVER_ID,
   type ApiToken,
   type AuditEvent,
+  type BackupDestinationConfig,
+  type BackupPolicy,
+  type BackupRun,
   type CreateApiToken,
   type CreateDeployTrigger,
   type CreateInvitation,
@@ -24,8 +28,10 @@ import {
   type PutPreviewPolicy,
   type PutProjectRoles,
   type PutRepositoryLink,
+  type PutSeedPolicy,
   type RepositoryLink,
   type Resource,
+  type SeedPolicy,
   type Server,
   type TerminalChannel,
   type UpdateDeployTrigger,
@@ -135,6 +141,41 @@ const fixtureSettings: InstanceSettingsView = {
   updatedAt: at("2026-12-25T08:00:00Z"),
 };
 
+const fixtureDestination: BackupDestinationConfig = {
+  id: ids.backupDestination,
+  orgId: DEFAULT_ORGANIZATION_ID,
+  kind: "s3",
+  name: "offsite",
+  location: "s3://acorn-backups/",
+  createdAt: at("2026-12-26T09:00:00Z"),
+  updatedAt: at("2026-12-26T09:00:00Z"),
+};
+const fixtureBackupPolicy: BackupPolicy = {
+  id: ids.backupPolicy,
+  resourceId: ids.database,
+  source: { kind: "postgres" },
+  destinationId: ids.backupDestination,
+  schedule: "0 3 * * *",
+  retention: { count: 7 },
+  encrypt: false,
+  preDeploy: false,
+  enabled: true,
+  createdAt: at("2026-12-26T09:00:00Z"),
+  updatedAt: at("2026-12-26T09:00:00Z"),
+};
+const fixtureBackupRun: BackupRun = {
+  id: ids.backupRun,
+  policyId: ids.backupPolicy,
+  resourceId: ids.database,
+  status: "succeeded",
+  trigger: "schedule",
+  key: `${ids.database}/${ids.backupPolicy}/${ids.backupRun}.dump`,
+  sizeBytes: 4_200_000,
+  durationMs: 3100,
+  encrypted: false,
+  createdAt: at("2026-12-26T03:00:00Z"),
+};
+
 function initialState() {
   return {
     servers: clone(fixtureServers),
@@ -150,6 +191,7 @@ function initialState() {
     settings: clone(fixtureSettings),
     deployments: 0,
     restarts: [] as string[],
+    seed: undefined as SeedPolicy | undefined,
   };
 }
 let state = initialState();
@@ -258,6 +300,34 @@ const terminal = createTerminalService(
 /** The services of the operations views, merged over the read fakes of api.ts. */
 export function opsControlPlane(apiOrigin: string) {
   return {
+    backups: {
+      destinations: async () => ({ items: [fixtureDestination] }),
+      policies: async (resourceId: string) => ({
+        items: resourceId === ids.database ? [fixtureBackupPolicy] : [],
+      }),
+      runs: async (policyId: string) => ({ items: policyId === ids.backupPolicy ? [fixtureBackupRun] : [] }),
+      async seedPolicy(projectId: string) {
+        if (projectId !== ids.project || !state.seed)
+          throw new AcornError("NOT_FOUND", "The preview policy has no seed");
+        return state.seed;
+      },
+      async putSeedPolicy(_principal: unknown, projectId: string, input: PutSeedPolicy) {
+        const now = new Date();
+        state.seed = {
+          projectId,
+          resourceSlug: input.resourceSlug,
+          source: input.source,
+          enabled: input.enabled ?? true,
+          createdAt: state.seed?.createdAt ?? now,
+          updatedAt: now,
+        };
+        return state.seed;
+      },
+      async removeSeedPolicy() {
+        state.seed = undefined;
+        return ACCEPTED;
+      },
+    },
     catalog: {
       instance: async () => state.settings,
       async updateInstance(input: UpdateInstanceSettings) {

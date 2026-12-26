@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { ids } from "../fixtures/api";
 import { resetOpsAround, shot, signIn } from "./ops-helpers";
+import { apiBaseURL } from "./session";
+import { E2E_TOKEN } from "./token";
 
 // Previews (lot X): the projects at a glance, then a project's policy edited, a fork approved and a
-// preview destroyed.
+// preview destroyed, and the seed of the preview databases (NTA-104).
 
 resetOpsAround();
 
@@ -55,4 +57,58 @@ test("edits the policy, approves a fork and destroys a preview", async ({ page }
     .click();
   await expect(previews.filter({ hasText: "PR #12" })).toContainText("deleting");
   await shot(page, testInfo, "previews-list");
+});
+
+test("seeds the preview databases from a snapshot, then from a backup, then stops (NTA-104)", async ({
+  page,
+  request,
+}, testInfo) => {
+  await request.post(`${apiBaseURL}/__e2e/database`);
+  const storedSeed = async () =>
+    request.get(`${apiBaseURL}/api/v1/projects/${ids.project}/preview-policy/seed`, {
+      headers: { authorization: `Bearer ${E2E_TOKEN}` },
+    });
+  await signIn(page);
+  await page.goto(`/previews/${ids.project}`);
+  await expect(page.getByText("Previews start with an empty database")).toBeVisible();
+
+  // A dump of production's database, the template of the previews.
+  await page.getByRole("button", { name: "Seed previews" }).click();
+  const dialog = page.getByRole("dialog", { name: "Preview seed" });
+  await expect(dialog.getByLabel("Database")).toHaveValue("db");
+  await expect(dialog.getByLabel("Seed from")).toHaveValue("prod-snapshot");
+  await dialog.getByRole("button", { name: "Save seed" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const seed = page.getByRole("definition");
+  await expect(seed.filter({ hasText: "A dump of the template's database" })).toBeVisible();
+  expect(await (await storedSeed()).json()).toMatchObject({
+    resourceSlug: "db",
+    source: { kind: "prod-snapshot" },
+    enabled: true,
+  });
+
+  // Then a given backup of its policy.
+  await page.getByRole("button", { name: "Edit seed" }).click();
+  await dialog.getByLabel("Seed from").selectOption("s3");
+  await expect(dialog.getByLabel("Backup policy")).toHaveValue(ids.backupPolicy);
+  await expect(dialog.getByLabel("Backup policy").locator("option:checked")).toHaveText(
+    "Dump to offsite, 0 3 * * * UTC"
+  );
+  await dialog.getByLabel("Backup", { exact: true }).selectOption(ids.backupRun);
+  await shot(page, testInfo, "preview-seed-dialog");
+  await dialog.getByRole("button", { name: "Save seed" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(seed.filter({ hasText: "The backup of" })).toBeVisible();
+  expect(await (await storedSeed()).json()).toMatchObject({
+    source: { kind: "s3", policyId: ids.backupPolicy, runId: ids.backupRun },
+  });
+  await shot(page, testInfo, "preview-seed");
+
+  await page.getByRole("button", { name: "Remove seed" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Stop seeding previews?" })
+    .getByRole("button", { name: "Remove seed" })
+    .click();
+  await expect(page.getByText("Previews start with an empty database")).toBeVisible();
+  expect((await storedSeed()).status()).toBe(404);
 });

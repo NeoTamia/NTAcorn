@@ -1227,6 +1227,10 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      destinations through the web UI or the API. Web: `/settings/backups` (destinations) and the
      Backups tab of a resource (policies, run now, history with size, duration and error, restore).
      The seed policy has no page yet (API only).
+     **Resolved (NTA-104)**: the CLI manages databases, destinations, policies and the seed
+     (`acorn resource create --type database`, `acorn backup destination|policy ...`,
+     `acorn preview seed show|set|remove`), and the project's previews page has a Database seed
+     panel (see 203).
 197. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,types,index}.ts`,
      `apps/api/src/{env,index,logger}.ts`, `apps/api/src/agent/local.ts`, `apps/agent/src/{bootstrap.ts,operations/*}`,
      `packages/agent-client/src/remote.ts`, `apps/api/src/secrets/builtin.ts` (lot AA, see 189), the API test harness, the
@@ -1262,3 +1266,17 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      `useCan("terminal", ...)` on the resource with its environment's attributes, and not while the
      resource is being deleted, as the palette does. Resolves item 9 of the M4 acceptance's open
      points.
+203. **NTA-104 choices.** `acorn resource create --type database` takes `--engine postgres` (the only
+     engine NTAcorn runs) and `--version`, by default the newest major of `POSTGRES_IMAGES`; the
+     pipeline gives the database its `data` volume, so `--volume`, `--port` and the sources are
+     refused. An S3 destination's secret key is read from `--secret-key-file`, its access key id is
+     an argument; `destination update` replaces the settings as a whole, of the same kind, or only
+     renames. `backup policy add` dumps a postgres database by default and needs `--volume` for any
+     other resource; the schedule (`0 3 * * *`) and the retention (7 runs) default to what the web UI
+     proposes, and `policy update` keeps the retention bound it is not given. `preview seed set`
+     names its source `--from snapshot|backup` (the contract's `prod-snapshot` and `s3`) and keeps
+     the fields it is not given. The web panel (`components/ops/PreviewSeed.vue`, on
+     `/previews/:projectId`) offers the template environment's postgres databases and, for a
+     backup, the policies that dump the chosen one and their succeeded runs (the latest by default);
+     a snapshot source chosen from the CLI keeps its `resourceId`. The e2e fakes gain a backups
+     service and `POST /__e2e/database`. Resolves item 2 of the M5 acceptance's open points.
