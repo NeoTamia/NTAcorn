@@ -91,7 +91,7 @@ const supervisor = createServerSupervisor({
   heartbeatMs: env.heartbeatMs,
   log,
 });
-// M5-L (lot AE): daily certificate expiry alerts, on the bus until the notifications of lot AC are wired.
+// M5-L (lot AE): daily certificate expiry alerts, as `certificate.expiring` on the bus for lot AC's notifications.
 const certificateExpiry = createCertificateExpiryJob({ repositories, bus: platform.bus, log });
 
 // Redis dispatches deployment ids (Q2). Without it the API still serves the catalog, but refuses

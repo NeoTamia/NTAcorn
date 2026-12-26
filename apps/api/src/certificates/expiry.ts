@@ -2,8 +2,6 @@ import {
   CERTIFICATE_EXPIRY_ALERT_DAYS,
   resolveTlsStrategy,
   type AcornEvents,
-  type Notification,
-  type Notifier,
   type TlsDefaults,
   type TlsStrategy,
 } from "@neotamia/ntacorn-contracts";
@@ -14,12 +12,10 @@ import { errorFields, log as defaultLog, type Logger } from "../logger";
 // Daily expiry alerts (lot AE, M5-L): at 30, 14, 7 and 1 days before `notAfter`
 // (CERTIFICATE_EXPIRY_ALERT_DAYS), for the uploaded certificate of a `manual` domain and for what
 // the probes of NTA-84 saw on an `auto_*` one. Each threshold of a certificate alerts once: the job
-// claims it in `certificate_expiry_alerts` before sending, and releases it when sending fails, so
-// the next run tries again. A renewed certificate has another notAfter, hence fresh thresholds.
-//
-// Each alert is the bus event `certificate.expiring` and, when given, a Notification for the
-// `notifier`: the notifications of lot AC. Until AC merges, tests give `createFakeNotifier`. Wire
-// either AC's dispatcher here or AC's subscriber of `certificate.expiring`, not both.
+// claims it in `certificate_expiry_alerts`, then emits the bus event `certificate.expiring`. The
+// notifications of lot AC follow that event (apps/api/src/notifications/subscriber.ts): rules,
+// channels, retries and the burst guard are theirs. A renewed certificate has another notAfter,
+// hence fresh thresholds.
 
 const DAY_MS = 86_400_000;
 /** Caddy's internal CA (`tls internal`, *.localhost) issues 12-hour leaves it renews itself. */
@@ -58,43 +54,10 @@ export interface CertificateExpiryAlert {
   payload: AcornEvents["certificate.expiring"];
 }
 
-/** What a notifier sends for an alert (M5-H): one dedup key per domain, certificate and threshold. */
-export function expiryNotification(alert: CertificateExpiryAlert, now: Date): Notification {
-  const { payload, thresholdDays } = alert;
-  const date = payload.notAfter.slice(0, 10);
-  const title =
-    payload.daysLeft === 0
-      ? `The certificate of ${payload.host} has expired`
-      : `The certificate of ${payload.host} expires in ${payload.daysLeft} day${payload.daysLeft === 1 ? "" : "s"}`;
-  const advice =
-    payload.strategy === "manual"
-      ? "Upload a renewed certificate with `acorn domain certificate` or in the domain's page."
-      : "Caddy renews it on its own: check the domain's DNS and the edge's logs if it does not.";
-  return {
-    event: "certificate.expiring",
-    title: title.slice(0, 250),
-    body: `The ${payload.strategy} certificate of ${payload.host} ends on ${date} (${thresholdDays}-day alert). ${advice}`,
-    severity: thresholdDays <= 7 ? "failure" : "warning",
-    dedupKey: `certificate.expiring:${alert.domainId}:${payload.notAfter}:${thresholdDays}`,
-    at: now.toISOString(),
-    data: {
-      projectId: payload.projectId,
-      environmentId: payload.environmentId,
-      resourceId: payload.resourceId,
-      host: payload.host,
-      strategy: payload.strategy,
-      notAfter: payload.notAfter,
-      daysLeft: payload.daysLeft,
-      thresholdDays,
-    },
-  };
-}
-
 export interface CertificateExpiryJobOptions {
   repositories: Pick<Repositories, "certificateAlerts" | "environments" | "projects" | "instance">;
-  bus?: EventBus | undefined;
-  /** The notifications of lot AC (M5-H); `createFakeNotifier` until AC merges. */
-  notifier?: Pick<Notifier, "send"> | undefined;
+  /** Lot AC's subscriber turns `certificate.expiring` into notifications. */
+  bus: EventBus;
   /** Default daily. */
   intervalMs?: number | undefined;
   now?: () => Date;
@@ -110,7 +73,7 @@ export interface CertificateExpiryJob {
 }
 
 export function createCertificateExpiryJob(options: CertificateExpiryJobOptions): CertificateExpiryJob {
-  const { repositories, bus, notifier } = options;
+  const { repositories, bus } = options;
   const log = options.log ?? defaultLog;
   const now = options.now ?? (() => new Date());
   const horizonDays = Math.max(...CERTIFICATE_EXPIRY_ALERT_DAYS) + 1;
@@ -135,21 +98,13 @@ export function createCertificateExpiryJob(options: CertificateExpiryJobOptions)
     };
   }
 
-  async function alert(entry: CertificateExpiryAlert, notAfter: Date, at: Date): Promise<boolean> {
+  /** Claims the threshold, then emits: a second pass, or another API replica, finds it claimed. */
+  async function alert(entry: CertificateExpiryAlert, notAfter: Date): Promise<boolean> {
     if (!(await repositories.certificateAlerts.claim(entry.domainId, notAfter, entry.thresholdDays))) return false;
-    try {
-      await bus?.emit("certificate.expiring", entry.payload);
-      await notifier?.send(expiryNotification(entry, at));
-      return true;
-    } catch (error) {
-      await repositories.certificateAlerts.release(entry.domainId, notAfter, entry.thresholdDays);
-      log("warn", "certificate.expiry_alert_failed", {
-        domainId: entry.domainId,
-        thresholdDays: entry.thresholdDays,
-        ...errorFields(error),
-      });
-      return false;
-    }
+    // The bus never throws: a failing subscriber reports to the bus's own error handler.
+    await bus.emit("certificate.expiring", entry.payload);
+    log("info", "certificate.expiry_alerted", { domainId: entry.domainId, thresholdDays: entry.thresholdDays });
+    return true;
   }
 
   async function run(): Promise<CertificateExpiryAlert[]> {
@@ -181,7 +136,7 @@ export function createCertificateExpiryJob(options: CertificateExpiryJobOptions)
         },
       };
       // oxlint-disable-next-line no-await-in-loop
-      if (await alert(entry, notAfter, at)) sent.push(entry);
+      if (await alert(entry, notAfter)) sent.push(entry);
     }
     log("info", "certificate.expiry_checked", { hosts: candidates.length, count: sent.length });
     return sent;

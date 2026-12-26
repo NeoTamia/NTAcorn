@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CERTIFICATE_EXPIRY_ALERT_DAYS } from "@neotamia/ntacorn-contracts";
-import { daysLeft, expiryNotification, expiryThreshold } from "@/certificates/expiry";
+import { daysLeft, expiryThreshold } from "@/certificates/expiry";
 
 // Thresholds of the daily expiry alerts (M5-L): J-30, J-14, J-7 and J-1.
 
@@ -28,36 +28,5 @@ describe("expiry thresholds", () => {
     expect(expiryThreshold(2)).toBe(7);
     expect(expiryThreshold(1)).toBe(1);
     expect(expiryThreshold(0)).toBe(1);
-  });
-
-  test("a notification per domain, certificate and threshold, failure from J-7", () => {
-    const alert = (thresholdDays: number, days: number) => ({
-      domainId: "0194f0a0-0000-7000-8000-000000000001",
-      thresholdDays,
-      payload: {
-        projectId: "0194f0a0-0000-7000-8000-000000000002",
-        environmentId: "0194f0a0-0000-7000-8000-000000000003",
-        resourceId: "0194f0a0-0000-7000-8000-000000000004",
-        host: "shop.example.com",
-        origin: "custom" as const,
-        strategy: "manual" as const,
-        notAfter: inDays(days).toISOString(),
-        daysLeft: days,
-      },
-    });
-    const early = expiryNotification(alert(30, 20), now);
-    expect(early).toMatchObject({
-      event: "certificate.expiring",
-      title: "The certificate of shop.example.com expires in 20 days",
-      severity: "warning",
-      dedupKey: `certificate.expiring:0194f0a0-0000-7000-8000-000000000001:${inDays(20).toISOString()}:30`,
-      at: now.toISOString(),
-    });
-    expect(early.body).toContain("acorn domain certificate");
-    expect(expiryNotification(alert(1, 1), now)).toMatchObject({
-      title: "The certificate of shop.example.com expires in 1 day",
-      severity: "failure",
-    });
-    expect(expiryNotification(alert(1, 0), now).title).toBe("The certificate of shop.example.com has expired");
   });
 });

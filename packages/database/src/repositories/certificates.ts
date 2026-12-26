@@ -63,8 +63,6 @@ export interface CertificateAlertRepository {
   candidates(date: Date): Promise<CertificateExpiryCandidate[]>;
   /** Records the alert of a threshold; false when it was already sent (or is being sent). */
   claim(domainId: string, notAfter: Date, thresholdDays: number): Promise<boolean>;
-  /** Drops a claim whose alert could not be sent, so that the next run sends it. */
-  release(domainId: string, notAfter: Date, thresholdDays: number): Promise<void>;
 }
 
 type CertificateRow = typeof manualCertificates.$inferSelect;
@@ -173,13 +171,6 @@ export function createManualCertificateRepository(
   };
 }
 
-const alertKey = (domainId: string, notAfter: Date, thresholdDays: number) =>
-  and(
-    eq(certificateExpiryAlerts.domainId, domainId),
-    eq(certificateExpiryAlerts.notAfter, notAfter),
-    eq(certificateExpiryAlerts.thresholdDays, thresholdDays)
-  );
-
 export function createCertificateAlertRepository(db: Database): CertificateAlertRepository {
   return {
     async candidates(date) {
@@ -241,9 +232,6 @@ export function createCertificateAlertRepository(db: Database): CertificateAlert
         .onConflictDoNothing()
         .returning({ domainId: certificateExpiryAlerts.domainId });
       return inserted.length > 0;
-    },
-    async release(domainId, notAfter, thresholdDays) {
-      await db.delete(certificateExpiryAlerts).where(alertKey(domainId, notAfter, thresholdDays));
     },
   };
 }

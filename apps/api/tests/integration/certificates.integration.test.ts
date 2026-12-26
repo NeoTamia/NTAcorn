@@ -2,29 +2,41 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RedisClient } from "bun";
 import { manualCertificateRef, type AgentManualCertificateBody } from "@neotamia/ntacorn-contracts";
-import { createFakeNotifier } from "@neotamia/ntacorn-test-utils";
+import { createFakeApprise, type FakeApprise } from "@neotamia/ntacorn-test-utils/services";
 import { createCsr, createOpensslCertificateAuthority } from "@neotamia/ntacorn-transport-mtls";
 import { createCertificateExpiryJob } from "@/certificates/expiry";
-import { WHOAMI, createHarness, seed, slug, type Harness } from "./harness";
+import { createRedisNotificationTransport, type RedisNotificationTransport } from "@/notifications/queue";
+import { createNotificationWorker, type NotificationWorker } from "@/notifications/worker";
+import { WHOAMI, createHarness, redisUrl, seed, slug, until, type Harness } from "./harness";
 
 // Manual certificates through API v1 (lot AE, M5-L) on PostgreSQL: upload with validation, delivery
-// to the agent of the domain's server, replacement, removal, and the daily expiry alerts sent once
-// per threshold through the notifier of lot AC (its fake until AC merges).
+// to the agent of the domain's server, replacement, removal, and the daily expiry alerts: one bus
+// event per threshold, which the notifications of lot AC (subscriber, Redis queue, worker) send to a
+// fake Apprise on a free port.
 
 const DAY_MS = 86_400_000;
 const quiet = () => undefined;
 const opensslAvailable = Bun.spawnSync(["openssl", "version"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
 
 let h: Harness;
+let apprise: FakeApprise;
+let transport: RedisNotificationTransport;
+let worker: NotificationWorker;
 let dir: string;
+const prefix = `acorn-test-${crypto.randomUUID()}`;
 let ca: ReturnType<typeof createOpensslCertificateAuthority>;
 let caPem: string;
 const installed: { certificateId: string; body: AgentManualCertificateBody }[] = [];
 const removed: string[] = [];
 
 beforeAll(async () => {
-  h = await createHarness();
+  apprise = createFakeApprise({ keys: ["acorn"] });
+  transport = createRedisNotificationTransport(redisUrl(), { prefix, pollMs: 50 });
+  h = await createHarness({ notifications: { queue: transport.queue, guard: transport.guard } });
+  worker = createNotificationWorker({ repositories: h.repositories, queue: transport.queue, log: quiet, pollMs: 50 });
+  worker.start();
   // The local server's agent: what the edge installer would do, recorded.
   h.agent.installManualCertificate = async (certificateId, body) => {
     installed.push({ certificateId, body });
@@ -37,7 +49,14 @@ beforeAll(async () => {
   caPem = (await ca.ensure()).caCertificatePem;
 });
 afterAll(async () => {
+  await worker.stop();
   await h.close();
+  const redis = new RedisClient(redisUrl());
+  const keys = (await redis.send("KEYS", [`${prefix}:notifications:*`])) as string[];
+  if (keys.length > 0) await redis.del(...keys);
+  redis.close();
+  transport.close();
+  await apprise.stop();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -49,11 +68,11 @@ async function leaf(host: string, days: number) {
 
 /** A resource with a custom domain on the given strategy. */
 async function domainWith(tls: string) {
-  const { resource } = await seed(h, WHOAMI);
+  const { project, resource } = await seed(h, WHOAMI);
   const host = `${slug("shop")}.example.com`;
   const created = await h.api("POST", `/resources/${resource.id}/domains`, { host, tls });
   expect(created.status).toBe(201);
-  return { resource, domain: created.body as { id: string; host: string } };
+  return { project, resource, domain: created.body as { id: string; host: string } };
 }
 
 describe.skipIf(!opensslAvailable)("manual certificates (M5-L)", () => {
@@ -118,39 +137,48 @@ describe.skipIf(!opensslAvailable)("manual certificates (M5-L)", () => {
 });
 
 describe.skipIf(!opensslAvailable)("daily expiry alerts (M5-L)", () => {
-  test("a certificate expiring in 20 days sends the J-30 alert once, then J-14 later", async () => {
-    const { resource, domain } = await domainWith("manual");
+  const expiring = (host: string) =>
+    h.events.filter(event => event.name === "certificate.expiring" && event.payload.host === host);
+
+  test("a certificate expiring in 20 days sends the J-30 alert once through the notifications, then J-14", async () => {
+    const { project, resource, domain } = await domainWith("manual");
+    // Lot AC: a project rule following certificate.expiring, to the fake Apprise.
+    const channel = await h.api("POST", "/notification-channels", {
+      name: `Certificates ${domain.host}`,
+      settings: { kind: "apprise", url: apprise.url, configKey: "acorn" },
+    });
+    expect(channel.status).toBe(201);
+    const rule = await h.api("POST", `/projects/${project.id}/notification-rules`, {
+      channelId: channel.body.id,
+      events: ["certificate.expiring"],
+    });
+    expect(rule.status).toBe(201);
     const uploaded = await h.api("PUT", `/domains/${domain.id}/certificate`, await leaf(domain.host, 20));
     expect(uploaded.status).toBe(200);
-    const notifier = createFakeNotifier("apprise");
     let now = new Date();
-    const job = createCertificateExpiryJob({
-      repositories: h.repositories,
-      bus: h.bus,
-      notifier,
-      now: () => now,
-      log: quiet,
-    });
+    const job = createCertificateExpiryJob({ repositories: h.repositories, bus: h.bus, now: () => now, log: quiet });
+    const mine = (alerts: Awaited<ReturnType<typeof job.run>>) => alerts.filter(alert => alert.domainId === domain.id);
+    const received = () => apprise.notifications.filter(message => message.body.includes(domain.host));
 
-    const first = await job.run();
-    const mine = (alerts: typeof first) => alerts.filter(alert => alert.domainId === domain.id);
-    expect(mine(first)).toMatchObject([
+    expect(mine(await job.run())).toMatchObject([
       { thresholdDays: 30, payload: { host: domain.host, strategy: "manual", daysLeft: 20, resourceId: resource.id } },
     ]);
-    const sent = () => notifier.sent.filter(message => message.data?.["host"] === domain.host);
-    expect(sent()).toMatchObject([{ event: "certificate.expiring", severity: "warning", data: { thresholdDays: 30 } }]);
-    expect(
-      h.events.filter(event => event.name === "certificate.expiring" && event.payload.host === domain.host)
-    ).toHaveLength(1);
+    await until(() => received().length >= 1);
+    expect(received()[0]).toMatchObject({ type: "warning" });
+    expect(expiring(domain.host)).toHaveLength(1);
 
     // The next daily runs: nothing new until the next threshold.
     expect(mine(await job.run())).toEqual([]);
     now = new Date(now.getTime() + DAY_MS);
     expect(mine(await job.run())).toEqual([]);
-    expect(sent()).toHaveLength(1);
+    await Bun.sleep(300);
+    expect(received()).toHaveLength(1);
+    expect(expiring(domain.host)).toHaveLength(1);
+
     now = new Date(now.getTime() + 6 * DAY_MS);
     expect(mine(await job.run())).toMatchObject([{ thresholdDays: 14, payload: { daysLeft: 13 } }]);
-    expect(sent()).toHaveLength(2);
+    await until(() => received().length >= 2);
+    expect(expiring(domain.host)).toHaveLength(2);
   });
 
   test("auto certificates alert from what the probes saw; Caddy's internal CA does not", async () => {
@@ -167,30 +195,16 @@ describe.skipIf(!opensslAvailable)("daily expiry alerts (M5-L)", () => {
       issuer: "CN=Caddy Local Authority - ECC Intermediate",
       notAfter,
     });
-    const notifier = createFakeNotifier("pushover");
-    const job = createCertificateExpiryJob({ repositories: h.repositories, notifier, log: quiet });
-    const hosts = (await job.run()).map(alert => alert.payload.host);
-    expect(hosts).toContain(acme.domain.host);
-    expect(hosts).not.toContain(internal.domain.host);
-    expect(notifier.sent.find(message => message.data?.["host"] === acme.domain.host)).toMatchObject({
-      severity: "failure",
-      data: { thresholdDays: 7, strategy: "auto_http01" },
-    });
+    await createCertificateExpiryJob({ repositories: h.repositories, bus: h.bus, log: quiet }).run();
+    expect(expiring(acme.domain.host)).toMatchObject([{ payload: { strategy: "auto_http01", daysLeft: 5 } }]);
+    expect(expiring(internal.domain.host)).toEqual([]);
   });
 
-  test("an alert the notifier refuses is sent again by the next run", async () => {
+  test("two passes at once, as two API replicas would run, alert once", async () => {
     const { domain } = await domainWith("manual");
     await h.api("PUT", `/domains/${domain.id}/certificate`, await leaf(domain.host, 3));
-    const notifier = createFakeNotifier("apprise");
-    const job = createCertificateExpiryJob({ repositories: h.repositories, notifier, log: quiet });
-    // Every other candidate of the shared database already alerted: only this one is new.
-    await job.run();
-    notifier.sent.length = 0;
-    const { domain: next } = await domainWith("manual");
-    await h.api("PUT", `/domains/${next.id}/certificate`, await leaf(next.host, 3));
-    notifier.failNext(1);
-    expect((await job.run()).map(alert => alert.domainId)).not.toContain(next.id);
-    expect((await job.run()).map(alert => alert.domainId)).toContain(next.id);
-    expect(notifier.sent.filter(message => message.data?.["host"] === next.host)).toHaveLength(1);
+    const job = () => createCertificateExpiryJob({ repositories: h.repositories, bus: h.bus, log: quiet }).run();
+    await Promise.all([job(), job()]);
+    expect(expiring(domain.host)).toMatchObject([{ payload: { daysLeft: 3 } }]);
   });
 });

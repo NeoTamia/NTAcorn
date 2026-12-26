@@ -111,7 +111,7 @@ describe("expiry alerts (M5-L)", () => {
     expect(candidates[0]?.probed).toMatchObject({ status: "valid", issuer: "CN=R11, O=Let's Encrypt" });
   });
 
-  test("a threshold is claimed once per certificate, and released when it could not be sent", async () => {
+  test("a threshold is claimed once per certificate", async () => {
     const { domain: attached } = await domain();
     const notAfter = new Date(Date.now() + 20 * DAY_MS);
     expect(await repositories.certificateAlerts.claim(attached.id, notAfter, 30)).toBe(true);
@@ -120,7 +120,6 @@ describe("expiry alerts (M5-L)", () => {
     expect(await repositories.certificateAlerts.claim(attached.id, new Date(notAfter.getTime() + DAY_MS), 30)).toBe(
       true
     );
-    await repositories.certificateAlerts.release(attached.id, notAfter, 30);
-    expect(await repositories.certificateAlerts.claim(attached.id, notAfter, 30)).toBe(true);
+    expect(await repositories.certificateAlerts.claim(attached.id, notAfter, 14)).toBe(true);
   });
 });
