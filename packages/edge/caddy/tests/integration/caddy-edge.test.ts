@@ -325,6 +325,16 @@ describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () =
     expect(refused[0]?.message).not.toContain("/tmp/");
   }, 60_000);
 
+  test("every allowlisted custom label set passes the edge's caddy validate (lot J7)", async () => {
+    const check = createCaddyLabelCheck({ edgeContainer: caddyName });
+    const results = await Promise.all(
+      Object.values(ALLOWED_CUSTOM_LABELS).map(customLabels =>
+        check(routeLabels(edge, { domains: [{ host: host("validated"), origin: "custom" }], customLabels }).labels)
+      )
+    );
+    expect(results).toEqual(Object.values(ALLOWED_CUSTOM_LABELS).map(() => []));
+  }, 60_000);
+
   test("wildcard_dns01 tenants whose hosts share a short hash keep their own handle (NTA-117)", async () => {
     // Two hosts of the zone with the same 32-bit FNV-1a hash, the matcher names before NTA-117:
     // caddy-docker-proxy merged both matchers and both upstreams, load balanced between tenants.
