@@ -74,6 +74,12 @@ describe("Apprise notifier", () => {
       message: "Apprise refused the notification (HTTP 503)",
     });
     expect(isRetryableNotificationError(outage)).toBe(true);
+    // apprise-api's answer when a target failed.
+    apprise.failNext(1, 424);
+    const target = await failure(
+      createAppriseNotifier({ kind: "apprise", url: apprise.url, configKey: "acorn" }).send(message)
+    );
+    expect(isRetryableNotificationError(target)).toBe(true);
     const empty = await failure(
       createAppriseNotifier({ kind: "apprise", url: apprise.url, configKey: "nobody" }).send(message)
     );

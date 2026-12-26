@@ -12,7 +12,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 /**
  * NOTIFICATION_FAILED with a message safe to show and log: the channel kind and an HTTP status at
  * most, never a URL (Apprise URLs carry credentials), a token or the target's answer. `retryable`
- * tells the queue whether another attempt may succeed (timeouts, network errors, 429 and 5xx).
+ * tells the queue whether another attempt may succeed (timeouts, network errors, 408, 424, 429, 5xx).
  */
 export function notificationFailed(message: string, retryable: boolean, status?: number): AcornError {
   return new AcornError("NOTIFICATION_FAILED", message, {
@@ -28,7 +28,8 @@ export function isRetryableNotificationError(error: unknown): boolean {
   return error.details?.retryable === true;
 }
 
-const retryableStatus = (status: number) => status === 408 || status === 429 || status >= 500;
+/** apprise-api answers 424 when a target refused or could not be reached: worth another attempt. */
+const retryableStatus = (status: number) => status === 408 || status === 424 || status === 429 || status >= 500;
 
 /**
  * POSTs `body` and returns the response once it is 2xx. Every failure becomes NOTIFICATION_FAILED
