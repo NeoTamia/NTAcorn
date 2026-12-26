@@ -33,3 +33,18 @@ export async function guarded<T>(codes: Record<string, [ErrorCode, string]>, ope
     return rethrowConstraint(error, codes);
   }
 }
+
+/**
+ * A repository whose every method throws NOT_IMPLEMENTED, until the lot that owns it implements
+ * it. The proxy keeps a skeleton short and typed by its interface.
+ */
+export function notImplemented<T extends object>(name: string): T {
+  return new Proxy({} as T, {
+    get(_target, method) {
+      if (typeof method !== "string" || method === "then") return undefined;
+      return async () => {
+        throw new AcornError("NOT_IMPLEMENTED", `${name}.${method} is not implemented yet`);
+      };
+    },
+  });
+}

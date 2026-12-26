@@ -30,6 +30,16 @@ import type {
   VariableProfile,
 } from "@neotamia/ntacorn-contracts";
 import type { Database } from "../client";
+import { createAuditEventRepository, type AuditEventRepository } from "./audit";
+import {
+  createAuthRepositories,
+  type ApiTokenRepository,
+  type InvitationRepository,
+  type MembershipRepository,
+  type OrganizationRepository,
+  type ProjectRoleRepository,
+  type UserRepository,
+} from "./auth";
 import type { SecretCipher } from "./cipher";
 import {
   createGitRepositories,
@@ -321,6 +331,14 @@ export interface Repositories {
   pendingTriggers: PendingTriggerRepository;
   externalDeployments: ExternalDeploymentRepository;
   webhookDeliveries: WebhookDeliveryRepository;
+  // M4 (spec M4 2).
+  organizations: OrganizationRepository;
+  memberships: MembershipRepository;
+  projectRoles: ProjectRoleRepository;
+  users: UserRepository;
+  invitations: InvitationRepository;
+  apiTokens: ApiTokenRepository;
+  auditEvents: AuditEventRepository;
 }
 
 export interface RepositoryOptions {
@@ -343,5 +361,7 @@ export function createRepositories(db: Database, options: RepositoryOptions = {}
     servers: createServerRepository(db),
     joinTokens: createJoinTokenRepository(db),
     ...createGitRepositories(db, options.cipher),
+    ...createAuthRepositories(db),
+    auditEvents: createAuditEventRepository(db),
   };
 }

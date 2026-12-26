@@ -1,3 +1,4 @@
+import { DEFAULT_ORGANIZATION_ID } from "@neotamia/ntacorn-contracts";
 import { sql } from "drizzle-orm";
 import { createDatabase } from "./client";
 import { runMigrations } from "./migrations";
@@ -13,11 +14,18 @@ export async function createTestDatabase() {
   return database;
 }
 
-/** Empties every table, children included, and keeps only the local server, as the migration inserted it. */
+/**
+ * Empties every table, children included, and keeps only the local server and the default
+ * organization, as the migrations inserted them.
+ */
 export async function resetTestDatabase(db: ReturnType<typeof createDatabase>["db"]): Promise<void> {
   await db.execute(
-    sql`truncate table webhook_deliveries, external_deployments, pending_triggers, deploy_triggers, preview_policies, repository_links, git_installations, git_apps, deployment_events, deployments, domain_attachments, variables, resources, environments, projects, instance_settings, server_join_tokens restart identity cascade`
+    sql`truncate table webhook_deliveries, external_deployments, pending_triggers, deploy_triggers, preview_policies, repository_links, git_installations, git_apps, deployment_events, deployments, domain_attachments, variables, resources, environments, projects, instance_settings, server_join_tokens, audit_events, api_tokens, invitations, project_roles, memberships, auth_passkey, auth_two_factor, auth_verification, auth_account, auth_session, auth_user restart identity cascade`
   );
   await db.execute(sql`delete from servers where kind <> 'local'`);
   await db.execute(sql`update servers set status = 'online', name = 'Local', base_domain = null where kind = 'local'`);
+  await db.execute(sql`delete from organizations where id <> ${DEFAULT_ORGANIZATION_ID}`);
+  await db.execute(
+    sql`update organizations set slug = 'default', name = 'Default' where id = ${DEFAULT_ORGANIZATION_ID}`
+  );
 }
