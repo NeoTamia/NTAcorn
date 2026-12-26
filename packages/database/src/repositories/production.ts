@@ -4,6 +4,7 @@ import {
   type BackupDestinationRepository,
   type BackupPolicyRepository,
   type BackupRunRepository,
+  type PreviewSeedRepository,
   type SeedPolicyRepository,
 } from "./backups";
 import { createCertificateRepositories, type ManualCertificateRepository } from "./certificates";
@@ -31,6 +32,7 @@ export interface ProductionRepositories {
   backupPolicies: BackupPolicyRepository;
   backupRuns: BackupRunRepository;
   seedPolicies: SeedPolicyRepository;
+  previewSeeds: PreviewSeedRepository;
   manualCertificates: ManualCertificateRepository;
   edgeStats: EdgeStatsRepository;
 }
@@ -40,7 +42,7 @@ export function createProductionRepositories(db: Database, cipher: SecretCipher 
     ...createSecretRepositories(db, cipher),
     ...createObservabilityRepositories(),
     ...createNotificationRepositories(),
-    ...createBackupRepositories(),
+    ...createBackupRepositories(db, cipher),
     ...createCertificateRepositories(),
   };
 }
