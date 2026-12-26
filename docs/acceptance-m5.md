@@ -174,7 +174,8 @@ No criterion needed a fix outside the acceptance. Left open, to turn into ticket
    have no CLI either (the web UI covers destinations and policies, the seed policy is API only).
    Criteria 5 and 6 use the API for them.
 3. **The daily certificate expiry job cannot be run on demand** (lot AE): it runs when the API
-   starts, then every day. Criterion 7 restarts the API to trigger it.
+   starts, then every day. Criterion 7 restarts the API to trigger it. **Resolved (NTA-105)**:
+   `acorn domain certificates check` (`POST /certificates/expiry-check`, owners) runs a pass now.
 4. **A restart of the API drops the probes scheduled after an activation** (NTA-84): a domain
    activated a few seconds before the restart keeps `pending` until the next five-minute poll.
    Criterion 7 waits for `valid` before it restarts the API. **Resolved (NTA-106)**: when the API

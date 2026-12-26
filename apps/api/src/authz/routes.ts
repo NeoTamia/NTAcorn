@@ -262,6 +262,8 @@ const RULES: Record<string, RouteRule> = {
   "GET /domains/:domainId/certificate": can("read", "Domain"),
   "PUT /domains/:domainId/certificate": audited("manage", "Domain", "certificate.uploaded"),
   "DELETE /domains/:domainId/certificate": audited("manage", "Domain", "certificate.removed"),
+  // NTA-105: the daily expiry job of every domain, run now; it may notify, like the daily pass.
+  "POST /certificates/expiry-check": audited("manageInstance", "InstanceSettings", "certificate.expiry_checked"),
 };
 
 /** The rules keyed by the full path, as `app.routes` lists them. */

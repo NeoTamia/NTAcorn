@@ -207,4 +207,21 @@ describe.skipIf(!opensslAvailable)("daily expiry alerts (M5-L)", () => {
     await Promise.all([job(), job()]);
     expect(expiring(domain.host)).toMatchObject([{ payload: { daysLeft: 3 } }]);
   });
+
+  test("POST /certificates/expiry-check runs a pass now and answers the alerts it sent (NTA-105)", async () => {
+    const { domain } = await domainWith("manual");
+    await h.api("PUT", `/domains/${domain.id}/certificate`, await leaf(domain.host, 10));
+    const check = async () => {
+      const answer = await h.api("POST", "/certificates/expiry-check");
+      expect(answer.status).toBe(200);
+      return (answer.body.items as { domainId: string }[]).filter(item => item.domainId === domain.id);
+    };
+    const [alert] = await check();
+    expect(alert).toMatchObject({ host: domain.host, strategy: "manual", thresholdDays: 14, daysLeft: 10 });
+    expect(Number.isNaN(Date.parse(String((alert as { notAfter?: unknown }).notAfter)))).toBe(false);
+    expect(expiring(domain.host)).toHaveLength(1);
+    // The threshold is claimed: a second run sends nothing.
+    expect(await check()).toEqual([]);
+    expect(expiring(domain.host)).toHaveLength(1);
+  });
 });

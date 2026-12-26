@@ -196,7 +196,9 @@ label), that it is valid now and that the chain is coherent, then stores the key
 `secret_key`. The agent of the domain's server writes the pair into the `acorn-certificates` volume
 of `acorn-caddy` (mode 0600). A replacement is served at once, without restarting Caddy; the first
 certificate of a domain needs a deployment. A daily job alerts 30, 14, 7 and 1 days before any
-certificate expires (`certificate.expiring`), manual or ACME.
+certificate expires (`certificate.expiring`), manual or ACME. An owner runs it at once with
+`acorn domain certificates check` (`POST /api/v1/certificates/expiry-check`), which lists the alerts
+it sent; a threshold already alerted is not sent again.
 
 ## Testing the installer
 

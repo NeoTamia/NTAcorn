@@ -181,6 +181,7 @@ const controlPlane = createControlPlane({
   bus: platform.bus,
   log,
   backups: { key: env.backupKey, engine: backups },
+  certificateExpiry,
   git: {
     provider: platform.git.provider,
     reporter: platform.git.reporter,
