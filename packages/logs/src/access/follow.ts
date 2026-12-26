@@ -1,5 +1,5 @@
 import type { AccessLogAggregator } from ".";
-import { compareTimestamps, sleep, type LogsLogger } from "../support";
+import { compareTimestamps, isIdleTimeout, sleep, type LogsLogger } from "../support";
 import { followContainerOutput } from "./docker";
 
 export interface EdgeAccessLogOptions {
@@ -48,8 +48,9 @@ export async function followEdgeAccessLog(options: EdgeAccessLogOptions): Promis
       failures = 0;
     } catch (error) {
       if (options.signal.aborted) break;
+      if (isIdleTimeout(error)) read = true;
       // Logged once per outage, not on every retry.
-      if (failures++ === 0)
+      else if (failures++ === 0)
         options.log?.("warn", "edge_stats.read_failed", {
           host: options.container,
           errorType: error instanceof Error ? error.name : "UnknownError",

@@ -23,6 +23,12 @@ export function errorFields(error: unknown): { errorType: string; errorCode?: st
   return typeof code === "string" && /^[A-Z_]+$/.test(code) ? { errorType, errorCode: code } : { errorType };
 }
 
+/**
+ * An idle follow cut by the HTTP client's timeout: the stream is simply read again, without
+ * reporting a failure.
+ */
+export const isIdleTimeout = (error: unknown): boolean => error instanceof Error && error.name === "TimeoutError";
+
 /** Resolves after `ms`, or as soon as the signal aborts. */
 export function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {

@@ -16,6 +16,7 @@ import type { BatchingForwarder } from "../forward";
 import {
   compareTimestamps,
   errorFields,
+  isIdleTimeout,
   noRedaction,
   sleep,
   type LogsLogger,
@@ -215,7 +216,8 @@ export function createLogCollector(options: LogCollectorOptions): LogCollector {
           }
           failures = 0;
         } catch (error) {
-          if (failures++ === 0)
+          if (isIdleTimeout(error)) read = true;
+          else if (failures++ === 0)
             log("warn", "logs.capture_failed", { deploymentId: spec.deploymentId, ...errorFields(error) });
         } finally {
           // Not awaited: a follow without output only ends with its containers.

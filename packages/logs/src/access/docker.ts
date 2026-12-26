@@ -36,6 +36,8 @@ export async function* followContainerOutput(options: FollowContainerOptions): A
   const response = await fetch(`http://docker/containers/${encodeURIComponent(options.container)}/logs?${query}`, {
     unix: options.socketPath ?? DEFAULT_SOCKET,
     signal: options.signal,
+    // A follow stays silent as long as nobody calls the edge: Bun's idle timeout would cut it.
+    timeout: false,
   } as RequestInit);
   if (!response.ok || !response.body) {
     await response.arrayBuffer().catch(() => undefined);
