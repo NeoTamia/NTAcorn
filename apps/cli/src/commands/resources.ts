@@ -14,6 +14,7 @@ import type { Command, Context } from "../context";
 import { CliError, usageError } from "../errors";
 import { emit, formatDate, renderTable } from "../output";
 import { resolveEnvironment, resolveResource } from "../scope";
+import { resolveProvider } from "./secrets";
 
 export const resourceCreate: Command = {
   name: "resource create",
@@ -249,21 +250,37 @@ function parseAssignment(text: string): { key: string; value: string } {
 
 export const varSet: Command = {
   name: "var set",
-  usage: "acorn var set KEY=VALUE... [--secret] [--resource <resource> | --profile default|preview]",
+  usage:
+    "acorn var set KEY=VALUE... [--secret] [--mount <path>] [--provider <provider>] [--resource <resource> | --profile default|preview]",
   summary:
-    "Add or change variables of the environment, of a resource (--resource) or of the previews (--profile preview)",
-  options: { secret: { type: "boolean" }, resource: { type: "string" }, profile: { type: "string" } },
+    "Add or change variables of the environment, of a resource (--resource) or of the previews (--profile preview); " +
+    "with --provider, KEY=<key in the provider> references a secret of that provider; --mount makes the secret a file",
+  options: {
+    secret: { type: "boolean" },
+    mount: { type: "string" },
+    provider: { type: "string" },
+    resource: { type: "string" },
+    profile: { type: "string" },
+  },
   async run(context) {
     const assignments = context.args.positionals.map(parseAssignment);
     if (assignments.length === 0) throw usageError("Pass at least one KEY=VALUE.");
     const isSecret = booleanOption(context.args.values, "secret");
+    const mountPath = stringOption(context.args.values, "mount");
+    if (mountPath !== undefined && assignments.length !== 1) throw usageError("--mount takes one variable.");
+    if (mountPath !== undefined && !mountPath.startsWith("/")) throw usageError("--mount takes an absolute path.");
+    const providerRef = stringOption(context.args.values, "provider");
+    const provider = providerRef ? await resolveProvider(context, providerRef) : undefined;
     const level = await variablesLevel(context);
     const { items } = await unwrap(level.get());
 
     // PUT replaces the whole level and the API never returns secret values, so an existing secret
-    // can only be kept by setting it again. Refuse rather than delete it silently.
+    // can only be kept by setting it again. Refuse rather than delete it silently. A reference to a
+    // provider holds no value: it is kept as is.
     const changed = new Set(assignments.map(assignment => assignment.key));
-    const lost = items.filter(item => item.value === undefined && !changed.has(item.key)).map(item => item.key);
+    const lost = items
+      .filter(item => item.value === undefined && !item.secretRef && !changed.has(item.key))
+      .map(item => item.key);
     if (lost.length > 0)
       throw new CliError(
         `The ${level.label} has secret variables the API does not return (${lost.join(", ")}). ` +
@@ -271,11 +288,24 @@ export const varSet: Command = {
       );
 
     const merged = new Map<string, VariableInput>();
-    for (const item of items)
-      if (item.value !== undefined) merged.set(item.key, { key: item.key, value: item.value, isSecret: item.isSecret });
-    // A secret stays secret when set again, so keeping it never forces --secret on the others.
-    for (const { key, value } of assignments)
-      merged.set(key, { key, value, isSecret: isSecret || items.some(item => item.key === key && item.isSecret) });
+    for (const item of items) {
+      const mount = item.mountPath ? { mountPath: item.mountPath } : {};
+      if (item.secretRef) merged.set(item.key, { key: item.key, secretRef: item.secretRef, ...mount });
+      else if (item.value !== undefined)
+        merged.set(item.key, { key: item.key, value: item.value, isSecret: item.isSecret, ...mount });
+    }
+    for (const { key, value } of assignments) {
+      const mount = mountPath ? { mountPath } : {};
+      if (provider) merged.set(key, { key, secretRef: { provider: provider.id, key: value }, ...mount });
+      else
+        // A secret stays secret when set again, so keeping it never forces --secret on the others.
+        merged.set(key, {
+          key,
+          value,
+          isSecret: isSecret || mountPath !== undefined || items.some(item => item.key === key && item.isSecret),
+          ...mount,
+        });
+    }
     const result = await unwrap(level.put([...merged.values()]));
     emit(context, result.items, () => `Set ${[...changed].join(", ")} on the ${level.label}.\n`);
   },
@@ -292,7 +322,15 @@ export const varList: Command = {
     emit(context, items, () =>
       renderTable(
         ["KEY", "VALUE", "UPDATED"],
-        items.map(item => [item.key, item.isSecret ? "(secret)" : (item.value ?? ""), formatDate(item.updatedAt)]),
+        items.map(item => [
+          item.key,
+          item.secretRef
+            ? `(secret ${item.secretRef.provider}:${item.secretRef.key})${item.mountPath ? ` file ${item.mountPath}` : ""}`
+            : item.isSecret
+              ? `(secret)${item.mountPath ? ` file ${item.mountPath}` : ""}`
+              : (item.value ?? ""),
+          formatDate(item.updatedAt),
+        ]),
         `No variable on the ${level.label}.`
       )
     );

@@ -24,6 +24,17 @@ import {
   resourceUnlink,
 } from "./commands/git";
 import { previewApprove, previewDestroy, previewList, previewPolicy } from "./commands/previews";
+import {
+  deploymentSecrets,
+  providerAdd,
+  providerBind,
+  providerBindings,
+  providerList,
+  providerRemove,
+  providerTest,
+  providerUnbind,
+  providerUpdate,
+} from "./commands/secrets";
 import { serverAdd, serverList, serverRemove, serverShow, serverToken } from "./commands/servers";
 import { triggerAdd, triggerList, triggerRemove } from "./commands/triggers";
 import { validate } from "./commands/validate";
@@ -66,6 +77,15 @@ export const COMMANDS: readonly Command[] = [
   domainList,
   varSet,
   varList,
+  providerAdd,
+  providerUpdate,
+  providerList,
+  providerTest,
+  providerRemove,
+  providerBind,
+  providerBindings,
+  providerUnbind,
+  deploymentSecrets,
   deploy,
   status,
   logs,
