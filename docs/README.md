@@ -1114,8 +1114,8 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
      (given `redactor: createRedactor` by both composition roots) redacts each container's output by
      its deployment's secrets, so the collector writes the runtime lines as they come
      (`runtimeRedacts`, no second masking) and also captures, after a restart of the node, a
-     deployment whose values this process no longer knows (the runtime reads them from the tmpfs;
-     AA's limit applies to `env`-only secrets). The collector redacts the build lines on the node
+     deployment whose values this process no longer knows (the runtime reads them from the tmpfs,
+     which holds the `env` secrets too since NTA-113). The collector redacts the build lines on the node
      (`agentRedactor`, `apps/agent/src/logs/index.ts`) with the resource's last values known from
      `RuntimeContext.resolveSecret`, the revision's own being resolved after the build. The API
      masks a build log after the fact with `deploymentSecrets.read` when it serves it
