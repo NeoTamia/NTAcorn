@@ -432,6 +432,8 @@ ensure_secrets() {
   write_secret admin_token "$(random_hex)"
   write_secret secret_key "$(random_hex)"
   write_secret better_auth_secret "$(random_hex)"
+  # Encrypts backups client side (M5-I); keep a copy outside the host to restore elsewhere.
+  write_secret backup_key "$(random_hex)"
   write_secret postgres_password "$(random_hex)"
   # Hexadecimal, so the password needs no URL encoding. Rebuilt from the password when missing.
   write_secret database_url "postgres://app:$(cat "$ACORN_SECRETS_DIR/postgres_password")@postgres:5432/app"

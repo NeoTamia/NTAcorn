@@ -91,19 +91,20 @@ the `.env`) and run it again.
 
 Everything lives under `/opt/acorn` (`--dir` or `ACORN_INSTALL_DIR`):
 
-| Path                             | Content                                                                      | Mode |
-| -------------------------------- | ---------------------------------------------------------------------------- | ---- |
-| `compose.yaml`                   | A copy of `compose.production.yaml`                                          | 0644 |
-| `.env`                           | The settings below; Compose reads it, no secret inside                       | 0600 |
-| `secrets/` (`ACORN_SECRETS_DIR`) | One file per secret, owned by uid 1000 (the images' `bun` user)              | 0700 |
-| `secrets/admin_token`            | Static administrator token (`ACORN_ADMIN_TOKEN_FILE`), for bootstrap and CLI | 0600 |
-| `secrets/secret_key`             | `ACORN_SECRET_KEY`, the AES-256-GCM key of secret variables                  | 0600 |
-| `secrets/better_auth_secret`     | Signing secret of the sessions (`BETTER_AUTH_SECRET_FILE`)                   | 0600 |
-| `secrets/bootstrap_token`        | One-time token of the owner bootstrap link (`ACORN_BOOTSTRAP_TOKEN_FILE`)    | 0600 |
-| `secrets/postgres_password`      | PostgreSQL password                                                          | 0600 |
-| `secrets/database_url`           | The API's database URL, built from that password                             | 0600 |
-| `backups/`                       | Database dumps taken by `upgrade`                                            | 0700 |
-| `state/`                         | Installer state (whether the bootstrap link was shown)                       | 0750 |
+| Path                             | Content                                                                                                       | Mode |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---- |
+| `compose.yaml`                   | A copy of `compose.production.yaml`                                                                           | 0644 |
+| `.env`                           | The settings below; Compose reads it, no secret inside                                                        | 0600 |
+| `secrets/` (`ACORN_SECRETS_DIR`) | One file per secret, owned by uid 1000 (the images' `bun` user)                                               | 0700 |
+| `secrets/admin_token`            | Static administrator token (`ACORN_ADMIN_TOKEN_FILE`), for bootstrap and CLI                                  | 0600 |
+| `secrets/secret_key`             | `ACORN_SECRET_KEY`, the AES-256-GCM key of secret variables                                                   | 0600 |
+| `secrets/better_auth_secret`     | Signing secret of the sessions (`BETTER_AUTH_SECRET_FILE`)                                                    | 0600 |
+| `secrets/backup_key`             | Client-side key of encrypted backups (`ACORN_BACKUP_KEY_FILE`): keep a copy off the host to restore elsewhere | 0600 |
+| `secrets/bootstrap_token`        | One-time token of the owner bootstrap link (`ACORN_BOOTSTRAP_TOKEN_FILE`)                                     | 0600 |
+| `secrets/postgres_password`      | PostgreSQL password                                                                                           | 0600 |
+| `secrets/database_url`           | The API's database URL, built from that password                                                              | 0600 |
+| `backups/`                       | Database dumps taken by `upgrade`                                                                             | 0700 |
+| `state/`                         | Installer state (whether the bootstrap link was shown)                                                        | 0750 |
 
 Each secret is 32 random bytes in hexadecimal, from `/dev/urandom`. Keep `secrets/` with the database
 backups: `secret_key` decrypts the secret variables and the instance CA lives on the `acorn-state`
