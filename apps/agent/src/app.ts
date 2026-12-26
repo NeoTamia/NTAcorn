@@ -2,6 +2,7 @@ import { AcornError, ERROR_DETAILS, type ErrorCode } from "@neotamia/ntacorn-con
 import { Elysia, NotFound, ParseError, ValidationError, problem, setupTypebox } from "elysia";
 import { agentRoutes } from "./routes/v1";
 import type { AgentService } from "./service";
+import { terminalRoutes, unavailableTerminalSessions, type TerminalSessions } from "./terminal";
 
 // Routes use the shared TypeBox contracts instead of Elysia's `t` (same reason as apps/api).
 setupTypebox();
@@ -25,6 +26,8 @@ const problemFor = (code: ErrorCode, detail?: string) =>
 
 export interface AgentAppDependencies {
   service: AgentService;
+  /** Terminal sessions (M4-E). Absent: every terminal is refused. */
+  terminals?: TerminalSessions | undefined;
 }
 
 /**
@@ -42,7 +45,8 @@ export function createAgentApp(dependencies: AgentAppDependencies) {
       if (error instanceof AcornError) return problemFor(error.code, error.message);
       return problemFor("INTERNAL_ERROR");
     })
-    .use(agentRoutes(dependencies.service));
+    .use(agentRoutes(dependencies.service))
+    .use(terminalRoutes(dependencies.terminals ?? unavailableTerminalSessions()));
 }
 
 // apps/agent/dist/index.d.ts exports this type: packages/agent-client builds its Eden client on it.
