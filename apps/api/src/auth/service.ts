@@ -240,7 +240,7 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
         outcome,
         request,
         // The resolved client address, not the proxy's.
-        server: { requestIP: () => ({ address: input.address }) },
+        server: input.address === "unknown" ? null : { requestIP: () => ({ address: input.address }) },
         principal: userId
           ? { subject: `user:${userId}`, kind: "user", userId, orgId: DEFAULT_ORGANIZATION_ID, scopes: [] }
           : null,
