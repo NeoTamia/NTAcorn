@@ -2,8 +2,8 @@ import { SECRET_REDACTION_MASK, SECRET_REDACTION_MIN_LENGTH } from "@neotamia/nt
 
 // Redaction of the resolved secrets in every log line, build and runtime (M5-D), shared by the API
 // (build logs, the LocalAgent) and the agent (file logs and forwarding): each value of at least
-// SECRET_REDACTION_MIN_LENGTH characters, and its base64 and URL-encoded forms, becomes
-// SECRET_REDACTION_MASK. Pure and synchronous, so a log sink can call it on each line.
+// SECRET_REDACTION_MIN_LENGTH characters, and its JSON-escaped, base64 and URL-encoded forms,
+// becomes SECRET_REDACTION_MASK. Pure and synchronous, so a log sink can call it on each line.
 
 export interface Redactor {
   redact(line: string): string;
@@ -16,13 +16,46 @@ export const NO_REDACTION: Redactor = { redact: line => line, size: 0 };
 
 const escape = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The forms a value can take in a log line: as is, base64 (standard and URL-safe) and URL-encoded. */
+/**
+ * The base64 characters that only `bytes` decide when they start `offset` (0, 1 or 2) bytes into a
+ * 3-byte group and anything may follow: a secret inside a longer encoded text, such as the
+ * `user:password` of a Basic header (security review L7). Standard and URL-safe alphabets.
+ */
+function base64Cores(bytes: Buffer): string[] {
+  const cores: string[] = [];
+  for (const offset of [0, 1, 2]) {
+    const encoded = Buffer.concat([Buffer.alloc(offset), bytes]).toString("base64");
+    // The characters mixing the padding bytes before, or whatever follows, are dropped.
+    const start = [0, 2, 3][offset] ?? 0;
+    const end = Math.floor(((offset + bytes.length) * 8) / 6);
+    const core = encoded.slice(start, end);
+    cores.push(core, core.replaceAll("+", "-").replaceAll("/", "_"));
+  }
+  return cores;
+}
+
+/**
+ * The forms a value can take in a log line: as is, JSON-escaped, base64 (standard and URL-safe,
+ * aligned or not) and URL-encoded (upper and lower case hexadecimal).
+ */
 function variantsOf(value: string): string[] {
   const base64 = Buffer.from(value, "utf8").toString("base64");
   const unpadded = base64.replace(/=+$/, "");
   const urlSafe = unpadded.replaceAll("+", "-").replaceAll("/", "_");
   const encoded = encodeURIComponent(value);
-  return [value, base64, unpadded, urlSafe, encoded, encoded.replaceAll("%20", "+")];
+  const lower = encoded.replaceAll(/%[0-9A-F]{2}/g, hex => hex.toLowerCase());
+  return [
+    value,
+    JSON.stringify(value).slice(1, -1),
+    base64,
+    unpadded,
+    urlSafe,
+    ...base64Cores(Buffer.from(value, "utf8")),
+    encoded,
+    encoded.replaceAll("%20", "+"),
+    lower,
+    lower.replaceAll("%20", "+"),
+  ];
 }
 
 /**
