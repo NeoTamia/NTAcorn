@@ -1,6 +1,8 @@
 import {
   AcornError,
   PENDING_TRIGGER_TTL_MS,
+  databaseImage,
+  isExecutableDatabase,
   matchTriggerPattern,
   parseDuration,
   type CiState,
@@ -158,10 +160,21 @@ export function createTriggerEngine(
       await hold(target, "approval", new Date(Date.now() + parseDuration(policy.ttl)));
       return;
     }
-    const copy = (await repositories.resources.listByEnvironment(previewId)).find(
-      entry => entry.slug === template.slug
-    );
+    const copies = await repositories.resources.listByEnvironment(previewId);
+    const copy = copies.find(entry => entry.slug === template.slug);
     if (!copy) return;
+    // M5-K (lot AD): the preview's databases are queued first, so that the seed step of the
+    // applications finds them running.
+    for (const database of copies)
+      if (
+        isExecutableDatabase(database.spec) &&
+        (await repositories.deployments.listByResource(database.id, 1)).length === 0
+      )
+        await deployments.queue(database.id, {
+          trigger: "pull_request",
+          triggeredBy: GIT_PRINCIPAL,
+          sourceRef: { kind: "image", image: databaseImage(database.spec) },
+        });
     const deployment = await deployments.queue(copy.id, {
       trigger: "pull_request",
       triggeredBy: GIT_PRINCIPAL,
