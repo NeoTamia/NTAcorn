@@ -10,6 +10,7 @@ import {
   checkStatus,
   createJsonClient,
   createTokenCache,
+  leavesScope,
   notFound,
   record,
   requireScope,
@@ -33,6 +34,7 @@ const KIND = "infisical";
 
 /** The folder and the name of a ref key, below the binding's path. */
 function locate(scope: InfisicalScope, key: string): { path: string; name: string } {
+  if (leavesScope(key)) throw notFound(KIND, key);
   const parts = key.split("/").filter(Boolean);
   const name = parts.pop();
   if (!name) throw notFound(KIND, key);

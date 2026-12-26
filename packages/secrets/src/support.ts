@@ -22,6 +22,14 @@ export const unavailable = (kind: SecretProviderKind, why: string, details?: Rec
 export const notFound = (kind: SecretProviderKind, key: string): AcornError =>
   new AcornError("SECRET_NOT_FOUND", `Secret ${key} not found in the ${kind} provider`, { provider: kind, key });
 
+/**
+ * A ref key stays below the path an owner bound (security review): a `.` or `..` segment, which
+ * URLs and providers resolve, would reach the paths of other projects. A backslash counts as a
+ * separator, as in WHATWG URLs.
+ */
+export const leavesScope = (path: string): boolean =>
+  path.split(/[/\\]/).some(segment => segment === "." || segment === "..");
+
 /** Base URL without trailing slash. */
 export const baseUrl = (url: string): string => url.replace(/\/+$/, "");
 
