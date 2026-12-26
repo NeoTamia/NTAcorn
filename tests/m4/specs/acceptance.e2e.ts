@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { docker, evidence, github, node2, oidc, partial } from "./support/control";
+import { hardenBrowser, hardenPage, retryOnNetworkChange } from "./support/network";
 import { runState, share, shared } from "./support/state";
 import {
   accountMenu,
@@ -20,6 +21,12 @@ import {
 } from "./support/ui";
 
 const state = runState();
+
+// Navigations replay a net::ERR_NETWORK_CHANGED, and only that (support/network.ts).
+test.beforeEach(({ browser, page }) => {
+  hardenBrowser(browser);
+  hardenPage(page);
+});
 
 test("[1] Clean install by install.sh: the owner comes from the bootstrap link, public sign-up is off", async ({
   page,
@@ -491,15 +498,18 @@ test("[5] Live logs, restart and terminal (admin) from the UI", async ({ browser
   await page.screenshot({ path: `${state.artifacts}/criterion-5-live-logs.png` });
   evidence(5, `runtime logs followed live: "request ${marker}" appeared after the request was made`);
 
-  // Restart: a new start of the same resource.
+  // Restart: a new start of the same resource. A restart replayed after a network change at most
+  // restarts it twice.
   const before = await productionContainer();
-  await page.goto(`/resources/${resourceId}`);
-  await page.getByRole("button", { name: "Restart" }).click();
-  await page
-    .getByRole("alertdialog", { name: "Restart this resource?" })
-    .getByRole("button", { name: "Restart" })
-    .click();
-  await expect(page.getByRole("status").filter({ hasText: "Restart requested" })).toBeVisible();
+  await retryOnNetworkChange(page, "restart", async () => {
+    await page.goto(`/resources/${resourceId}`);
+    await page.getByRole("button", { name: "Restart" }).click();
+    await page
+      .getByRole("alertdialog", { name: "Restart this resource?" })
+      .getByRole("button", { name: "Restart" })
+      .click();
+    await expect(page.getByRole("status").filter({ hasText: "Restart requested" })).toBeVisible({ timeout: 15_000 });
+  });
   await expect
     .poll(async () => (await productionContainer()).startedAt, { timeout: 120_000 })
     .not.toBe(before.startedAt);
@@ -514,14 +524,15 @@ test("[5] Live logs, restart and terminal (admin) from the UI", async ({ browser
   );
 
   // Terminal (admin): from the command palette, a shell in the production container.
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
-  await page.getByRole("button", { name: /Search/ }).click();
-  const palette = page.getByRole("combobox", { name: "Search commands" });
-  await palette.fill("terminal api");
-  await page.getByRole("option", { name: /Open a terminal in api.*Production/ }).click();
   const dialog = page.getByRole("dialog", { name: "Terminal: api" });
-  await expect(dialog.getByTestId("terminal-status")).toContainText("Connected to api.");
+  await retryOnNetworkChange(page, "terminal", async () => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+    await page.getByRole("button", { name: /Search/ }).click();
+    await page.getByRole("combobox", { name: "Search commands" }).fill("terminal api");
+    await page.getByRole("option", { name: /Open a terminal in api.*Production/ }).click();
+    await expect(dialog.getByTestId("terminal-status")).toContainText("Connected to api.");
+  });
   await dialog.locator(".xterm-helper-textarea").pressSequentially("echo m4-$((6*7)) && id -u\n", { delay: 20 });
   await expect(dialog.locator(".xterm-rows")).toContainText("m4-42");
   await page.screenshot({ path: `${state.artifacts}/criterion-5-terminal.png` });
@@ -780,9 +791,12 @@ test("[7] NTA-44: a variable changed during a deployment becomes a pending chang
     "the resource page shows the alert Changes pending (the configuration changed since the active deployment)"
   );
 
-  // Deploying applies it.
-  await page.getByRole("button", { name: "Deploy", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: /Revision \d+ queued/ })).toBeVisible();
+  // Deploying applies it (a deploy replayed after a network change queues one more revision).
+  await retryOnNetworkChange(page, "deploy", async () => {
+    await page.goto(`/resources/${resourceId}`);
+    await page.getByRole("button", { name: "Deploy", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: /Revision \d+ queued/ })).toBeVisible({ timeout: 15_000 });
+  });
   await expect
     .poll(async () => ((await (await page.request.get(appUrl(productionHost()))).json()) as AppAnswer).color, {
       timeout: 8 * 60_000,

@@ -392,6 +392,9 @@ async function runPlaywright(): Promise<void> {
       evidence.push(...recorded.map(redact));
       const partial = result.annotations.filter(item => item.type === "partial");
       for (const item of partial) evidence.push(`partial: ${item.description ?? ""}`);
+      // Steps replayed after net::ERR_NETWORK_CHANGED (tests/m4/specs/support/network.ts).
+      for (const item of result.annotations.filter(entry => entry.type === "retry"))
+        evidence.push(`retried: ${item.description ?? ""}`);
       for (const item of result.annotations.filter(entry => entry.type === "skip" || entry.type === "fixme"))
         evidence.push(`skipped: ${item.description ?? ""}`);
       const screenshots = result.attachments.filter(path => /\.(png|zip)$/.test(path));

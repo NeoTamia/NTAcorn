@@ -102,6 +102,12 @@ and says why:
 - **The GitHub App manifest.** The web CSP allows `form-action 'self' https://github.com` only, so
   Chromium refuses the post to the fake GitHub. Criterion 3 records the refusal, then runs the
   manifest step in a browser context with `bypassCSP`, and its report says so (see below).
+- **Network changes.** Chromium aborts its requests with `net::ERR_NETWORK_CHANGED` whenever the
+  machine's interfaces change, which a Docker daemon does at every container start or stop (on a
+  shared workstation, other projects' too). Navigations, and the restart, deploy and terminal steps,
+  are replayed up to three times when, and only when, one of the page's requests failed that way
+  ([`tests/m4/specs/support/network.ts`](../tests/m4/specs/support/network.ts)). Each replay is a
+  `retried:` line of the criterion's report; any other failure fails the criterion at once.
 - **Token expiry.** Criterion 8 moves the expiry of a personal token into the past in PostgreSQL,
   as if its 30 days went by: no shorter expiry can be chosen in the UI.
 
