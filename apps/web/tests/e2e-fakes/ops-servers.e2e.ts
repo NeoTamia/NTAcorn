@@ -64,7 +64,7 @@ test("rotates a join token, edits a server and explains a refused removal", asyn
 
   await page.goto(`/servers/${ids.node2}`);
   await page.getByRole("button", { name: "Remove" }).click();
-  const removal = page.getByRole("dialog", { name: "Remove Node 2?" });
+  const removal = page.getByRole("alertdialog", { name: "Remove Node 2?" });
   await removal.getByRole("button", { name: "Remove server" }).click();
   await expect(removal.getByRole("alert")).toContainText("SERVER_IN_USE");
 });

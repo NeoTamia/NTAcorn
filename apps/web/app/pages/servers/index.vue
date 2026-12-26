@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { Plus, Server } from "@lucide/vue";
   import type { CreateServerResult } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
 
   useHead({ title: "Servers" });
 
@@ -12,7 +11,13 @@
   const adding = ref(false);
   const form = reactive({ slug: "", name: "", baseDomain: "" });
   const created = ref<CreateServerResult>();
-  const create = useAction();
+  const create = useMutation(api =>
+    api.api.v1.servers.post({
+      slug: form.slug.trim(),
+      name: form.name.trim() || form.slug.trim(),
+      ...(form.baseDomain.trim() ? { baseDomain: form.baseDomain.trim().toLowerCase() } : {}),
+    })
+  );
   function openAdd() {
     Object.assign(form, { slug: "", name: "", baseDomain: "" });
     created.value = undefined;
@@ -20,13 +25,7 @@
     adding.value = true;
   }
   async function submit() {
-    const result = await create.run(api =>
-      api.api.v1.servers.post({
-        slug: form.slug.trim(),
-        name: form.name.trim() || form.slug.trim(),
-        ...(form.baseDomain.trim() ? { baseDomain: form.baseDomain.trim().toLowerCase() } : {}),
-      })
-    );
+    const result = await create.run();
     if (!result) return;
     created.value = result;
     void refresh();

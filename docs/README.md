@@ -885,6 +885,9 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 136. **Terminal sessions are in memory** with a per-process signing key (several API replicas would need session affinity); idleness counts input only (keystrokes, resizes), so an untouched `top` still closes after 15 min.
 137. **GitHub manifest from the UI**: the web rewrites `redirect_url` to `/git/callback`, which forwards `code` and `state` to the API; the CSP `form-action` allows `https://github.com` (a GitHub Enterprise origin must be added).
 138. **Lot X keeps its own `useAction` and `OpsConfirmDialog`** next to W's `useMutation` and `AppConfirm`: a duplication to remove.
+     **Resolved (NTA-97)**: the operations pages, the palette and the terminal use `useMutation` (its
+     `keepSessionOn401` option keeps the GitHub App callback's refused state from signing out) and
+     `AppConfirm` (a `body` slot for the restore's volume field); both doubles are gone (see 199).
 
 ### Found during the M5 foundation (S7)
 
@@ -1232,3 +1235,11 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
 198. **Ports of AD**: Compose project `ntacorn-lotad`, PostgreSQL 55620, Redis 56540, the S3 test
      server on 18740 (`TEST_MINIO_PORT`); the M1 acceptance ran with `ntacorn-lotad-poc` and
      `ntacorn-lotad-edge` (55621, 56541, API 18742, edge 18743 and 18744).
+
+### Found during lot J5 (M4 and M5 UI and CLI follow-ups)
+
+199. **`AppConfirm` closed on every click of its action**: reka's `AlertDialogAction` is a
+     `DialogClose`, which closes whatever the click handler does, so a refused request never showed
+     its problem in the dialog. The action is now a plain button and the caller closes the dialog
+     once the request succeeds, as every caller already did. `useAction` also sent a 401 to
+     `/login`, which no longer exists; `useMutation` follows `followUnauthenticated`.

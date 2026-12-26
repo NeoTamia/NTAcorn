@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { CircleCheck, ExternalLink } from "@lucide/vue";
   import type { GitApp } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
 
   // End of the manifest flow: GitHub redirects here with `code` and `state`; the API converts the
   // code into the App and its secrets, authenticated by the single-use state. Both leave the
@@ -11,7 +10,10 @@
   const route = useRoute();
   const router = useRouter();
   // A refused state answers 401 without saying anything about the stored token.
-  const complete = useAction({ keepTokenOn401: true });
+  const complete = useMutation(
+    (api, code: string, state: string) => api.api.v1.git.github.app.callback.get({ query: { code, state } }),
+    { keepSessionOn401: true }
+  );
   const app = ref<GitApp>();
   const missing = ref(false);
 
@@ -23,7 +25,7 @@
       missing.value = true;
       return;
     }
-    const result = await complete.run(api => api.api.v1.git.github.app.callback.get({ query: { code, state } }));
+    const result = await complete.run(code, state);
     if (result) app.value = result;
   });
 

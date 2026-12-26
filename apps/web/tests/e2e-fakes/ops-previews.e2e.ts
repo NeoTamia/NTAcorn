@@ -50,7 +50,7 @@ test("edits the policy, approves a fork and destroys a preview", async ({ page }
 
   await page.getByRole("button", { name: "Destroy the preview of PR #12" }).click();
   await page
-    .getByRole("dialog", { name: "Destroy the preview of PR #12?" })
+    .getByRole("alertdialog", { name: "Destroy the preview of PR #12?" })
     .getByRole("button", { name: "Destroy preview" })
     .click();
   await expect(previews.filter({ hasText: "PR #12" })).toContainText("deleting");

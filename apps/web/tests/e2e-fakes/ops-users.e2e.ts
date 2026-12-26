@@ -60,7 +60,7 @@ test("invites someone and shows the link once", async ({ page }, testInfo) => {
   await expect(invitations.filter({ hasText: "margaret@example.com" })).toContainText("1 project role");
 
   await page.getByRole("button", { name: "Revoke the invitation of linus@example.com" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Revoke invitation" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Revoke invitation" }).click();
   await expect(invitations).toHaveCount(1);
 });
 
@@ -88,7 +88,7 @@ test("creates an API token with narrowed scopes, then revokes it", async ({ page
   await expect(ci).toContainText("expires");
 
   await page.getByRole("button", { name: "Revoke ci" }).click();
-  await page.getByRole("dialog", { name: "Revoke ci?" }).getByRole("button", { name: "Revoke token" }).click();
+  await page.getByRole("alertdialog", { name: "Revoke ci?" }).getByRole("button", { name: "Revoke token" }).click();
   await expect(tokens).toHaveCount(1);
 });
 

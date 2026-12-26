@@ -9,7 +9,6 @@
     type NotificationEvent,
     type NotificationRule,
   } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import { SETTINGS_SECTIONS } from "~/lib/ops/settings";
 
   // Notifications (NTA-71, NTA-43, M5-H): Apprise and Pushover channels, and the rules that send an
@@ -68,7 +67,9 @@
     device: "",
     apiUrl: "",
   });
-  const addChannel = useAction();
+  const addChannel = useMutation(api =>
+    api.api.v1["notification-channels"].post({ name: channelForm.name.trim(), settings: settingsOf() })
+  );
   function openAddChannel() {
     Object.assign(channelForm, {
       name: "",
@@ -112,9 +113,7 @@
     };
   }
   async function submitChannel() {
-    const result = await addChannel.run(api =>
-      api.api.v1["notification-channels"].post({ name: channelForm.name.trim(), settings: settingsOf() })
-    );
+    const result = await addChannel.run();
     if (!result) return;
     adding.value = false;
     notify({ tone: "success", title: `Channel ${result.name} added`, description: "Send a test to check it." });
@@ -122,12 +121,18 @@
   }
 
   const testing = ref<string>();
-  const channelAction = useAction();
+  // Test and enable or disable: the panel shows the failure of the last one.
+  const channelTest = useMutation((api, channel: NotificationChannel) =>
+    api.api.v1["notification-channels"]({ channelId: channel.id }).test.post()
+  );
+  const channelToggle = useMutation((api, channel: NotificationChannel) =>
+    api.api.v1["notification-channels"]({ channelId: channel.id }).patch({ enabled: !channel.enabled })
+  );
+  const channelFailure = computed(() => channelTest.failure.value ?? channelToggle.failure.value);
   async function test(channel: NotificationChannel) {
     testing.value = channel.id;
-    const result = await channelAction.run(api =>
-      api.api.v1["notification-channels"]({ channelId: channel.id }).test.post()
-    );
+    channelToggle.reset();
+    const result = await channelTest.run(channel);
     testing.value = undefined;
     if (result?.ok) notify({ tone: "success", title: `Test sent through ${channel.name}` });
     else if (result)
@@ -139,15 +144,15 @@
     void channels.refresh();
   }
   async function toggleChannel(channel: NotificationChannel) {
-    const result = await channelAction.run(api =>
-      api.api.v1["notification-channels"]({ channelId: channel.id }).patch({ enabled: !channel.enabled })
-    );
-    if (result) void channels.refresh();
+    channelTest.reset();
+    if (await channelToggle.run(channel)) void channels.refresh();
   }
 
   const doomedChannel = ref<NotificationChannel>();
   const removingChannel = ref(false);
-  const channelRemoval = useAction();
+  const channelRemoval = useMutation((api, channelId: string) =>
+    api.api.v1["notification-channels"]({ channelId }).delete()
+  );
   function openRemoveChannel(channel: NotificationChannel) {
     doomedChannel.value = channel;
     channelRemoval.reset();
@@ -156,7 +161,7 @@
   async function removeChannel() {
     const channelId = doomedChannel.value?.id;
     if (!channelId) return;
-    if (!(await channelRemoval.run(api => api.api.v1["notification-channels"]({ channelId }).delete()))) return;
+    if (!(await channelRemoval.run(channelId))) return;
     removingChannel.value = false;
     void channels.refresh();
     void rules.refresh();
@@ -178,7 +183,11 @@
     { value: ORGANIZATION, label: "The whole organization" },
     ...(projects.data.value?.items ?? []).map(project => ({ value: project.id, label: `Project ${project.slug}` })),
   ]);
-  const addRule = useAction();
+  const addRule = useMutation((api, projectId: string | undefined, body: CreateNotificationRule) =>
+    projectId
+      ? api.api.v1.projects({ projectId })["notification-rules"].post(body)
+      : api.api.v1["notification-rules"].post(body)
+  );
   function openAddRule() {
     Object.assign(ruleForm, {
       channelId: channelOptions.value[0]?.value ?? "",
@@ -196,26 +205,27 @@
       ...(ruleForm.kinds.length > 0 ? { filter: { environmentKinds: ruleForm.kinds } } : {}),
     };
     const projectId = ruleForm.scope === ORGANIZATION ? undefined : ruleForm.scope;
-    const result = await addRule.run(api =>
-      projectId
-        ? api.api.v1.projects({ projectId })["notification-rules"].post(body)
-        : api.api.v1["notification-rules"].post(body)
-    );
+    const result = await addRule.run(projectId, body);
     if (!result) return;
     addingRule.value = false;
     void rules.refresh();
   }
 
-  const ruleAction = useAction();
+  // Enable or disable, remove: the panel shows the failure of the last one.
+  const ruleToggle = useMutation((api, rule: NotificationRule) =>
+    api.api.v1["notification-rules"]({ ruleId: rule.id }).patch({ enabled: !rule.enabled })
+  );
+  const ruleRemoval = useMutation((api, rule: NotificationRule) =>
+    api.api.v1["notification-rules"]({ ruleId: rule.id }).delete()
+  );
+  const ruleFailure = computed(() => ruleToggle.failure.value ?? ruleRemoval.failure.value);
   async function toggleRule(rule: NotificationRule) {
-    const result = await ruleAction.run(api =>
-      api.api.v1["notification-rules"]({ ruleId: rule.id }).patch({ enabled: !rule.enabled })
-    );
-    if (result) void rules.refresh();
+    ruleRemoval.reset();
+    if (await ruleToggle.run(rule)) void rules.refresh();
   }
   async function removeRule(rule: NotificationRule) {
-    if (await ruleAction.run(api => api.api.v1["notification-rules"]({ ruleId: rule.id }).delete()))
-      void rules.refresh();
+    ruleToggle.reset();
+    if (await ruleRemoval.run(rule)) void rules.refresh();
   }
 </script>
 
@@ -300,8 +310,8 @@
           </div>
         </li>
       </ul>
-      <div v-if="channelAction.failure.value" class="px-4 pb-3">
-        <OpsFormError :failure="channelAction.failure.value" />
+      <div v-if="channelFailure" class="px-4 pb-3">
+        <OpsFormError :failure="channelFailure" />
       </div>
     </AppPanel>
 
@@ -353,8 +363,8 @@
           </div>
         </li>
       </ul>
-      <div v-if="ruleAction.failure.value" class="px-4 pb-3">
-        <OpsFormError :failure="ruleAction.failure.value" />
+      <div v-if="ruleFailure" class="px-4 pb-3">
+        <OpsFormError :failure="ruleFailure" />
       </div>
     </AppPanel>
 
@@ -463,15 +473,15 @@
       </template>
     </OpsDialog>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="removingChannel"
       :title="`Remove ${doomedChannel?.name ?? 'this channel'}?`"
-      confirm-label="Remove channel"
+      description="Its rules are removed with it."
+      action="Remove channel"
+      destructive
       :pending="channelRemoval.pending.value"
       :failure="channelRemoval.failure.value"
       @confirm="removeChannel"
-    >
-      Its rules are removed with it.
-    </OpsConfirmDialog>
+    />
   </div>
 </template>

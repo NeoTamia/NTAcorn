@@ -6,7 +6,6 @@
     SecretProviderSettings,
     SecretProviderTestResult,
   } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import { SETTINGS_SECTIONS } from "~/lib/ops/settings";
 
   // Secret providers of the organization (lot AA, spec M5 2): Infisical, Doppler and Vault, their
@@ -38,7 +37,9 @@
     credential: "",
   });
   const form = reactive(blank());
-  const create = useAction();
+  const create = useMutation(api =>
+    api.api.v1["secret-providers"].post({ name: form.name.trim(), kind: form.kind, settings: settingsOf() })
+  );
   watch(adding, open => {
     if (!open) Object.assign(form, blank());
   });
@@ -69,9 +70,7 @@
   }
 
   async function submit() {
-    const created = await create.run(api =>
-      api.api.v1["secret-providers"].post({ name: form.name.trim(), kind: form.kind, settings: settingsOf() })
-    );
+    const created = await create.run();
     if (!created) return;
     adding.value = false;
     void providers.refresh();
@@ -79,18 +78,20 @@
 
   // Checks and removals, one provider at a time.
   const results = reactive<Record<string, SecretProviderTestResult>>({});
-  const check = useAction();
+  const check = useMutation((api, provider: SecretProviderConfig) =>
+    api.api.v1["secret-providers"]({ providerId: provider.id }).test.post()
+  );
   async function test(provider: SecretProviderConfig) {
-    const result = await check.run(api => api.api.v1["secret-providers"]({ providerId: provider.id }).test.post());
+    const result = await check.run(provider);
     if (result) results[provider.id] = result;
   }
   const removing = ref<SecretProviderConfig>();
-  const removal = useAction();
+  const removal = useMutation((api, provider: SecretProviderConfig) =>
+    api.api.v1["secret-providers"]({ providerId: provider.id }).delete()
+  );
   async function remove() {
     if (!removing.value) return;
-    const done = await removal.run(api =>
-      api.api.v1["secret-providers"]({ providerId: removing.value?.id ?? "" }).delete()
-    );
+    const done = await removal.run(removing.value);
     if (!done) return;
     removing.value = undefined;
     void providers.refresh();
@@ -122,8 +123,16 @@
         ? api.api.v1.projects({ projectId: bindForm.projectId }).environments.get()
         : { data: { items: [] }, error: null }
   );
-  const binding = useAction();
-  const unbinding = useAction();
+  const binding = useMutation((api, provider: SecretProviderConfig) =>
+    api.api.v1["secret-providers"]({ providerId: provider.id }).bindings.post({
+      projectId: bindForm.projectId,
+      ...(bindForm.environmentId ? { environmentId: bindForm.environmentId } : {}),
+      scope: scopeOf(provider.kind),
+    })
+  );
+  const unbinding = useMutation((api, provider: SecretProviderConfig, bindingId: string) =>
+    api.api.v1["secret-providers"]({ providerId: provider.id }).bindings({ bindingId }).delete()
+  );
   const projectName = (id: string) => projects.data.value?.items.find(project => project.id === id)?.slug ?? id;
 
   function scopeOf(kind: SecretProviderConfig["kind"]): SecretProviderScope {
@@ -147,13 +156,7 @@
   async function bind() {
     const provider = selected.value;
     if (!provider) return;
-    const created = await binding.run(api =>
-      api.api.v1["secret-providers"]({ providerId: provider.id }).bindings.post({
-        projectId: bindForm.projectId,
-        ...(bindForm.environmentId ? { environmentId: bindForm.environmentId } : {}),
-        scope: scopeOf(provider.kind),
-      })
-    );
+    const created = await binding.run(provider);
     if (!created) return;
     Object.assign(bindForm, { path: "", mount: "", workspace: "", slug: "", project: "", config: "" });
     void bindings.refresh();
@@ -162,9 +165,7 @@
   async function unbind(bindingId: string) {
     const provider = selected.value;
     if (!provider) return;
-    const done = await unbinding.run(api =>
-      api.api.v1["secret-providers"]({ providerId: provider.id }).bindings({ bindingId }).delete()
-    );
+    const done = await unbinding.run(provider, bindingId);
     if (done) void bindings.refresh();
   }
 
@@ -260,18 +261,17 @@
       </template>
     </OpsDialog>
 
-    <OpsConfirmDialog
+    <AppConfirm
       :open="removing !== undefined"
       :title="`Remove ${removing?.name}?`"
-      confirm-label="Remove provider"
+      description="Its bindings go with it. Running deployments keep their frozen secrets; the next deployment of a variable that references it fails until it is replaced."
+      action="Remove provider"
+      destructive
       :pending="removal.pending.value"
       :failure="removal.failure.value"
       @update:open="open => (removing = open ? removing : undefined)"
       @confirm="remove"
-    >
-      Its bindings go with it. Running deployments keep their frozen secrets; the next deployment of a variable that
-      references it fails until it is replaced.
-    </OpsConfirmDialog>
+    />
 
     <AppPanel
       title="Secret providers"

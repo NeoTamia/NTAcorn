@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { ShieldCheck, Trash2, Users } from "@lucide/vue";
   import type { OrganizationRole, User } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import { ORGANIZATION_ROLE_OPTIONS, USER_SECTIONS, projectRoleLabel } from "~/lib/ops/users";
 
   // Members of the organization (spec M4 2): their organization role, a link to their project
@@ -13,17 +12,19 @@
   const canManage = useCan("manageUsers", "Membership");
   const sorted = computed(() => (users.data.value?.items ?? []).toSorted((a, b) => a.name.localeCompare(b.name)));
 
-  const change = useAction();
+  const change = useMutation((api, user: User, role: OrganizationRole) =>
+    api.api.v1.users({ userId: user.id }).patch({ role })
+  );
   async function setRole(user: User, role: OrganizationRole) {
     if (role === user.role) return;
-    await change.run(api => api.api.v1.users({ userId: user.id }).patch({ role }));
+    await change.run(user, role);
     // Refused or not, the list shows the role the API holds.
     void users.refresh();
   }
 
   const doomed = ref<User>();
   const removing = ref(false);
-  const removal = useAction();
+  const removal = useMutation((api, userId: string) => api.api.v1.users({ userId }).delete());
   function openRemove(user: User) {
     doomed.value = user;
     removal.reset();
@@ -32,7 +33,7 @@
   async function remove() {
     const userId = doomed.value?.id;
     if (!userId) return;
-    if (!(await removal.run(api => api.api.v1.users({ userId }).delete()))) return;
+    if (!(await removal.run(userId))) return;
     removing.value = false;
     void users.refresh();
   }
@@ -113,15 +114,15 @@
       <div v-if="change.failure.value" class="px-4 pb-3"><OpsFormError :failure="change.failure.value" /></div>
     </AppPanel>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="removing"
       :title="`Remove ${doomed?.name || doomed?.email || 'this member'}?`"
-      confirm-label="Remove member"
+      description="Their membership and project roles go: they lose access to this organization. The audit log keeps what they did."
+      action="Remove member"
+      destructive
       :pending="removal.pending.value"
       :failure="removal.failure.value"
       @confirm="remove"
-    >
-      Their membership and project roles go: they lose access to this organization. The audit log keeps what they did.
-    </OpsConfirmDialog>
+    />
   </div>
 </template>

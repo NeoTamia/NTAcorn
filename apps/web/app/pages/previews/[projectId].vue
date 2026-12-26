@@ -7,7 +7,6 @@
     type PutPreviewPolicy,
   } from "@neotamia/ntacorn-contracts";
   import { describeTtl, shortSha, templateLabel } from "~/lib/git";
-  import { useAction } from "~/lib/ops/action";
 
   // Preview policy of a project (edit) and its previews: approve a fork's pull request (I34),
   // destroy a preview. The basic auth password is write-only: the API never returns it.
@@ -64,7 +63,9 @@
     user: "",
     password: "",
   });
-  const save = useAction();
+  const save = useMutation((api, body: PutPreviewPolicy) =>
+    api.api.v1.projects({ projectId: projectId.value })["preview-policy"].put(body)
+  );
   function openEdit() {
     const current = policy.data.value;
     Object.assign(form, {
@@ -95,29 +96,32 @@
         ? { user: form.user.trim(), ...(form.password ? { password: form.password } : {}) }
         : null,
     };
-    const result = await save.run(api =>
-      api.api.v1.projects({ projectId: projectId.value })["preview-policy"].put(body)
-    );
+    const result = await save.run(body);
     form.password = "";
     if (!result) return;
     editing.value = false;
     void policy.refresh();
   }
 
-  const act = useAction();
+  const act = useMutation((api, preview: Preview) =>
+    api.api.v1
+      .projects({ projectId: projectId.value })
+      .previews({ pr: String(preview.pullRequest) })
+      .approve.post()
+  );
   async function approve(preview: Preview) {
-    const result = await act.run(api =>
-      api.api.v1
-        .projects({ projectId: projectId.value })
-        .previews({ pr: String(preview.pullRequest) })
-        .approve.post()
-    );
+    const result = await act.run(preview);
     if (result) void previews.refresh();
   }
 
   const doomed = ref<Preview>();
   const destroying = ref(false);
-  const destruction = useAction();
+  const destruction = useMutation((api, pr: number) =>
+    api.api.v1
+      .projects({ projectId: projectId.value })
+      .previews({ pr: String(pr) })
+      .delete()
+  );
   function openDestroy(preview: Preview) {
     doomed.value = preview;
     destruction.reset();
@@ -126,12 +130,7 @@
   async function destroy() {
     const pr = doomed.value?.pullRequest;
     if (pr === undefined) return;
-    const result = await destruction.run(api =>
-      api.api.v1
-        .projects({ projectId: projectId.value })
-        .previews({ pr: String(pr) })
-        .delete()
-    );
+    const result = await destruction.run(pr);
     if (!result) return;
     destroying.value = false;
     void previews.refresh();
@@ -351,15 +350,15 @@
       </template>
     </OpsDialog>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="destroying"
       :title="`Destroy the preview of PR #${doomed?.pullRequest ?? ''}?`"
-      confirm-label="Destroy preview"
+      description="Its environment, containers and URL go. A new push to the pull request creates it again."
+      action="Destroy preview"
+      destructive
       :pending="destruction.pending.value"
       :failure="destruction.failure.value"
       @confirm="destroy"
-    >
-      Its environment, containers and URL go. A new push to the pull request creates it again.
-    </OpsConfirmDialog>
+    />
   </div>
 </template>

@@ -6,7 +6,6 @@
     OrganizationRole,
     PrincipalProjectRole,
   } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import {
     ORGANIZATION_ROLE_HINTS,
     ORGANIZATION_ROLE_OPTIONS,
@@ -31,7 +30,13 @@
   const inviting = ref(false);
   const form = reactive({ email: "", role: "member" as OrganizationRole, projectRoles: [] as PrincipalProjectRole[] });
   const created = ref<CreateInvitationResult>();
-  const invite = useAction();
+  const invite = useMutation(api =>
+    api.api.v1.invitations.post({
+      email: form.email.trim().toLowerCase(),
+      role: form.role,
+      ...(form.projectRoles.length > 0 ? { projectRoles: form.projectRoles } : {}),
+    })
+  );
   function openInvite() {
     Object.assign(form, { email: "", role: "member", projectRoles: [] });
     created.value = undefined;
@@ -39,13 +44,7 @@
     inviting.value = true;
   }
   async function submit() {
-    const result = await invite.run(api =>
-      api.api.v1.invitations.post({
-        email: form.email.trim().toLowerCase(),
-        role: form.role,
-        ...(form.projectRoles.length > 0 ? { projectRoles: form.projectRoles } : {}),
-      })
-    );
+    const result = await invite.run();
     if (!result) return;
     created.value = result;
     void invitations.refresh();
@@ -56,7 +55,7 @@
 
   const doomed = ref<Invitation>();
   const revoking = ref(false);
-  const revocation = useAction();
+  const revocation = useMutation((api, invitationId: string) => api.api.v1.invitations({ invitationId }).delete());
   function openRevoke(invitation: Invitation) {
     doomed.value = invitation;
     revocation.reset();
@@ -65,7 +64,7 @@
   async function revoke() {
     const invitationId = doomed.value?.id;
     if (!invitationId) return;
-    if (!(await revocation.run(api => api.api.v1.invitations({ invitationId }).delete()))) return;
+    if (!(await revocation.run(invitationId))) return;
     revoking.value = false;
     void invitations.refresh();
   }
@@ -161,15 +160,15 @@
       </template>
     </OpsDialog>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="revoking"
       :title="`Revoke the invitation of ${doomed?.email ?? ''}?`"
-      confirm-label="Revoke invitation"
+      description="Its link stops working at once."
+      action="Revoke invitation"
+      destructive
       :pending="revocation.pending.value"
       :failure="revocation.failure.value"
       @confirm="revoke"
-    >
-      Its link stops working at once.
-    </OpsConfirmDialog>
+    />
   </div>
 </template>

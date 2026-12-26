@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { ScrollText } from "@lucide/vue";
   import { AUDIT_ACTIONS, type AuditEvent, type AuditOutcome, type AuditQuery } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import { SETTINGS_SECTIONS } from "~/lib/ops/settings";
 
   // The audit log (spec M4 2, GET /audit of lot V): most recent first, paged by event id
@@ -32,7 +31,7 @@
   const events = ref<AuditEvent[]>([]);
   const cursor = ref<string>();
   const loaded = ref(false);
-  const load = useAction();
+  const load = useMutation((api, request: AuditQuery) => api.api.v1.audit.get({ query: request }));
 
   function query(before?: string): AuditQuery {
     return {
@@ -46,7 +45,7 @@
   }
 
   async function fetchPage(reset: boolean) {
-    const result = await load.run(api => api.api.v1.audit.get({ query: query(reset ? undefined : cursor.value) }));
+    const result = await load.run(query(reset ? undefined : cursor.value));
     if (!result) return;
     events.value = reset ? result.items : [...events.value, ...result.items];
     cursor.value = result.nextCursor;
