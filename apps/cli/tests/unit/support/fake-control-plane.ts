@@ -1,3 +1,4 @@
+import type { VariableInput } from "@neotamia/ntacorn-contracts";
 import {
   AcornError,
   LOCAL_SERVER_ID,
@@ -37,6 +38,8 @@ export interface FakeState {
   tokens: string[];
   /** GET /servers answers 501, as on `dev` before lot M. */
   serversUnavailable: boolean;
+  /** Variables by environment or resource id, as the API returns them (no secret value). */
+  variables?: Map<string, VariableInput[]>;
 }
 
 export const localServer = (): Server => ({
@@ -212,6 +215,32 @@ function fakeControlPlane(state: FakeState, extra: Partial<ControlPlane>): Contr
     listDomains: async (resourceId: string) => ({
       items: state.domains.filter(item => item.resourceId === resourceId),
     }),
+    async listVariables(scope: { environmentId?: string; resourceId?: string }) {
+      const stored: VariableInput[] =
+        (state.variables ??= new Map<string, VariableInput[]>()).get(scope.resourceId ?? scope.environmentId ?? "") ??
+        [];
+      return {
+        items: stored.map(variable => {
+          const secret = variable.isSecret === true || variable.secretRef !== undefined;
+          return {
+            key: variable.key,
+            isSecret: secret,
+            profile: "default" as const,
+            ...(secret ? {} : { value: variable.value }),
+            ...(variable.secretRef ? { secretRef: variable.secretRef } : {}),
+            ...(variable.mountPath ? { mountPath: variable.mountPath } : {}),
+            updatedAt: NOW,
+          };
+        }),
+      };
+    },
+    async replaceVariables(scope: { environmentId?: string; resourceId?: string }, input: VariableInput[]) {
+      (state.variables ??= new Map<string, VariableInput[]>()).set(
+        scope.resourceId ?? scope.environmentId ?? "",
+        input
+      );
+      return this.listVariables(scope);
+    },
   };
 
   const deployments = {

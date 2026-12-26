@@ -37,13 +37,13 @@ import {
   type RuntimeEvent,
   type SecretProviderRegistry,
   type SecretRef,
+  type SecretResolveContext,
   type SecretResolver,
   type SourceFetcher,
 } from "@neotamia/ntacorn-contracts";
 import { deriveDeploymentSpec, parsePaasYaml, resolveInheritance, specHash } from "@neotamia/ntacorn-project-config";
 import { Value } from "typebox/value";
 import type { EventBus } from "./bus";
-import { materializeVariableSecrets } from "./secrets";
 
 // Deployment pipeline (spec 4.4): claim, fetch, resolve, build, snapshot, secrets, seed, apply,
 // verify, activate. It drives ports only; the composition root (apps/api) provides the
@@ -215,6 +215,9 @@ export async function resolveDeploymentSecrets(
     environmentId: string;
     signal: AbortSignal;
     reuse?: readonly FrozenSecret[] | null | undefined;
+    /** The deployed resource and the variables its context loaded at the start (NTA-44). */
+    resourceId?: string | undefined;
+    variables?: SecretResolveContext["variables"];
   }
 ): Promise<FrozenSecret[]> {
   const needed = secretRefsOf(spec);
@@ -226,7 +229,12 @@ export async function resolveDeploymentSecrets(
     if (previous && sameRef(previous.ref, entry.ref)) frozen.set(entry.key, previous);
     else missing.set(entry.ref.provider, [...(missing.get(entry.ref.provider) ?? []), entry]);
   }
-  const ctx = { environmentId: options.environmentId, signal: options.signal };
+  const ctx: SecretResolveContext = {
+    environmentId: options.environmentId,
+    signal: options.signal,
+    ...(options.resourceId === undefined ? {} : { resourceId: options.resourceId }),
+    ...(options.variables === undefined ? {} : { variables: options.variables }),
+  };
   for (const entries of missing.values()) {
     if (options.signal.aborted) throw options.signal.reason;
     const provider = await options.providers.forRef((entries[0] as { ref: SecretRef }).ref, ctx);
@@ -446,6 +454,9 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
           environmentId: ctx.environment.id,
           signal: cancellable,
           reuse,
+          // The builtin provider reads the variables the deployment started with (NTA-44).
+          resourceId: ctx.resource.id,
+          variables: ctx.variables,
         });
         await secrets.snapshots.write(deploymentId, frozen);
         resolveSecret = frozenSecretResolver(frozen);
@@ -463,8 +474,7 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       await context.setResourceStatus(record.resourceId, "deploying");
       let superseded =
         spec.strategy === "recreate" ? await store.supersedeActive(record.resourceId, deploymentId) : null;
-      // Without the M5 secrets dependency, secret variables are injected from the context (M4-D).
-      const result = await agent.deploy(resolveSecret ? spec : materializeVariableSecrets(spec, ctx), {
+      const result = await agent.deploy(spec, {
         signal: lease.signal,
         emit: onRuntimeEvent,
         ...(resolveSecret ? { resolveSecret } : {}),

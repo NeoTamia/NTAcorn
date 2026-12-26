@@ -5,6 +5,7 @@ import { RedisClient } from "bun";
 import {
   AcornError,
   EVENT_NAMES,
+  type AgentClient,
   type AcornEvent,
   type Authenticator,
   type Builder,
@@ -20,6 +21,7 @@ import {
   createEventBus,
   type ConfigEngine,
   type GitCredentialPort,
+  type PipelineSecrets,
   type WorkspacePort,
 } from "@neotamia/ntacorn-core";
 import {
@@ -145,6 +147,10 @@ export interface HarnessOptions {
   log?: Logger | undefined;
   /** M4: who calls the API. Default: the administrator token (TOKEN) only. */
   authenticator?: Authenticator | undefined;
+  /** M5 (lot AA): the secrets step of the pipeline. Default: none, the step is skipped. */
+  secrets?: ((repositories: Repositories) => PipelineSecrets) | undefined;
+  /** The agent of the local server, for the instance. Default: the fake agent (`agent`). */
+  localAgent?: ((instanceId: string) => AgentClient) | undefined;
   /** M3: the Git provider and what goes with it; the harness adds the webhook queue and the states. */
   git?:
     | ((repositories: Repositories) => Omit<GitDependencies, "events" | "states"> & { credentials?: GitCredentialPort })
@@ -195,7 +201,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     return remote;
   };
   const agents = createAgentRegistry({
-    local: agent,
+    local: options.localAgent?.(instance.instanceId) ?? agent,
     directory: repositories,
     createRemote:
       options.createRemote?.({ instanceId: instance.instanceId, ca }) ??
@@ -231,6 +237,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     config,
     bus,
     leaseMs: options.leaseMs,
+    secrets: options.secrets?.(repositories),
   });
   const controlPlane = createControlPlane({
     repositories,

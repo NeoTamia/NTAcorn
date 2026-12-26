@@ -1,4 +1,4 @@
-import type { Variable, VariableInput } from "@neotamia/ntacorn-contracts";
+import type { SecretRef, Variable, VariableInput } from "@neotamia/ntacorn-contracts";
 
 /** EnvKeySchema of the contracts. */
 export const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -17,6 +17,10 @@ export interface VariableDraft {
   storedSecret: boolean;
   originalKey?: string | undefined;
   replace: boolean;
+  /** M5: the secret is read from a provider; the row keeps the reference until it is replaced. */
+  secretRef?: SecretRef | undefined;
+  /** M5-A: a secret mounted as a file at this absolute path; empty for an environment variable. */
+  mountPath: string;
 }
 
 let nextDraftId = 1;
@@ -32,11 +36,13 @@ export function toDrafts(variables: readonly Variable[]): VariableDraft[] {
       storedSecret: variable.isSecret,
       originalKey: variable.key,
       replace: false,
+      ...(variable.secretRef ? { secretRef: variable.secretRef } : {}),
+      mountPath: variable.mountPath ?? "",
     }));
 }
 
 export function emptyDraft(): VariableDraft {
-  return { id: nextDraftId++, key: "", value: "", isSecret: false, storedSecret: false, replace: false };
+  return { id: nextDraftId++, key: "", value: "", isSecret: false, storedSecret: false, replace: false, mountPath: "" };
 }
 
 /** Whether a row still holds the stored secret value (unchanged key, no new value). */
@@ -56,6 +62,8 @@ export function draftProblems(drafts: readonly VariableDraft[]): Map<number, str
     else if (seen.has(key)) problems.set(draft.id, `${key} is already in the list.`);
     else if (draft.isSecret && !keepsStoredSecret(draft) && draft.value === "")
       problems.set(draft.id, "Enter the secret value.");
+    else if (draft.isSecret && draft.mountPath.trim() && !draft.mountPath.trim().startsWith("/"))
+      problems.set(draft.id, "The file path must be absolute.");
     if (key) seen.set(key, draft.id);
   }
   return problems;
@@ -68,8 +76,12 @@ export function draftProblems(drafts: readonly VariableDraft[]): Map<number, str
 export function toVariableInputs(drafts: readonly VariableDraft[]): VariableInput[] {
   return drafts.map(draft => {
     const key = draft.key.trim();
-    if (keepsStoredSecret(draft)) return { key, isSecret: true };
-    return { key, value: draft.value, isSecret: draft.isSecret };
+    const path = draft.mountPath.trim();
+    const mount = draft.isSecret && path ? { mountPath: path } : {};
+    // A provider reference has no value to keep: it goes back as the reference itself.
+    if (keepsStoredSecret(draft) && draft.secretRef) return { key, secretRef: draft.secretRef, ...mount };
+    if (keepsStoredSecret(draft)) return { key, isSecret: true, ...mount };
+    return { key, value: draft.value, isSecret: draft.isSecret, ...mount };
   });
 }
 
@@ -80,6 +92,7 @@ export function draftsChanged(drafts: readonly VariableDraft[], variables: reado
   return drafts.some(draft => {
     const stored = byKey.get(draft.key.trim());
     if (!stored || stored.isSecret !== draft.isSecret) return true;
+    if ((stored.mountPath ?? "") !== (draft.isSecret ? draft.mountPath.trim() : "")) return true;
     return draft.isSecret ? !keepsStoredSecret(draft) : stored.value !== draft.value;
   });
 }

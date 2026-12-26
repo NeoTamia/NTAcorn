@@ -1,5 +1,5 @@
-import type { DeploymentSpec } from "@neotamia/ntacorn-contracts";
-import { whoamiSpec, withSecondNetwork, withVolume } from "./support";
+import { secretsDirectory, type DeploymentSpec, type EmittedSecrets } from "@neotamia/ntacorn-contracts";
+import { DEPLOYMENT_ID, whoamiSpec, withSecondNetwork, withVolume } from "./support";
 
 function edit(spec: DeploymentSpec, change: (service: DeploymentSpec["services"][number]) => void): DeploymentSpec {
   const next = structuredClone(spec);
@@ -57,4 +57,30 @@ export const CASES: Record<string, () => DeploymentSpec> = {
         { name: "WORKERS", value: "4" },
       ];
     }),
+  secrets: () => {
+    const spec = edit(whoamiSpec(), service => {
+      service.secrets = ["API_KEY", "DB_PASSWORD"];
+    });
+    spec.secrets = [
+      {
+        key: "API_KEY",
+        secretRef: { provider: "acorn", key: `environment/${spec.environment.id}/API_KEY` },
+        target: { kind: "env", name: "API_KEY" },
+      },
+      {
+        key: "DB_PASSWORD",
+        secretRef: { provider: "0194d1a0-0000-7000-8000-00000000000f", key: "DB_PASSWORD" },
+        target: { kind: "file", path: "/run/secrets/db-password" },
+      },
+    ];
+    return spec;
+  },
+};
+
+/** Test values only. What the runtime resolves for each case with secrets (M5-A). */
+export const CASE_SECRETS: Record<string, EmittedSecrets> = {
+  secrets: {
+    values: { API_KEY: "test-api-key-$1" },
+    files: { DB_PASSWORD: `${secretsDirectory(DEPLOYMENT_ID)}/DB_PASSWORD` },
+  },
 };

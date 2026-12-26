@@ -45,6 +45,8 @@ export interface ApiEnv {
   githubWebUrl: string | undefined;
   /** ACORN_PREVIEW_SWEEP_MS: period of the preview TTL sweeper. */
   previewSweepMs: number;
+  /** ACORN_SECRETS_DIR (M5-A): tmpfs of the local server's secret files. Default /run/acorn/secrets. */
+  secretsDir: string | undefined;
   /** NOTIFICATION_DEDUP_WINDOW_MS (M5-H): an identical notification at most once per channel in it; 0 is off. */
   notificationDedupWindowMs: number;
   /** NOTIFICATION_RETRY_BASE_MS: delay of a failed notification's first retry, four times longer each time. */
@@ -175,6 +177,7 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     githubApiUrl: baseUrl("ACORN_GITHUB_API_URL", ["https:", "http:"]),
     githubWebUrl: baseUrl("ACORN_GITHUB_WEB_URL", ["https:", "http:"]),
     previewSweepMs: milliseconds("ACORN_PREVIEW_SWEEP_MS", 60_000, 1_000, 3_600_000),
+    secretsDir: process.env.ACORN_SECRETS_DIR || undefined,
     notificationDedupWindowMs: milliseconds(
       "NOTIFICATION_DEDUP_WINDOW_MS",
       NOTIFICATION_DEDUP_WINDOW_MS,

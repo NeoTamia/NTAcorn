@@ -1,4 +1,5 @@
 import { Type, type Static, type StaticDecode } from "typebox";
+import { AcornError } from "./errors";
 import {
   DateTimeSchema,
   IdSchema,
@@ -9,6 +10,7 @@ import {
   type Result,
   type SecretRef,
 } from "./common";
+import type { ConfigVariable } from "./config";
 
 // Secret providers of M5 (spec M5 2, M5-A to M5-D, NTA-69). A deployment spec carries SecretRef
 // only (Q8); the control plane resolves them at apply time, freezes the values of the revision
@@ -185,6 +187,14 @@ export interface ResolvedSecret {
 export interface SecretResolveContext {
   environmentId: string;
   signal?: AbortSignal | undefined;
+  /** The resource deployed: the builtin provider refuses a reference to another resource's variable. */
+  resourceId?: string | undefined;
+  /**
+   * The variables the deployment's context loaded when it started (decrypted). The builtin provider
+   * reads them instead of the database, so a variable changed during a deployment waits for the
+   * next one (NTA-44).
+   */
+  variables?: readonly ConfigVariable[] | undefined;
 }
 
 /**
@@ -267,6 +277,65 @@ export function secretRefsOf(spec: {
     for (const entry of service.env)
       if ("secretRef" in entry && !found.has(entry.name)) found.set(entry.name, entry.secretRef);
   return [...found].map(([key, ref]) => ({ key, ref }));
+}
+
+/** Mode of a secret file in a deployment's tmpfs directory (M5-A): read-only for its owner. */
+export const SECRET_FILE_MODE = 0o400;
+
+/**
+ * The per-deployment tmpfs of secret files on a node (M5-A), implemented by `@neotamia/ntacorn-
+ * secrets/tmpfs` and used by the Docker runtime: one directory per deployment
+ * (`secretsDirectory`), one file per secret, removed once the deployment is replaced or removed.
+ * A deployment with a `file` secret gets every secret written, the `env` ones included, so that the
+ * node can redact its logs after a restart; only the `file` targets are mounted. One with `env`
+ * secrets only writes nothing: the runtime needs no tmpfs for it.
+ */
+export interface DeploymentSecretFiles {
+  /** Replaces the directory of the deployment; returns the path of each key's file. */
+  write(
+    target: { deploymentId: string; resourceId: string },
+    secrets: readonly DeliveredSecret[]
+  ): Promise<Record<string, string>>;
+  /** The secrets of a deployment, or null when its directory is gone (node restarted, removed). */
+  read(deploymentId: string): Promise<DeliveredSecret[] | null>;
+  /** Removes the directories of the resource's other deployments; returns their ids. */
+  retain(resourceId: string, deploymentId: string): Promise<string[]>;
+  /** Removes every directory of the resource; returns the deployment ids. */
+  removeResource(resourceId: string): Promise<string[]>;
+}
+
+const refKeyOf = (ref: SecretRef): string => JSON.stringify([ref.provider, ref.key, ref.version ?? null]);
+
+/** What a resolver gives for every secret of a spec, by key (M5-A): the payload of `deploy.secrets`. */
+export async function deliveredSecrets(
+  spec: Parameters<typeof secretRefsOf>[0],
+  resolver: { resolve(ref: SecretRef): Promise<string> } | undefined
+): Promise<DeliveredSecret[]> {
+  const needed = secretRefsOf(spec);
+  if (needed.length === 0) return [];
+  if (!resolver) throw new AcornError("SECRET_NOT_FOUND", "The secrets of the deployment were not resolved");
+  return Promise.all(needed.map(async ({ key, ref }) => ({ key, value: await resolver.resolve(ref) })));
+}
+
+/** The resolver of a spec over the secrets a deploy operation carried (agent side of M5-A). */
+export function deliveredSecretResolver(
+  spec: Parameters<typeof secretRefsOf>[0],
+  delivered: readonly DeliveredSecret[]
+): { resolve(ref: SecretRef): Promise<string> } {
+  const values = new Map(delivered.map(secret => [secret.key, secret.value]));
+  const byRef = new Map<string, string>();
+  for (const { key, ref } of secretRefsOf(spec)) {
+    const value = values.get(key);
+    if (value !== undefined) byRef.set(refKeyOf(ref), value);
+  }
+  return {
+    async resolve(ref) {
+      const value = byRef.get(refKeyOf(ref));
+      if (value === undefined)
+        throw new AcornError("SECRET_NOT_FOUND", "The secret was not delivered with the deployment");
+      return value;
+    },
+  };
 }
 
 // API v1 bodies (lot AA).

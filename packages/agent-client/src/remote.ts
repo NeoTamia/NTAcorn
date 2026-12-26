@@ -11,6 +11,7 @@ import {
   OperationEventSchema,
   RuntimeStatusSchema,
   StartOperationResultSchema,
+  deliveredSecrets,
   parseWith,
   type AgentBuildRequest,
   type AgentClient,
@@ -319,8 +320,16 @@ export function createRemoteAgent(options: RemoteAgentOptions): RemoteAgent {
   }
 
   return {
-    deploy(spec, ctx) {
-      return runOperation("deploy", `${spec.deploymentId}:deploy`, { spec }, ctx.signal, event => ctx.emit(event));
+    async deploy(spec, ctx) {
+      // M5-A: the frozen values travel in the operation, over mTLS, and stay in the agent's memory.
+      const secrets = await deliveredSecrets(spec, ctx.resolveSecret);
+      return runOperation(
+        "deploy",
+        `${spec.deploymentId}:deploy`,
+        { spec, ...(secrets.length > 0 ? { secrets } : {}) },
+        ctx.signal,
+        event => ctx.emit(event)
+      );
     },
 
     async build(request, ctx) {
