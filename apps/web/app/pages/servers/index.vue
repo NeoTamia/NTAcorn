@@ -68,7 +68,7 @@
       "
     >
       <div v-if="created" class="space-y-4">
-        <OpsOneTimeSecret label="Join command" :value="created.joinCommand" multiline />
+        <OpsOneTimeSecret label="Join command" :value="created.joinCommand" />
         <p class="text-xs text-slate-600">
           The token expires <AppTime :value="created.expiresAt" />. A lost token is replaced from the server's page.
         </p>

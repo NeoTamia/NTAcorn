@@ -73,7 +73,8 @@
             <p class="text-sm font-medium text-slate-900">No GitHub App yet</p>
             <p class="mt-1 max-w-xl text-[0.8125rem] leading-5 text-slate-600">
               NTAcorn prepares the App's manifest; GitHub creates the App and hands its keys back, which NTAcorn stores
-              encrypted. You will confirm the creation on GitHub.
+              encrypted. You will confirm the creation on GitHub. From a terminal:
+              <code class="font-mono">acorn git app setup</code>.
             </p>
           </div>
         </div>

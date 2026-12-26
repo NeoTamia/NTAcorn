@@ -14,7 +14,15 @@ export interface Action {
   reset(): void;
 }
 
-export function useAction(): Action {
+export interface ActionOptions {
+  /**
+   * A 401 that is not about the stored token (the single-use state of the GitHub callback) keeps
+   * the visitor signed in.
+   */
+  keepTokenOn401?: boolean;
+}
+
+export function useAction(options: ActionOptions = {}): Action {
   const pending = ref(false);
   const failure = ref<ApiFailure>();
   const { clearToken } = useToken();
@@ -28,7 +36,7 @@ export function useAction(): Action {
     } catch (error) {
       const next = toApiFailure(error);
       failure.value = next;
-      if (next.status === 401) {
+      if (next.status === 401 && !options.keepTokenOn401) {
         clearToken();
         void navigateTo({ path: "/login", query: { reason: "rejected", next: route.fullPath } });
       }

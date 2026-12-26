@@ -143,7 +143,7 @@
           description="The previous unused tokens of this server are revoked."
         >
           <div v-if="rotation" class="space-y-3">
-            <OpsOneTimeSecret label="Join command" :value="rotation.joinCommand" multiline />
+            <OpsOneTimeSecret label="Join command" :value="rotation.joinCommand" />
             <p class="text-xs text-slate-600">The token expires <AppTime :value="rotation.expiresAt" />.</p>
           </div>
           <OpsFormError v-else-if="rotate.failure.value" :failure="rotate.failure.value" />

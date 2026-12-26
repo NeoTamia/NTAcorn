@@ -10,7 +10,8 @@
 
   const route = useRoute();
   const router = useRouter();
-  const complete = useAction();
+  // A refused state answers 401 without saying anything about the stored token.
+  const complete = useAction({ keepTokenOn401: true });
   const app = ref<GitApp>();
   const missing = ref(false);
 
