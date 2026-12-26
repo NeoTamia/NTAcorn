@@ -1,0 +1,35 @@
+# Throwaway Docker host of the M5 acceptance (tests/m5/run.ts, spec M5 3.3), in the Compose project
+# `ntacorn-m5` reserved to lot AF (spec M5 3.4). The host is Docker-in-Docker: a separate engine
+# with its own images, containers, networks and volumes, so that the instance and every resource it
+# deploys share nothing with the machine's engine, whose address pools are nearly spent, and the
+# cleanup is `down --volumes`. install.sh installs NTAcorn in it as root, as on a fresh server.
+#
+# - Its edge listens on 18760 and 18761 inside the host, published on the machine's loopback only.
+# - The outside services (Vault, the S3 server, the fakes) run on the machine's loopback; the run
+#   relays them on this project network's gateway, which the API container reaches through host
+#   entries (tests/m5/instance.override.yaml).
+# - The repository is mounted read-only at /src (install.sh, compose files), the run's directory at
+#   /m5, read-only too (the log forwarder settings, the fake GitHub's repositories).
+name: ${M5_COMPOSE_PROJECT:-ntacorn-m5}
+
+services:
+  host:
+    image: docker:29.10.1-dind@sha256:637dfe00c0d4978768f4037864ecf8cb35f7a7ca6125f588fda21846f324141f
+    privileged: true
+    hostname: acorn-host
+    environment:
+      # No TCP listener and no TLS material: the run reaches the engine with `docker exec` only.
+      DOCKER_TLS_CERTDIR: ""
+    command: ["dockerd", "--host=unix:///var/run/docker.sock"]
+    healthcheck:
+      test: ["CMD", "docker", "info", "--format", "{{.ServerVersion}}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    ports:
+      - "127.0.0.1:${M5_EDGE_HTTP_PORT:-18760}:${M5_EDGE_HTTP_PORT:-18760}"
+      - "127.0.0.1:${M5_EDGE_HTTPS_PORT:-18761}:${M5_EDGE_HTTPS_PORT:-18761}"
+    volumes:
+      - ../..:/src:ro
+      - ${M5_RUN_DIR:?set M5_RUN_DIR}:/m5:ro
+      - /var/lib/docker
