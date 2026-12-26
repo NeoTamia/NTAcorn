@@ -65,6 +65,14 @@ Settings (environment variables, kept in <install dir>/.env):
   ACORN_SECRETS_DIR      Secret files (default <install dir>/secrets)
   ACORN_EDGE_BIND_ADDRESS, ACORN_EDGE_HTTP_PORT, ACORN_EDGE_HTTPS_PORT   Edge (0.0.0.0, 80, 443)
   ACORN_LOCAL_AGENT      false for a control plane that runs no workload (default true)
+
+Sign-in providers and invitation mail (optional, kept in the .env; see docs/install.md):
+  ACORN_AUTH_GITHUB_CLIENT_ID, ACORN_AUTH_GOOGLE_CLIENT_ID, ACORN_AUTH_MICROSOFT_CLIENT_ID,
+  ACORN_AUTH_MICROSOFT_TENANT_ID, ACORN_AUTH_OIDC_ISSUER, ACORN_AUTH_OIDC_CLIENT_ID, ACORN_AUTH_OIDC_NAME
+  ACORN_AUTH_<PROVIDER>_CLIENT_SECRET_FILE   File holding the client secret (GITHUB, GOOGLE, MICROSOFT, OIDC)
+  ACORN_SMTP_HOST, ACORN_SMTP_PORT, ACORN_SMTP_SECURITY, ACORN_SMTP_FROM, ACORN_SMTP_USER
+  ACORN_SMTP_PASSWORD_FILE                   File holding the SMTP password
+  A secret file is copied into ACORN_SECRETS_DIR; delete the copy and run again to remove it.
 EOF
 }
 
@@ -172,6 +180,11 @@ url_port_suffix() {
 
 random_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
+NL='
+'
+# The value of the variable named $1.
+value_of() { eval "printf '%s' \"\${$1:-}\""; }
+
 # A terminal can be opened: without a controlling terminal /dev/tty exists but cannot be opened.
 interactive() { [ "$ASSUME_YES" != 1 ] && (: </dev/tty >/dev/tty) 2>/dev/null; }
 
@@ -223,7 +236,24 @@ confirm() {
 SETTINGS="ACORN_VERSION ACORN_IMAGE_REGISTRY ACORN_API_IMAGE ACORN_WEB_IMAGE ACORN_CADDY_IMAGE
 ACORN_URL ACORN_API_URL ACORN_WEB_HOST ACORN_API_HOST ACORN_BASE_DOMAIN ACORN_ACME_EMAIL
 ACORN_SECRETS_DIR DOCKER_GID ACORN_EDGE_BIND_ADDRESS ACORN_EDGE_HTTP_PORT ACORN_EDGE_HTTPS_PORT
-ACORN_LOCAL_AGENT ACORN_DEPLOY_CONCURRENCY"
+ACORN_LOCAL_AGENT ACORN_DEPLOY_CONCURRENCY
+ACORN_AUTH_GITHUB_CLIENT_ID ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE
+ACORN_AUTH_GOOGLE_CLIENT_ID ACORN_AUTH_GOOGLE_CLIENT_SECRET_FILE
+ACORN_AUTH_MICROSOFT_CLIENT_ID ACORN_AUTH_MICROSOFT_TENANT_ID ACORN_AUTH_MICROSOFT_CLIENT_SECRET_FILE
+ACORN_AUTH_OIDC_ISSUER ACORN_AUTH_OIDC_CLIENT_ID ACORN_AUTH_OIDC_NAME ACORN_AUTH_OIDC_CLIENT_SECRET_FILE
+ACORN_SMTP_HOST ACORN_SMTP_PORT ACORN_SMTP_SECURITY ACORN_SMTP_FROM ACORN_SMTP_USER ACORN_SMTP_PASSWORD_FILE"
+
+# Optional secrets (NTA-95): `<setting>:<file in ACORN_SECRETS_DIR>`. The operator gives the setting
+# as the path of a file holding the value; the installer copies it into the secrets directory and
+# records the copy's path in the .env, which compose.production.yaml mounts as a Compose secret
+# (/dev/null, read as unset, when the setting is empty). A copy is created only when given.
+OPTIONAL_SECRETS="ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE:auth_github_client_secret
+ACORN_AUTH_GOOGLE_CLIENT_SECRET_FILE:auth_google_client_secret
+ACORN_AUTH_MICROSOFT_CLIENT_SECRET_FILE:auth_microsoft_client_secret
+ACORN_AUTH_OIDC_CLIENT_SECRET_FILE:auth_oidc_client_secret
+ACORN_SMTP_PASSWORD_FILE:smtp_password"
+# Files copied by install_files: `<file in ACORN_SECRETS_DIR>=<source path>`, one per line.
+OPTIONAL_COPIES=""
 
 is_setting() {
   for known in $SETTINGS; do
@@ -378,7 +408,85 @@ resolve_settings() {
   # The group of the socket on this host, which the API's bun user joins (written to the .env).
   # shellcheck disable=SC2034 # read through eval by write_env_file
   DOCKER_GID=$(stat -c %g "$DOCKER_SOCKET")
+  resolve_sign_in
   resolve_images
+}
+
+# --- Sign-in providers and mail (NTA-95) -------------------------------------------------------
+
+SIGN_IN_PROVIDERS="GITHUB GOOGLE MICROSOFT OIDC"
+# Written as given to the .env: Compose's dotenv format reads quotes, `$`, `\`, a backquote and ` #`.
+PLAIN_SETTINGS="ACORN_AUTH_GITHUB_CLIENT_ID ACORN_AUTH_GOOGLE_CLIENT_ID ACORN_AUTH_MICROSOFT_CLIENT_ID
+ACORN_AUTH_MICROSOFT_TENANT_ID ACORN_AUTH_OIDC_ISSUER ACORN_AUTH_OIDC_CLIENT_ID ACORN_AUTH_OIDC_NAME
+ACORN_SMTP_HOST ACORN_SMTP_PORT ACORN_SMTP_SECURITY ACORN_SMTP_FROM ACORN_SMTP_USER"
+
+check_plain_setting() {
+  value=$(value_of "$1")
+  case "$value" in
+    *"$NL"* | *[\"\'\$\`\\#]*) die "$1 cannot hold a line break, quotes, \$, \\, # nor a backquote" ;;
+  esac
+}
+
+# Each optional secret is the copy in ACORN_SECRETS_DIR: given as another path, that file is copied
+# by install_files; left empty, an existing copy is kept; without a copy, the setting stays empty.
+resolve_optional_secrets() {
+  OPTIONAL_COPIES=""
+  for entry in $OPTIONAL_SECRETS; do
+    var=${entry%%:*}
+    copy="$ACORN_SECRETS_DIR/${entry#*:}"
+    source=$(value_of "$var")
+    if [ -n "$source" ] && [ "$source" != "$copy" ]; then
+      case "$source" in
+        /*) ;;
+        *) die "$var must be an absolute path" ;;
+      esac
+      { [ -f "$source" ] && [ -r "$source" ]; } || die "$var: $source is not a readable file"
+      [ -s "$source" ] || die "$var: $source is empty"
+      OPTIONAL_COPIES="$OPTIONAL_COPIES${entry#*:}=$source$NL"
+      eval "$var=\$copy"
+    elif [ -s "$copy" ]; then
+      eval "$var=\$copy"
+    else
+      eval "$var="
+    fi
+  done
+}
+
+# A provider is enabled by its client id and its client secret together, as the API requires.
+resolve_sign_in() {
+  for key in $PLAIN_SETTINGS; do check_plain_setting "$key"; done
+  resolve_optional_secrets
+  for provider in $SIGN_IN_PROVIDERS; do
+    id=$(value_of "ACORN_AUTH_${provider}_CLIENT_ID")
+    secret=$(value_of "ACORN_AUTH_${provider}_CLIENT_SECRET_FILE")
+    [ -n "$id" ] || [ -z "$secret" ] || die "ACORN_AUTH_${provider}_CLIENT_SECRET_FILE needs ACORN_AUTH_${provider}_CLIENT_ID"
+    [ -z "$id" ] || [ -n "$secret" ] \
+      || die "ACORN_AUTH_${provider}_CLIENT_ID needs ACORN_AUTH_${provider}_CLIENT_SECRET_FILE, the file of its client secret"
+  done
+  if [ -n "${ACORN_AUTH_OIDC_CLIENT_ID:-}" ] || [ -n "${ACORN_AUTH_OIDC_ISSUER:-}" ]; then
+    [ -n "${ACORN_AUTH_OIDC_CLIENT_ID:-}" ] || die "ACORN_AUTH_OIDC_ISSUER needs ACORN_AUTH_OIDC_CLIENT_ID"
+    matches "${ACORN_AUTH_OIDC_ISSUER:-}" '^https?://[^[:space:]]+$' \
+      || die "ACORN_AUTH_OIDC_ISSUER must be the issuer URL of the OIDC provider"
+  fi
+  if [ -n "${ACORN_SMTP_HOST:-}" ]; then
+    matches "$ACORN_SMTP_HOST" '^[A-Za-z0-9.:[-]+[]A-Za-z0-9]$' || die "ACORN_SMTP_HOST must be a host name or address"
+    [ -n "${ACORN_SMTP_FROM:-}" ] || die "ACORN_SMTP_FROM, the sender of the mails, is required with ACORN_SMTP_HOST"
+  else
+    [ -z "${ACORN_SMTP_PASSWORD_FILE:-}" ] || die "ACORN_SMTP_PASSWORD_FILE needs ACORN_SMTP_HOST"
+  fi
+  [ -z "${ACORN_SMTP_PORT:-}" ] || is_port "$ACORN_SMTP_PORT" || die "ACORN_SMTP_PORT must be a port"
+  case "${ACORN_SMTP_SECURITY:-starttls}" in
+    tls | starttls | none) ;;
+    *) die "ACORN_SMTP_SECURITY must be tls, starttls or none" ;;
+  esac
+}
+
+sign_in_summary() {
+  enabled=""
+  for provider in $SIGN_IN_PROVIDERS; do
+    [ -z "$(value_of "ACORN_AUTH_${provider}_CLIENT_ID")" ] || enabled="$enabled $(printf '%s' "$provider" | tr 'A-Z' 'a-z')"
+  done
+  printf '%s' "${enabled# }"
 }
 
 print_summary() {
@@ -388,6 +496,9 @@ print_summary() {
   info "apps:              *.$ACORN_BASE_DOMAIN"
   info "ACME email:        $ACORN_ACME_EMAIL"
   info "edge:              $ACORN_EDGE_BIND_ADDRESS ports $ACORN_EDGE_HTTP_PORT and $ACORN_EDGE_HTTPS_PORT"
+  providers=$(sign_in_summary)
+  info "sign-in providers: ${providers:-none}"
+  info "mail (SMTP):       ${ACORN_SMTP_HOST:-off}"
   info "images:            $ACORN_API_IMAGE"
   info "                   $ACORN_WEB_IMAGE"
   info "                   $ACORN_CADDY_IMAGE"
@@ -424,11 +535,48 @@ ensure_deployment_secrets_dir() {
   if [ "$(id -u)" = 0 ]; then chown "$APP_UID:$APP_GID" "$DEPLOYMENT_SECRETS_DIR"; fi
 }
 
+ensure_secrets_dir() {
+  (umask 077 && mkdir -p "$ACORN_SECRETS_DIR")
+  chmod 700 "$ACORN_SECRETS_DIR"
+}
+
+# Set when install_files creates, replaces or drops an optional secret: the running API read the
+# previous value at its start, and a replaced file is a new inode its bind mount does not see.
+SECRETS_CHANGED=0
+
+# Copies an operator's secret file in mode 0600 for the images' user; an identical copy is kept.
+copy_secret() {
+  name=$1 source=$2
+  file="$ACORN_SECRETS_DIR/$name"
+  cmp -s "$source" "$file" 2>/dev/null && return 0
+  tmp="$file.tmp.$$"
+  (umask 077 && cat "$source" >"$tmp") || die "cannot read $source"
+  chmod 600 "$tmp"
+  if [ "$(id -u)" = 0 ]; then chown "$APP_UID:$APP_GID" "$tmp"; fi
+  if [ -e "$file" ]; then verb=replaced; else verb=created; fi
+  mv -f "$tmp" "$file"
+  SECRETS_CHANGED=1
+  info "$verb secret $name"
+}
+
+install_optional_secrets() {
+  for entry in $OPTIONAL_SECRETS; do
+    [ "$(stored_setting "${entry%%:*}")" = "$(value_of "${entry%%:*}")" ] || SECRETS_CHANGED=1
+  done
+  [ -n "$OPTIONAL_COPIES" ] || return 0
+  ensure_secrets_dir
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    copy_secret "${line%%=*}" "${line#*=}"
+  done <<EOF
+$OPTIONAL_COPIES
+EOF
+}
+
 ensure_secrets() {
   ensure_deployment_secrets_dir
   log "Secrets in $ACORN_SECRETS_DIR"
-  (umask 077 && mkdir -p "$ACORN_SECRETS_DIR")
-  chmod 700 "$ACORN_SECRETS_DIR"
+  ensure_secrets_dir
   write_secret admin_token "$(random_hex)"
   write_secret secret_key "$(random_hex)"
   write_secret better_auth_secret "$(random_hex)"
@@ -460,6 +608,7 @@ install_files() {
     mv -f "$COMPOSE_FILE.tmp.$$" "$COMPOSE_FILE"
     info "wrote $COMPOSE_FILE"
   fi
+  install_optional_secrets
   write_env_file
   compose config --quiet || die "the Compose configuration is invalid"
 }
@@ -468,9 +617,16 @@ start_stack() {
   log "Pulling the images (only those missing locally)"
   compose pull --quiet --policy missing
   log "Starting NTAcorn (the API applies the database migrations before serving)"
+  api_before=$(compose ps -q api 2>/dev/null || true)
   if ! compose up -d --wait --wait-timeout "$WAIT_TIMEOUT" --remove-orphans; then
     compose ps >&2 || true
     die "NTAcorn did not become healthy: see docker compose logs in $INSTALL_DIR"
+  fi
+  # Compose recreates a container when its configuration changes, not when a secret file does.
+  if [ "$SECRETS_CHANGED" = 1 ] && [ -n "$api_before" ] && [ "$(compose ps -q api 2>/dev/null)" = "$api_before" ]; then
+    log "Restarting the API to read the changed secrets"
+    compose up -d --wait --wait-timeout "$WAIT_TIMEOUT" --force-recreate --no-deps api \
+      || die "the API did not become healthy: see docker compose logs api in $INSTALL_DIR"
   fi
 }
 
@@ -671,7 +827,9 @@ cmd_uninstall() {
   compose down --volumes --remove-orphans --rmi all
   [ -z "$id" ] || remove_workloads networks-and-volumes "$id"
   # Only what install.sh created: a directory given by mistake (such as /home) keeps its other files.
-  for name in admin_token secret_key better_auth_secret backup_key postgres_password database_url bootstrap_token; do
+  for name in admin_token secret_key better_auth_secret backup_key postgres_password database_url bootstrap_token \
+    auth_github_client_secret auth_google_client_secret auth_microsoft_client_secret auth_oidc_client_secret \
+    smtp_password; do
     rm -f "$ACORN_SECRETS_DIR/$name"
   done
   rmdir "$ACORN_SECRETS_DIR" 2>/dev/null || warn "$ACORN_SECRETS_DIR is not empty: left in place"

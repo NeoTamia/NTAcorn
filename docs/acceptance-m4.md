@@ -192,7 +192,8 @@ Left open, to turn into tickets:
    3 runs that step with `bypassCSP` and records the refusal in its evidence. The policy could
    follow the GitHub web URL the API is configured with.
 6. **`install.sh` takes no sign-in provider secret nor SMTP password** (NTA-95, known): the overlay
-   gives the OIDC and GitHub sign-in values directly.
+   gives the OIDC and GitHub sign-in values directly. **Resolved (NTA-95)**: `install.sh` takes them
+   as files ([install](install.md#sign-in-providers-and-mail)); the overlay still sets the values.
 7. **The environment page saves a variable during a deployment without saying it is pending**: only
    the resource page knows the live revision ("Saved as a pending change"); the environment page
    shows the "changes pending" badge of the resource afterwards. Criterion 7 therefore changes a
