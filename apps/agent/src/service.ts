@@ -1,8 +1,12 @@
 import {
   AcornError,
   validateStartOperation,
+  type AgentDeploymentLogsQuery,
   type AgentHealth,
   type AgentLogsQuery,
+  type AgentManualCertificateBody,
+  type DeploymentLogPage,
+  type EdgeStatsMinute,
   type CertificateCsrResponse,
   type CertificateProbeResult,
   type InstalledCertificate,
@@ -40,6 +44,14 @@ export interface AgentService {
   probeCertificates(hosts: string[]): Promise<CertificateProbeResult[]>;
   createCsr(): Promise<CertificateCsrResponse>;
   installCertificate(certificatePem: string): Promise<InstalledCertificate>;
+  // M5 (spec M5 3.2): optional until their lot adds them; the routes answer 501 meanwhile.
+  /** One page of a deployment's file log (lot AB, M5-E). */
+  deploymentLogs?(deploymentId: string, query: AgentDeploymentLogsQuery): Promise<DeploymentLogPage>;
+  /** Per-minute statistics of the node's edge (lot AB, M5-G). */
+  edgeStats?(since: string | undefined): Promise<EdgeStatsMinute[]>;
+  /** Writes a manual certificate where acorn-caddy reads it (lot AE, M5-L). */
+  installManualCertificate?(certificateId: string, body: AgentManualCertificateBody): Promise<void>;
+  removeManualCertificate?(certificateId: string): Promise<void>;
 }
 
 export interface AgentServiceDependencies {

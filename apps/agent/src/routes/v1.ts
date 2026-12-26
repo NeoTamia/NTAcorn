@@ -1,6 +1,14 @@
 import {
   AGENT_PATHS,
   AcceptedSchema,
+  AcornError,
+  AgentCertificateParamsSchema,
+  AgentDeploymentLogsQuerySchema,
+  AgentEdgeStatsQuerySchema,
+  AgentEdgeStatsSchema,
+  AgentManualCertificateBodySchema,
+  DeploymentLogPageSchema,
+  DeploymentParamsSchema,
   AgentHealthSchema,
   AgentLogsQuerySchema,
   ApiProblemSchema,
@@ -108,5 +116,52 @@ export function agentRoutes(service: AgentService) {
         { body: InstallCertificateBodySchema, response: responses({ 200: InstalledCertificateSchema }) },
         ({ body }) => service.installCertificate(body.certificatePem)
       )
+      // M5 (spec M5 3.2): file logs of a deployment (lot AB, M5-E), edge statistics (lot AB, M5-G)
+      // and manual certificates (lot AE, M5-L). 501 until the service implements them.
+      .get(
+        AGENT_PATHS.deploymentLogs,
+        {
+          params: DeploymentParamsSchema,
+          query: AgentDeploymentLogsQuerySchema,
+          response: responses({ 200: DeploymentLogPageSchema }),
+        },
+        ({ params, query }) => m5(service.deploymentLogs, "deployment logs")(params.deploymentId, query)
+      )
+      .get(
+        AGENT_PATHS.edgeStats,
+        { query: AgentEdgeStatsQuerySchema, response: responses({ 200: AgentEdgeStatsSchema }) },
+        async ({ query }) => ({ items: await m5(service.edgeStats, "edge statistics")(query.since) })
+      )
+      .put(
+        AGENT_PATHS.edgeCertificate,
+        {
+          params: AgentCertificateParamsSchema,
+          body: AgentManualCertificateBodySchema,
+          response: responses({ 202: AcceptedSchema }),
+        },
+        async ({ params, body, status }) => {
+          await m5(service.installManualCertificate, "manual certificates")(params.certificateId, body);
+          return status(202, ACCEPTED);
+        }
+      )
+      .delete(
+        AGENT_PATHS.edgeCertificate,
+        { params: AgentCertificateParamsSchema, response: responses({ 202: AcceptedSchema }) },
+        async ({ params, status }) => {
+          await m5(service.removeManualCertificate, "manual certificates")(params.certificateId);
+          return status(202, ACCEPTED);
+        }
+      )
   );
+}
+
+/** An optional M5 method of the service, or NOT_IMPLEMENTED (501) while the lot has not added it. */
+function m5<Args extends unknown[], Result>(
+  method: ((...args: Args) => Promise<Result>) | undefined,
+  what: string
+): (...args: Args) => Promise<Result> {
+  return async (...args) => {
+    if (!method) throw new AcornError("NOT_IMPLEMENTED", `This agent does not serve ${what} yet`);
+    return method(...args);
+  };
 }

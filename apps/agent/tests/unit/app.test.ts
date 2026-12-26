@@ -29,4 +29,27 @@ describe("agent app", () => {
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ code: "VALIDATION_ERROR" });
   });
+
+  test("the M5 routes answer 501 while the service lacks their optional methods", async () => {
+    const bare = createAgentApp({ service: {} as AgentService });
+    const id = "0194d2f0-0000-7000-8000-0000000000aa";
+    const certificate = AGENT_PATHS.edgeCertificate.replace(":certificateId", id);
+    const requests = [
+      new Request(
+        `http://agent${AGENT_PATHS.deploymentLogs.replace(":deploymentId", id)}?resourceId=${id}&stream=stdout`
+      ),
+      new Request(`http://agent${AGENT_PATHS.edgeStats}`),
+      new Request(`http://agent${certificate}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ certificatePem: "-----BEGIN", keyPem: "-----BEGIN", hosts: ["shop.example.com"] }),
+      }),
+      new Request(`http://agent${certificate}`, { method: "DELETE" }),
+    ];
+    for (const request of requests) {
+      // oxlint-disable-next-line no-await-in-loop -- one route after the other keeps failures readable
+      const response = await bare.handle(request);
+      expect(response.status).toBe(501);
+    }
+  });
 });
