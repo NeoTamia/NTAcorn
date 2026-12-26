@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { ExternalLink, Globe, MoreHorizontal, Pencil, Plus, Star, Trash2 } from "@lucide/vue";
+  import { BarChart3, ExternalLink, Globe, MoreHorizontal, Pencil, Plus, Star, Trash2 } from "@lucide/vue";
   import type { AuthzTarget, Domain } from "@neotamia/ntacorn-contracts";
   import { DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
   import { TLS_STRATEGY_LABELS } from "~/lib/forms";
@@ -99,6 +99,11 @@
               </a>
               <UiBadge v-if="domain.primary" variant="solid">primary</UiBadge>
               <UiBadge variant="outline">{{ domain.origin }}</UiBadge>
+              <NuxtLink
+                :to="`/domains/${domain.id}?resource=${resourceId}`"
+                class="inline-flex items-center gap-1 rounded-sm text-xs text-slate-500 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-slate-900"
+                ><BarChart3 aria-hidden="true" class="size-3.5" /> Statistics</NuxtLink
+              >
             </div>
             <p v-if="domain.redirectTo" class="mt-0.5 font-mono text-xs text-slate-500">
               redirects {{ domain.redirectPermanent ? "permanently" : "temporarily" }} to {{ domain.redirectTo }}

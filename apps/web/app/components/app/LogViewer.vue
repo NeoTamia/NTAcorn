@@ -3,7 +3,8 @@
   import { toLogEntries, type LogEntry, type LogStream } from "~/lib/logs";
 
   // Build logs follow while the deployment is in flight; runtime logs belong to the resource and
-  // follow while this revision runs (`active`), until the reader pauses them (NTA-30).
+  // follow while this revision runs (`active`), until the reader pauses them (NTA-30). A past
+  // revision shows the file logs its node kept (M5-E: the last revisions of each resource).
   const props = defineProps<{ deploymentId: string; live: boolean; active?: boolean }>();
 
   const MAX_LINES = 5000;
@@ -135,6 +136,12 @@
       </div>
     </template>
 
+    <p
+      v-if="stream === 'runtime' && !live && !active && !failure"
+      class="border-b border-slate-100 px-4 py-2 text-xs text-slate-500"
+    >
+      Output this revision printed while it ran, as its node kept it.
+    </p>
     <AppErrorState v-if="failure" :failure="failure" :retrying="state === 'loading'" @retry="load()" />
     <div
       v-else
