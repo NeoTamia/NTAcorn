@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-test("asks for the administrator token first", async ({ page }) => {
+// The e2e API of the root configuration runs before lot U: GET /auth-config answers 501, so the
+// sign-in page offers the administrator token only.
+test("asks to sign in first", async ({ page }) => {
   await page.goto("/");
-  await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByRole("heading", { name: "NTAcorn" })).toBeVisible();
+  await expect(page).toHaveURL(/\/auth\/login$/);
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.getByLabel("Administrator token")).toBeVisible();
 });
 

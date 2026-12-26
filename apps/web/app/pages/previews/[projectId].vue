@@ -284,7 +284,7 @@
       </AppPanel>
     </template>
 
-    <UiDialog v-model:open="editing" title="Preview policy" description="Applies to the next pull request events.">
+    <OpsDialog v-model:open="editing" title="Preview policy" description="Applies to the next pull request events.">
       <form id="preview-policy" class="space-y-4" @submit.prevent="submit">
         <label class="flex items-center gap-2 text-[0.8125rem] font-medium text-slate-800">
           <input v-model="form.enabled" type="checkbox" class="size-4 accent-slate-900" />
@@ -295,7 +295,7 @@
           label="Template environment"
           hint="Its linked resources and variables are copied."
         >
-          <UiSelect id="policy-template" v-model="form.templateEnvironmentId" :options="templateOptions" />
+          <OpsSelect id="policy-template" v-model="form.templateEnvironmentId" :options="templateOptions" />
         </OpsField>
         <div class="grid gap-4 sm:grid-cols-2">
           <OpsField id="policy-ttl" label="Removed after idle" hint="A duration: 168h, 90m...">
@@ -349,7 +349,7 @@
         <UiButton variant="outline" @click="editing = false">Cancel</UiButton>
         <UiButton type="submit" form="preview-policy" :disabled="save.pending.value">Save policy</UiButton>
       </template>
-    </UiDialog>
+    </OpsDialog>
 
     <OpsConfirmDialog
       v-model:open="destroying"

@@ -132,7 +132,7 @@
       </ul>
     </AppPanel>
 
-    <UiDialog
+    <OpsDialog
       v-model:open="creating"
       :title="created ? `Token ${created.token.name}` : 'Create an API token'"
       :description="created ? 'Use it as Authorization: Bearer <token>.' : 'It acts as you, narrowed to its scopes.'"
@@ -145,7 +145,7 @@
           <UiInput id="token-name" v-model="form.name" required :maxlength="100" />
         </OpsField>
         <OpsField id="token-expiry" label="Expires after">
-          <UiSelect id="token-expiry" v-model="form.expiry" :options="EXPIRIES" />
+          <OpsSelect id="token-expiry" v-model="form.expiry" :options="EXPIRIES" />
         </OpsField>
         <fieldset class="space-y-2">
           <legend class="text-[0.8125rem] font-medium text-slate-800">Scopes</legend>
@@ -182,7 +182,7 @@
           >
         </template>
       </template>
-    </UiDialog>
+    </OpsDialog>
 
     <OpsConfirmDialog
       v-model:open="revoking"

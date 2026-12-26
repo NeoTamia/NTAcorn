@@ -1,17 +1,10 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { ids } from "../fixtures/api";
-import { E2E_TOKEN } from "./token";
-
-async function signIn(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("Administrator token").fill(E2E_TOKEN);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page).toHaveURL(/\/$/);
-}
+import { openSection, signInWithToken } from "./session";
 
 test("lists the servers with their status, versions and certificate", async ({ page }) => {
-  await signIn(page);
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Servers" }).click();
+  await signInWithToken(page);
+  await openSection(page, "Servers");
   await expect(page).toHaveURL(/\/servers$/);
   await expect(page.getByRole("heading", { name: "Servers", level: 1 })).toBeVisible();
   await expect(page.getByText("3 servers")).toBeVisible();
@@ -36,7 +29,7 @@ test("lists the servers with their status, versions and certificate", async ({ p
 });
 
 test("opens a server and lists the environments it runs", async ({ page }) => {
-  await signIn(page);
+  await signInWithToken(page);
   await page.goto("/servers");
   await page.getByRole("link", { name: /Node 2/ }).click();
   await expect(page).toHaveURL(new RegExp(`/servers/${ids.node2}$`));

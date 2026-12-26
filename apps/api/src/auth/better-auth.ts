@@ -212,6 +212,10 @@ export function createBetterAuth(dependencies: BetterAuthDependencies) {
     },
     advanced: {
       database: { generateId: "uuid" },
+      // Better Auth skips its origin and CSRF checks when NODE_ENV is "test" or TEST is set: keep them
+      // on everywhere, so security never depends on the environment and tests see the real behaviour.
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
       // Secure, HttpOnly and SameSite=Lax whatever the scheme of baseURL (the UI runs on HTTPS
       // behind acorn-caddy, and browsers accept Secure cookies on http://localhost).
       useSecureCookies: true,

@@ -1,19 +1,12 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { ids } from "../fixtures/api";
-import { E2E_TOKEN } from "./token";
+import { openSection, signInWithToken } from "./session";
 
 // Read views of the Git integration (M3) against the API app over a fake Git service.
 
-async function signIn(page: Page) {
-  await page.goto("/login");
-  await page.getByLabel("Administrator token").fill(E2E_TOKEN);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page).toHaveURL(/\/$/);
-}
-
 test("shows the GitHub App and its installations without any secret", async ({ page }) => {
-  await signIn(page);
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Git" }).click();
+  await signInWithToken(page);
+  await openSection(page, "Git");
   await expect(page).toHaveURL(/\/git$/);
   await expect(page.getByRole("heading", { name: "Git", level: 1 })).toBeVisible();
 
@@ -44,7 +37,7 @@ test("shows the GitHub App and its installations without any secret", async ({ p
 });
 
 test("a resource shows its linked repository and triggers, another teaches the link", async ({ page }) => {
-  await signIn(page);
+  await signInWithToken(page);
   await page.goto(`/resources/${ids.api}`);
   await page.getByRole("tab", { name: "Git" }).click();
   await expect(page).toHaveURL(/tab=git/);
@@ -70,7 +63,7 @@ test("a resource shows its linked repository and triggers, another teaches the l
 });
 
 test("a project shows its preview policy and its previews", async ({ page }) => {
-  await signIn(page);
+  await signInWithToken(page);
   await page.getByRole("link", { name: /Shop/ }).first().click();
   await expect(page).toHaveURL(new RegExp(`/projects/${ids.project}`));
 

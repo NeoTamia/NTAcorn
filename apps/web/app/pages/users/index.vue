@@ -87,7 +87,7 @@
           </div>
           <div>
             <label :for="`role-${user.id}`" class="sr-only">Organization role of {{ user.name || user.email }}</label>
-            <UiSelect
+            <OpsSelect
               :id="`role-${user.id}`"
               :model-value="user.role"
               :options="ORGANIZATION_ROLE_OPTIONS"

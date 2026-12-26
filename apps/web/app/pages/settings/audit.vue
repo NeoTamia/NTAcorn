@@ -93,7 +93,7 @@
       @submit.prevent="apply"
     >
       <OpsField id="audit-action" label="Action">
-        <UiSelect id="audit-action" v-model="filters.action" :options="ACTION_OPTIONS" />
+        <OpsSelect id="audit-action" v-model="filters.action" :options="ACTION_OPTIONS" />
       </OpsField>
       <OpsField id="audit-actor" label="Actor">
         <UiInput id="audit-actor" v-model="filters.actor" class="h-9 text-sm" placeholder="subject or user id" />
@@ -102,7 +102,7 @@
         <UiInput id="audit-target" v-model="filters.targetType" class="h-9 text-sm" placeholder="Resource" />
       </OpsField>
       <OpsField id="audit-outcome" label="Outcome">
-        <UiSelect id="audit-outcome" v-model="filters.outcome" :options="OUTCOME_OPTIONS" />
+        <OpsSelect id="audit-outcome" v-model="filters.outcome" :options="OUTCOME_OPTIONS" />
       </OpsField>
       <div class="flex items-end gap-2">
         <UiButton type="submit" :disabled="load.pending.value">Filter</UiButton>

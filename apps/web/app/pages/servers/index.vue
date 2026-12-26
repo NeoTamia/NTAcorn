@@ -58,7 +58,7 @@
       </template>
     </AppPageHeader>
 
-    <UiDialog
+    <OpsDialog
       v-model:open="adding"
       :title="created ? `Join ${created.server.name}` : 'Add a server'"
       :description="
@@ -104,7 +104,7 @@
           <UiButton type="submit" form="add-server" :disabled="create.pending.value">Add server</UiButton>
         </template>
       </template>
-    </UiDialog>
+    </OpsDialog>
 
     <AppPanel>
       <AppListSkeleton v-if="loading" :rows="3" />

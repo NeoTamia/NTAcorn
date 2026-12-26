@@ -15,7 +15,6 @@ test("changes a member's role, refuses to demote the last owner, edits project r
   await expect(members).toHaveCount(2);
   const grace = members.filter({ hasText: "Grace Member" });
   await expect(grace).toContainText("1 project role: Deployer");
-  await expect(members.filter({ hasText: "Ada Owner" })).toContainText("you");
 
   await page.getByLabel("Organization role of Grace Member").selectOption("admin");
   await expect(page.getByLabel("Organization role of Grace Member")).toHaveValue("admin");

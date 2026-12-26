@@ -49,7 +49,7 @@
       >
         <div>
           <label :for="`${idPrefix}-project-${index}`" class="sr-only">Project</label>
-          <UiSelect
+          <OpsSelect
             :id="`${idPrefix}-project-${index}`"
             :model-value="role.projectId"
             :options="projectOptions"
@@ -59,7 +59,7 @@
         </div>
         <div>
           <label :for="`${idPrefix}-role-${index}`" class="sr-only">Role</label>
-          <UiSelect
+          <OpsSelect
             :id="`${idPrefix}-role-${index}`"
             :model-value="role.role"
             :options="PROJECT_ROLE_OPTIONS"

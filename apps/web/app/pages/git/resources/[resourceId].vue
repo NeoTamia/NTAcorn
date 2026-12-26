@@ -192,10 +192,10 @@
       @linked="link.refresh()"
     />
 
-    <UiDialog v-model:open="adding" title="Add a trigger" description="Glob patterns: * stops at /, ** does not.">
+    <OpsDialog v-model:open="adding" title="Add a trigger" description="Glob patterns: * stops at /, ** does not.">
       <form id="add-trigger" class="space-y-4" @submit.prevent="submit">
         <OpsField id="trigger-kind" label="On">
-          <UiSelect id="trigger-kind" v-model="form.kind" :options="KINDS" />
+          <OpsSelect id="trigger-kind" v-model="form.kind" :options="KINDS" />
         </OpsField>
         <OpsField id="trigger-pattern" label="Pattern" hint="main, release/*, v*...">
           <UiInput id="trigger-pattern" v-model="form.pattern" required :maxlength="255" placeholder="main" />
@@ -210,7 +210,7 @@
         <UiButton variant="outline" @click="adding = false">Cancel</UiButton>
         <UiButton type="submit" form="add-trigger" :disabled="create.pending.value">Add trigger</UiButton>
       </template>
-    </UiDialog>
+    </OpsDialog>
 
     <OpsConfirmDialog
       v-model:open="removing"

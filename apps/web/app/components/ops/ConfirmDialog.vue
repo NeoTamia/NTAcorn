@@ -15,7 +15,7 @@
 </script>
 
 <template>
-  <UiDialog v-model:open="open" :title="title" :description="description">
+  <OpsDialog v-model:open="open" :title="title" :description="description">
     <div class="space-y-3 text-[0.8125rem] text-slate-700">
       <slot />
       <OpsFormError :failure="failure" />
@@ -30,5 +30,5 @@
         >{{ confirmLabel }}</UiButton
       >
     </template>
-  </UiDialog>
+  </OpsDialog>
 </template>

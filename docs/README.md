@@ -762,3 +762,30 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      deployment, records the event, then sets the resource status. The window is one statement and
      the deployment stays the source of truth, so the order is kept; the integration test
      `runs to active` now waits for both.
+
+### Found while merging lot Y (install.sh)
+
+119. **`install.sh` uses the in-process `LocalAgent`**: an agent container on the same host would need an mTLS join, hence an authenticated user, which does not exist at install time.
+120. **Image tags**: api, web and caddy share one tag (default `sha-<commit>` in a clone); `latest` is refused. The OCI workflow does not publish `ntacorn-caddy` yet, and only amd64 images (the script accepts arm64). Publishing needs the owner.
+121. **`compose.production.yaml` holds the whole instance** (API, web, PostgreSQL, Redis, `acorn-caddy`): do not also start `deploy/edge` on that host. `acorn-platform` gets a fixed subnet (`ACORN_PLATFORM_SUBNET`, default `172.30.250.0/24`), trusted by `ACORN_TRUSTED_PROXIES`. Three DNS records are needed: web, `api.<host>` and a wildcard for `apps.<host>`.
+122. **`uninstall` without `--purge`** leaves deployed apps running but unreachable without the edge; `--purge` removes them by instance label and needs the API running.
+
+### Found while merging lot U (authentication)
+
+123. **Better Auth errors** keep their `{ code, message }` shape under `/api/v1/auth`, not RFC 9457. Its origin and CSRF checks are forced on (`disableOriginCheck: false`): Better Auth skips them when `NODE_ENV` is `test` or `TEST` is set, which made the CSRF test fail in CI only.
+124. **GitHub sign-in uses a dedicated OAuth App** (environment variables), not the M3 App, whose manifest does not declare that callback. GitHub Enterprise and the fake provider go through generic OAuth. Google and Microsoft are configured and listed but their full flows are not tested (fixed endpoints).
+125. **Mandatory second factor for admins** requires an active TOTP or passkey, checked on each request: Better Auth asks for TOTP on password sign-in only. `TWO_FACTOR_REQUIRED` (401) on v1 routes; the Better Auth routes stay reachable to enable it.
+126. **Device flow** codes are hashed in `auth_verification` (not Redis), without `slow_down`; the issued token defaults to scope `*`, 90 days. Bootstrap mutual exclusion and rate limits are in process memory: one API instance is assumed.
+127. **Mail** goes through a small built-in SMTP client (STARTTLS, TLS, AUTH PLAIN): no mail dependency is approved. `install.sh` does not mount the provider client secrets nor the SMTP password yet (NTA-95).
+128. **Only an owner (or the admin token) grants `owner`.** Without `BETTER_AUTH_SECRET`, sign-in is off (`/auth/*` answers 422 `UNSUPPORTED`) and the admin token keeps working. Contracts added: `RATE_LIMITED` (429), `ProjectTagsSchema` and `Project.tags` (migration `20261226122204_project_tags`).
+
+### Found while merging lot V (permissions and audit)
+
+129. **The guard runs in Elysia's transform phase**, before validation (in Elysia 2 `beforeHandle` and `derive` run after it): one rule per route in `apps/api/src/authz/routes.ts`, a route without a rule answers 403, and a test enumerates the routes. CASL's any-action wildcard is renamed so `manage` does not imply `deploy` or `terminal`.
+130. **ABAC conditions narrow write actions only**: reading follows the project role (a preview-only deployer still sees production); organization roles carry no condition. Grants chosen where the spec is silent: `manageInstance` is owner-only, every user reads the instance settings and manages their own tokens, project admins read the GitHub App, cancel and rollback are `deploy`, approving a preview is `deploy` on a preview environment.
+131. **`GET /projects` is filtered in place** by an `onAfterHandle` hook; unknown ids give the route's 404 to organization admins and 403 to project members. The guard's audit records the socket IP (U's own events honour `ACORN_TRUSTED_PROXIES`).
+
+### Found while merging lot W (core UI)
+
+132. **TOTP setup shows the `otpauth://` link and the secret**, no QR code (it would need a dependency). Passkeys use the browser WebAuthn API directly (`lib/webauthn.ts`) and Better Auth is called with plain `fetch` (`lib/auth-client.ts`). The administrator token stays available on the login page as a collapsible section.
+133. **`useApiData` sets a custom `getCachedData`**: without it Nuxt 4 clears data shared by two pages when the first unmounts. `useApi` sends cookies (`credentials: "include"`).

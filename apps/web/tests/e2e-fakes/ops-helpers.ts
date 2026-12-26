@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { E2E_TOKEN } from "./token";
+import { signInWithToken } from "./session";
 
 // Shared steps of the operations views' browser tests (lot X).
 
@@ -16,10 +16,7 @@ export function resetOpsAround(): void {
 }
 
 export async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
-  await page.getByLabel("Administrator token").fill(E2E_TOKEN);
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await signInWithToken(page);
   // The layout (and its Cmd+K listener) is mounted once the page shows.
   await expect(page.getByRole("heading", { name: "Projects", level: 1 })).toBeVisible();
 }

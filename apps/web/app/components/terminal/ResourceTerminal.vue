@@ -10,6 +10,7 @@
   // Browser terminal of a resource (M4-E, NTA-30) on xterm.js: a short signed session from
   // POST /resources/:id/terminal, then the API's WebSocket. The token goes in the first frame, never
   // in the URL. Output arrives as binary frames, written as they come; nothing is kept once closed.
+  // Escape belongs to the shell (vi, less): it never reaches the dialog around the terminal.
   const props = defineProps<{ resourceId: string; resourceName: string; service?: string }>();
   const emit = defineEmits<{ closed: [reason: string] }>();
 
@@ -33,6 +34,20 @@
     denied: "Your role does not allow a terminal here.",
     error: "The terminal failed.",
   };
+
+  /** The shell's terminal-* colours (main.css), dark in both themes. */
+  function terminalTheme() {
+    const style = getComputedStyle(document.documentElement);
+    const color = (name: string, fallback: string) =>
+      style.getPropertyValue(`--color-terminal-${name}`).trim() || fallback;
+    const foreground = color("fg", "#e2e8f0");
+    return {
+      background: color("bg", "#0f172a"),
+      foreground,
+      cursor: foreground,
+      selectionBackground: color("hover", "#1e293b"),
+    };
+  }
 
   function send(frame: object): void {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
@@ -104,7 +119,7 @@
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
       fontSize: 13,
       scrollback: 5000,
-      theme: { background: "#0f172a", foreground: "#e2e8f0", cursor: "#e2e8f0" },
+      theme: terminalTheme(),
     });
     fit = new FitAddon();
     terminal.loadAddon(fit);
@@ -156,10 +171,11 @@
     </div>
     <div
       ref="host"
-      class="h-[60vh] min-h-64 overflow-hidden rounded-md bg-slate-900 p-2"
+      class="h-[60vh] min-h-64 overflow-hidden rounded-md bg-terminal-bg p-2"
       :aria-label="`Terminal of ${resourceName}`"
       role="group"
       data-testid="terminal"
+      @keydown.escape.stop
     />
   </div>
 </template>

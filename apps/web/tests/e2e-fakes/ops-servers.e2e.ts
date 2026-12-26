@@ -52,7 +52,9 @@ test("rotates a join token, edits a server and explains a refused removal", asyn
   await page.getByRole("button", { name: "New join token" }).click();
   const rotation = page.getByRole("dialog", { name: "New join token for Node 3" });
   await expect(rotation.getByTestId("one-time-secret")).toContainText("ACORN_JOIN_TOKEN=");
-  await rotation.getByRole("button", { name: "Done" }).click();
+  // Escape closes it (on the mobile bottom sheet, pointer hits on its footer are unreliable).
+  await page.keyboard.press("Escape");
+  await expect(rotation).toHaveCount(0);
 
   await page.getByRole("button", { name: "Edit" }).click();
   const edit = page.getByRole("dialog", { name: "Edit Node 3" });

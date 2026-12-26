@@ -59,7 +59,7 @@
 </script>
 
 <template>
-  <UiDialog
+  <OpsDialog
     v-model:open="open"
     :title="`Link ${resourceName} to a repository`"
     description="Pushes to the repository can then deploy the resource through its triggers."
@@ -69,7 +69,7 @@
     </p>
     <form v-else :id="`link-${resourceId}`" class="space-y-4" @submit.prevent="submit">
       <OpsField :id="`link-repo-${resourceId}`" label="Repository">
-        <UiSelect :id="`link-repo-${resourceId}`" v-model="selected" :options="choices" required />
+        <OpsSelect :id="`link-repo-${resourceId}`" v-model="selected" :options="choices" required />
       </OpsField>
       <OpsField
         :id="`link-path-${resourceId}`"
@@ -91,5 +91,5 @@
         >Link repository</UiButton
       >
     </template>
-  </UiDialog>
+  </OpsDialog>
 </template>

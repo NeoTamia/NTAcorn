@@ -1,20 +1,10 @@
 <script setup lang="ts">
-  import { KeyRound } from "@lucide/vue";
+  import { Menu, Search } from "@lucide/vue";
+  import { DialogDescription, DialogTitle, DialogTrigger } from "reka-ui";
 
   const config = useRuntimeConfig();
-  const route = useRoute();
-  const { clearToken } = useToken();
-
-  // Projects own everything below them (environments, resources, deployments).
-  const sections = computed(() => {
-    const onServers = route.path.startsWith("/servers");
-    const onGit = route.path.startsWith("/git");
-    return [
-      { label: "Projects", to: "/", active: !onServers && !onGit },
-      { label: "Servers", to: "/servers", active: onServers },
-      { label: "Git", to: "/git", active: onGit },
-    ];
-  });
+  const palette = useCommandPalette();
+  const menuOpen = ref(false);
 
   const apiHost = computed(() => {
     try {
@@ -23,18 +13,20 @@
       return config.public.apiBaseUrl;
     }
   });
-
-  async function changeToken() {
-    clearToken();
-    clearNuxtData();
-    await navigateTo("/login");
-  }
+  const isMac = computed(() => import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform));
 </script>
 
 <template>
-  <div class="min-h-screen">
-    <header class="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-      <div class="mx-auto flex h-14 w-full max-w-6xl items-center gap-4 px-4 sm:px-6">
+  <div class="min-h-screen lg:grid lg:grid-cols-[15rem_minmax(0,1fr)]">
+    <a
+      href="#main"
+      class="sr-only z-[70] rounded-md bg-white px-3 py-2 text-sm font-medium text-slate-950 focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:outline-2 focus:outline-slate-900"
+      >Skip to content</a
+    >
+
+    <!-- Sidebar, from the lg breakpoint. -->
+    <aside class="sticky top-0 hidden h-screen flex-col border-r border-slate-200 bg-white lg:flex">
+      <div class="flex h-14 items-center px-4">
         <NuxtLink
           to="/"
           class="flex items-center gap-2 rounded-sm text-[0.9375rem] font-semibold tracking-[-0.01em] text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-slate-900"
@@ -42,37 +34,75 @@
           <AppMark class="size-5" />
           NTAcorn
         </NuxtLink>
-        <nav aria-label="Sections" class="flex items-center gap-1">
-          <NuxtLink
-            v-for="section in sections"
-            :key="section.to"
-            :to="section.to"
-            :aria-current="section.active ? 'page' : undefined"
-            :class="[
-              'rounded-md px-2 py-1 text-[0.8125rem] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-slate-900',
-              section.active ? 'bg-slate-100 font-medium text-slate-950' : 'text-slate-600 hover:text-slate-950',
-            ]"
-            >{{ section.label }}</NuxtLink
-          >
-        </nav>
-        <span class="hidden h-4 w-px bg-slate-200 md:block" aria-hidden="true" />
-        <span class="hidden truncate font-mono text-xs text-slate-500 md:block" :title="config.public.apiBaseUrl">
-          {{ apiHost }}
-        </span>
-        <span
-          class="hidden rounded border border-slate-200 px-1.5 py-0.5 text-[0.6875rem] font-medium text-slate-500 md:inline"
-          >Read only</span
-        >
-        <UiButton variant="ghost" size="sm" class="ml-auto" @click="changeToken">
-          <KeyRound />
-          Change token
-        </UiButton>
       </div>
-    </header>
-    <main class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-      <slot />
-    </main>
-    <!-- Cmd+K / Ctrl+K (lot X, NTA-53). -->
+      <div class="flex-1 overflow-y-auto px-3 py-2">
+        <AppNav />
+      </div>
+      <p
+        class="truncate border-t border-slate-200 px-4 py-3 font-mono text-[0.6875rem] text-slate-500"
+        :title="config.public.apiBaseUrl"
+      >
+        {{ apiHost }}
+      </p>
+    </aside>
+
+    <div class="min-w-0">
+      <header class="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <div class="mx-auto flex h-14 w-full max-w-6xl items-center gap-2 px-4 sm:px-6">
+          <!-- Navigation sheet, below the lg breakpoint. -->
+          <UiDialog v-model:open="menuOpen">
+            <DialogTrigger as-child>
+              <UiButton variant="ghost" size="icon" class="-ml-1.5 lg:hidden" aria-label="Open the navigation">
+                <Menu />
+              </UiButton>
+            </DialogTrigger>
+            <UiSheetContent>
+              <DialogTitle class="flex h-14 items-center gap-2 px-4 text-[0.9375rem] font-semibold text-slate-950">
+                <AppMark class="size-5" /> NTAcorn
+              </DialogTitle>
+              <DialogDescription class="sr-only">Sections of NTAcorn</DialogDescription>
+              <div class="flex-1 overflow-y-auto px-3 py-2"><AppNav @navigate="menuOpen = false" /></div>
+              <p class="truncate border-t border-slate-200 px-4 py-3 font-mono text-[0.6875rem] text-slate-500">
+                {{ apiHost }}
+              </p>
+            </UiSheetContent>
+          </UiDialog>
+          <NuxtLink
+            to="/"
+            class="flex items-center gap-2 rounded-sm text-[0.9375rem] font-semibold text-slate-950 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-slate-900 lg:hidden"
+          >
+            <AppMark class="size-5" />
+            <span class="sr-only sm:not-sr-only">NTAcorn</span>
+          </NuxtLink>
+
+          <!-- Cmd+K palette (lot X): its button shows once the palette registers itself. -->
+          <button
+            v-if="palette.available.value"
+            type="button"
+            class="ml-auto flex h-9 items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-sm text-slate-500 transition-colors hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-slate-900 sm:w-64 lg:ml-0"
+            @click="palette.open.value = true"
+          >
+            <Search aria-hidden="true" class="size-4" />
+            <span class="hidden sm:inline">Search</span>
+            <span class="ml-auto hidden gap-0.5 sm:flex"
+              ><UiKbd>{{ isMac ? "⌘" : "Ctrl" }}</UiKbd
+              ><UiKbd>K</UiKbd></span
+            >
+          </button>
+
+          <div :class="['flex items-center gap-1', palette.available.value ? 'ml-2 lg:ml-auto' : 'ml-auto']">
+            <AppUserMenu />
+          </div>
+        </div>
+      </header>
+
+      <main id="main" tabindex="-1" class="mx-auto w-full max-w-6xl px-4 py-6 focus:outline-none sm:px-6 sm:py-8">
+        <slot />
+      </main>
+    </div>
+
+    <!-- Lot X mounts its Cmd+K palette here (components/palette/**). -->
     <PaletteCommandPalette />
+    <AppToaster />
   </div>
 </template>

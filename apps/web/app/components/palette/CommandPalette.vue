@@ -28,11 +28,13 @@
     type ResourceAction,
   } from "~/lib/ops/palette";
 
-  // Command palette (NTA-53), opened with Cmd+K or Ctrl+K anywhere, or by setting
-  // useState("palette:open"). A combobox over a listbox (WAI-ARIA APG): the focus stays in the
+  // Command palette (NTA-53), opened with Cmd+K or Ctrl+K anywhere, or by the shell's search
+  // button (useCommandPalette). A combobox over a listbox (WAI-ARIA APG): the focus stays in the
   // input, the arrows move the active option (aria-activedescendant), Enter runs it, Escape
   // closes. Deploy and restart ask for a second Enter. The catalog is loaded on open.
-  const open = useState("palette:open", () => false);
+  // The shell (lot W) shows its search button once the palette is available, and toggles `open`.
+  const palette = useCommandPalette();
+  const open = palette.open;
   const query = ref("");
   const active = ref(0);
   const catalog = ref<Catalog>();
@@ -115,8 +117,14 @@
       open.value = !open.value;
     }
   }
-  onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
-  onBeforeUnmount(() => window.removeEventListener("keydown", onGlobalKeydown));
+  onMounted(() => {
+    palette.available.value = true;
+    window.addEventListener("keydown", onGlobalKeydown);
+  });
+  onBeforeUnmount(() => {
+    palette.available.value = false;
+    window.removeEventListener("keydown", onGlobalKeydown);
+  });
 
   function move(step: number) {
     const count = flat.value.length;

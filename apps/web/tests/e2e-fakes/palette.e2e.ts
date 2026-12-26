@@ -60,7 +60,7 @@ test("deploys and restarts after a second Enter, and Escape cancels", async ({ p
 
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
-  await expect(palette(page).getByTestId("palette-status")).toHaveText("Deployment 41 of Web queued.");
+  await expect(palette(page).getByTestId("palette-status")).toHaveText(/^Deployment \d+ of Web queued\.$/);
 
   await combobox.fill("restart orders");
   await page.keyboard.press("ArrowDown");

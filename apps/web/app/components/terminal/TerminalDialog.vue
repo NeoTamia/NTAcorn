@@ -6,13 +6,12 @@
 </script>
 
 <template>
-  <UiDialog
+  <OpsDialog
     v-model:open="open"
     :title="`Terminal: ${resourceName}`"
     :description="where ? `${where}. Closed after 15 minutes without input.` : 'Closed after 15 minutes without input.'"
     class="max-w-5xl"
-    :dismiss-on-escape="false"
   >
     <TerminalResourceTerminal v-if="open" :resource-id="resourceId" :resource-name="resourceName" />
-  </UiDialog>
+  </OpsDialog>
 </template>

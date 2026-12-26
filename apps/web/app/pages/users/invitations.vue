@@ -126,7 +126,7 @@
       </ul>
     </AppPanel>
 
-    <UiDialog
+    <OpsDialog
       v-model:open="inviting"
       :title="created ? `Invitation for ${created.invitation.email}` : 'Invite someone'"
       :description="created ? 'The link was mailed; share it yourself if mail is not set up.' : undefined"
@@ -140,7 +140,7 @@
           <UiInput id="invite-email" v-model="form.email" type="email" required :maxlength="254" />
         </OpsField>
         <OpsField id="invite-role" label="Organization role" :hint="ORGANIZATION_ROLE_HINTS[form.role]">
-          <UiSelect id="invite-role" v-model="form.role" :options="ORGANIZATION_ROLE_OPTIONS" />
+          <OpsSelect id="invite-role" v-model="form.role" :options="ORGANIZATION_ROLE_OPTIONS" />
         </OpsField>
         <fieldset v-if="form.role === 'member'" class="space-y-2">
           <legend class="text-[0.8125rem] font-medium text-slate-800">Project roles</legend>
@@ -159,7 +159,7 @@
           <UiButton type="submit" form="invite" :disabled="invite.pending.value">Send invitation</UiButton>
         </template>
       </template>
-    </UiDialog>
+    </OpsDialog>
 
     <OpsConfirmDialog
       v-model:open="revoking"

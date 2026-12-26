@@ -137,7 +137,7 @@
           </AppEmptyState>
         </AppPanel>
 
-        <UiDialog
+        <OpsDialog
           v-model:open="rotating"
           :title="`New join token for ${server.data.value.name}`"
           description="The previous unused tokens of this server are revoked."
@@ -149,9 +149,9 @@
           <OpsFormError v-else-if="rotate.failure.value" :failure="rotate.failure.value" />
           <p v-else class="text-[0.8125rem] text-slate-600" role="status">Issuing a token...</p>
           <template #footer><UiButton variant="outline" @click="rotating = false">Done</UiButton></template>
-        </UiDialog>
+        </OpsDialog>
 
-        <UiDialog v-model:open="editing" :title="`Edit ${server.data.value.name}`">
+        <OpsDialog v-model:open="editing" :title="`Edit ${server.data.value.name}`">
           <form id="edit-server" class="space-y-4" @submit.prevent="saveEdit">
             <OpsField id="edit-server-name" label="Name">
               <UiInput id="edit-server-name" v-model="editForm.name" required :maxlength="100" />
@@ -170,7 +170,7 @@
             <UiButton variant="outline" @click="editing = false">Cancel</UiButton>
             <UiButton type="submit" form="edit-server" :disabled="edit.pending.value">Save</UiButton>
           </template>
-        </UiDialog>
+        </OpsDialog>
 
         <OpsConfirmDialog
           v-model:open="removing"
