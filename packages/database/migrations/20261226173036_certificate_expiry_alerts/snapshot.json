@@ -1,0 +1,173 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "c8b9b115-2b81-451d-85cc-ec52180d65a6",
+  "prevIds": [
+    "1470f090-67d9-46c6-892d-ee8bc8d64174"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "certificate_expiry_alerts"
+      ],
+      "writes": [
+        "s|tbl|public.certificate_expiry_alerts",
+        "n|tbl|public.certificate_expiry_alerts",
+        "e|tbl|public.certificate_expiry_alerts",
+        "n|rel|public.certificate_expiry_alerts",
+        "n|type|public.certificate_expiry_alerts",
+        "n|rel|public.certificate_expiry_alerts_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "certificate_expiry_alerts"
+      ],
+      "writes": [
+        "s|fk|public.certificate_expiry_alerts.certificate_expiry_alerts_domain_id_domain_attachments_id_fkey",
+        "n|fk|public.certificate_expiry_alerts.certificate_expiry_alerts_domain_id_domain_attachments_id_fkey",
+        "e|fk|public.certificate_expiry_alerts.certificate_expiry_alerts_domain_id_domain_attachments_id_fkey",
+        "n|con|public.certificate_expiry_alerts.certificate_expiry_alerts_domain_id_domain_attachments_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.certificate_expiry_alerts",
+        "n|sch|public",
+        "n|tbl|public.domain_attachments",
+        "n|sch|public",
+        "n|col|public.certificate_expiry_alerts.domain_id",
+        "n|col|public.domain_attachments.id",
+        "e|uniqueness|public.domain_attachments.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "certificate_expiry_alerts",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "certificate_expiry_alerts",
+        "name": "domain_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "certificate_expiry_alerts",
+        "name": "not_after",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "certificate_expiry_alerts",
+        "name": "threshold_days",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "certificate_expiry_alerts",
+        "name": "sent_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "certificate_expiry_alerts",
+        "name": "certificate_expiry_alerts_domain_id_domain_attachments_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "domain_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "domain_attachments",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "certificate_expiry_alerts",
+        "name": "certificate_expiry_alerts_pkey",
+        "columns": [
+          "domain_id",
+          "not_after",
+          "threshold_days"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "certificate_expiry_alerts",
+        "name": "certificate_expiry_alerts_threshold_positive",
+        "value": "\"threshold_days\" > 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

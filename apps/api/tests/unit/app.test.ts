@@ -320,14 +320,12 @@ describe("API v1", () => {
     const requests = [
       new Request("http://localhost/api/v1/secret-providers", { headers: authorized }),
       new Request(`http://localhost/api/v1/deployments/${id}/secrets`, { headers: authorized }),
-      new Request("http://localhost/api/v1/notification-channels", { headers: authorized }),
       new Request(`http://localhost/api/v1/resources/${id}/backup-policies`, { headers: authorized }),
       new Request(`http://localhost/api/v1/backup-runs/${id}/restore`, {
         method: "POST",
         headers: { ...authorized, "content-type": "application/json" },
         body: "{}",
       }),
-      new Request(`http://localhost/api/v1/domains/${id}/certificate`, { headers: authorized }),
     ];
     for (const request of requests)
       // oxlint-disable-next-line no-await-in-loop -- one route after the other keeps failures readable

@@ -6,6 +6,7 @@ import {
   type Server,
   type ServerStatus,
 } from "@neotamia/ntacorn-contracts";
+import { createEventBus } from "@neotamia/ntacorn-core";
 import type { ServerRepository } from "@neotamia/ntacorn-database";
 import { createFakeAgent, createFakeCertificateAuthority, untilAborted } from "@neotamia/ntacorn-test-utils";
 import { createCertificateRenewal } from "@/agent/certificates";
@@ -71,6 +72,11 @@ function monitor(agent: AgentClient, initial: Partial<Server> = {}) {
   const { rows, repository } = memoryServers(initial);
   const online: Server[] = [];
   const remembered: Server[] = [];
+  const bus = createEventBus();
+  const changes: string[] = [];
+  bus.on("server.status_changed", change => {
+    changes.push(`${change.slug}:${change.from}->${change.to}`);
+  });
   const heartbeat = createHeartbeatMonitor({
     servers: repository,
     agents: {
@@ -82,9 +88,10 @@ function monitor(agent: AgentClient, initial: Partial<Server> = {}) {
     onOnline: server => {
       online.push(server);
     },
+    bus,
     log: () => undefined,
   });
-  return { rows, heartbeat, online, remembered };
+  return { rows, heartbeat, online, remembered, changes };
 }
 
 describe("heartbeat monitor", () => {
@@ -96,7 +103,7 @@ describe("heartbeat monitor", () => {
       if (down) throw new AcornError("AGENT_UNREACHABLE", "refused");
       return { ...(await health()), agentVersion: "0.2.0" };
     };
-    const { rows, heartbeat, online } = monitor(agent);
+    const { rows, heartbeat, online, changes } = monitor(agent);
     await heartbeat.tick();
     await heartbeat.tick();
     expect(rows.get(ID)?.status).toBe("online");
@@ -107,6 +114,8 @@ describe("heartbeat monitor", () => {
     await Bun.sleep(0);
     expect(rows.get(ID)).toMatchObject({ status: "online", agentVersion: "0.2.0", lastSeenAt: expect.any(Date) });
     expect(online.map(server => server.status)).toEqual(["online"]);
+    // M5: the notifications follow these transitions (agent disconnected).
+    expect(changes).toEqual(["node-2:online->offline", "node-2:offline->online"]);
   });
 
   test("a hanging agent times out, an unhealthy one is a miss too", async () => {

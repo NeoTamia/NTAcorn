@@ -1,0 +1,35 @@
+# Test-only additions to the instance install.sh wrote in /opt/acorn of the `host` Docker-in-Docker
+# (tests/m4/run.ts). install.sh itself runs unchanged; the run then applies this file once with
+#   docker compose --project-directory /opt/acorn -f compose.yaml -f <this file> --env-file .env up -d
+# Nothing here exists on a real server, except the sign-in providers (see docs/acceptance-m4.md):
+#
+# - the fake GitHub (REST API and web pages) and the fake OIDC provider listen on the machine's
+#   loopback; the run relays them on the gateway of the Compose network, which the API container
+#   reaches by name through these host entries. node 2's agent is reached by its own name;
+# - the fake GitHub clones over file://: its repositories are mounted at the path of their clone URL,
+#   and ACORN_GIT_ALLOW_FILE_URLS lets the git fetcher accept it (never set on a real server);
+# - the generic OIDC provider and the GitHub sign-in are the fakes of packages/test-utils. install.sh
+#   does not take sign-in provider secrets yet (NTA-95): they are given here as plain test values;
+# - a 5 s agent heartbeat, so that node 2 shows online without waiting 15 s.
+services:
+  api:
+    environment:
+      ACORN_GITHUB_API_URL: ${M4_GITHUB_URL:?set M4_GITHUB_URL}
+      ACORN_GITHUB_WEB_URL: ${M4_GITHUB_URL:?set M4_GITHUB_URL}
+      ACORN_GIT_ALLOW_FILE_URLS: "true"
+      ACORN_AUTH_OIDC_ID: ntauth
+      ACORN_AUTH_OIDC_NAME: NTAuth
+      ACORN_AUTH_OIDC_ISSUER: ${M4_OIDC_ISSUER:?set M4_OIDC_ISSUER}
+      ACORN_AUTH_OIDC_CLIENT_ID: ${M4_OIDC_CLIENT_ID:?set M4_OIDC_CLIENT_ID}
+      ACORN_AUTH_OIDC_CLIENT_SECRET: ${M4_OIDC_CLIENT_SECRET:?set M4_OIDC_CLIENT_SECRET}
+      ACORN_AUTH_GITHUB_CLIENT_ID: ${M4_OIDC_CLIENT_ID:?set M4_OIDC_CLIENT_ID}
+      ACORN_AUTH_GITHUB_CLIENT_SECRET: ${M4_OIDC_CLIENT_SECRET:?set M4_OIDC_CLIENT_SECRET}
+      ACORN_AUTH_GITHUB_WEB_URL: ${M4_OIDC_ISSUER:?set M4_OIDC_ISSUER}
+      ACORN_AUTH_GITHUB_API_URL: ${M4_OIDC_ISSUER:?set M4_OIDC_ISSUER}/github-api
+      ACORN_AGENT_HEARTBEAT_MS: "5000"
+    extra_hosts:
+      - "${M4_GITHUB_HOST:?set M4_GITHUB_HOST}:${M4_GATEWAY:?set M4_GATEWAY}"
+      - "${M4_OIDC_HOST:?set M4_OIDC_HOST}:${M4_GATEWAY:?set M4_GATEWAY}"
+      - "${M4_NODE2_HOST:?set M4_NODE2_HOST}:${M4_NODE2_ADDRESS:?set M4_NODE2_ADDRESS}"
+    volumes:
+      - ${M4_GIT_ROOT:?set M4_GIT_ROOT}:${M4_GIT_ROOT:?set M4_GIT_ROOT}:ro

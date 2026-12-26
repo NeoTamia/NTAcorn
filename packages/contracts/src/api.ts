@@ -70,6 +70,7 @@ export const API_TIMESTAMP_KEYS = [
   "nextRunAt",
   "hour",
   "lastSentAt",
+  "lastFailedAt",
 ] as const;
 
 // Path parameters.
@@ -305,6 +306,8 @@ export const DomainSchema = Type.Object(
     primary: Type.Boolean(),
     redirectTo: Type.Optional(HostnameSchema),
     redirectPermanent: Type.Boolean(),
+    /** The uploaded ManualCertificate (M5-L), served once the effective strategy is `manual`. */
+    manualCertificateId: Type.Optional(IdSchema),
     certificate: Type.Object(
       {
         status: CertificateStatusSchema,

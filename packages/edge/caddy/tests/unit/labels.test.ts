@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { EdgeLabelInput, Issue } from "@neotamia/ntacorn-contracts";
+import { manualCertificateRef, type EdgeLabelInput, type Issue } from "@neotamia/ntacorn-contracts";
 import { createCaddyEdge, isReservedEdgeKey } from "@/index";
 import { BCRYPT_SECRET, labelInput } from "../fixtures";
 
@@ -20,6 +20,18 @@ function issues(input: EdgeLabelInput, provider = edge): Issue[] {
 }
 
 const codes = (list: Issue[]): string[] => list.map(entry => entry.code);
+
+const manualRoute = (manual?: { provider: string; key: string }) =>
+  labelInput({
+    domains: [
+      {
+        host: "shop.acme.com",
+        origin: "custom",
+        tls: "manual",
+        ...(manual ? { manualCertificateRef: manual } : {}),
+      },
+    ],
+  });
 
 describe("labels per TLS strategy (spec 3.7)", () => {
   test("auto_http01 routes the host to the upstreams of the service port", () => {
@@ -104,19 +116,49 @@ describe("labels per TLS strategy (spec 3.7)", () => {
     );
   });
 
-  test("manual is refused until M5", () => {
+  test("manual serves the uploaded files with tls <cert> <key>, one site per certificate", () => {
+    const one = manualCertificateRef("0194f0a0-1111-7000-8000-000000000001");
+    const two = manualCertificateRef("0194f0a0-2222-7000-8000-000000000002");
     const input = labelInput({
       domains: [
+        { host: "shop.acme.com", origin: "custom", tls: "manual", manualCertificateRef: one },
+        { host: "www.acme.com", origin: "custom", tls: "manual", manualCertificateRef: one },
+        { host: "shop.other.com", origin: "custom", tls: "manual", manualCertificateRef: two },
         {
-          host: "shop.acme.com",
+          host: "old.acme.com",
           origin: "custom",
           tls: "manual",
-          manualCertificateRef: { provider: "env", key: "SHOP_CERT" },
+          manualCertificateRef: one,
+          redirectTo: "shop.acme.com",
         },
       ],
     });
-    expect(issues(input)).toEqual([
-      { path: "/domains/0/tls", code: "UNSUPPORTED", message: "manual TLS is not supported yet" },
+    const dir = "/data/acorn/certificates";
+    expect(labels(input)).toEqual({
+      caddy_0: "shop.acme.com, www.acme.com",
+      "caddy_0.reverse_proxy": "{{upstreams 80}}",
+      "caddy_0.tls": `${dir}/${one.key}.crt ${dir}/${one.key}.key`,
+      caddy_1: "shop.other.com",
+      "caddy_1.reverse_proxy": "{{upstreams 80}}",
+      "caddy_1.tls": `${dir}/${two.key}.crt ${dir}/${two.key}.key`,
+      caddy_2: "old.acme.com",
+      "caddy_2.redir": "https://shop.acme.com{uri} permanent",
+      "caddy_2.tls": `${dir}/${one.key}.crt ${dir}/${one.key}.key`,
+    });
+  });
+
+  test("manual needs a certificate uploaded to NTAcorn", () => {
+    expect(issues(manualRoute())).toEqual([
+      {
+        path: "/domains/0/manualCertificateRef",
+        code: "VALIDATION_ERROR",
+        message: "manual TLS requires an uploaded certificate",
+      },
+    ]);
+    expect(codes(issues(manualRoute({ provider: "env", key: "SHOP_CERT" })))).toEqual(["UNSUPPORTED"]);
+    // The key becomes a file path on the edge: nothing but a certificate id.
+    expect(codes(issues(manualRoute({ provider: "acorn-certificate", key: "../../etc/passwd" })))).toEqual([
+      "UNSUPPORTED",
     ]);
   });
 

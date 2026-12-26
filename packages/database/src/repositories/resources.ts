@@ -4,6 +4,7 @@ import {
   ResourceSpecSchema,
   hasErrors,
   isExposed,
+  manualCertificateRef,
   validateRedirects,
   validateResourceSpec,
   type CertificateStatus,
@@ -54,6 +55,7 @@ export function toDomain(row: DomainRow): Domain {
     primary: row.isPrimary,
     redirectTo: opt(row.redirectTo),
     redirectPermanent: row.redirectPermanent,
+    manualCertificateId: opt(row.manualCertificateRef),
     certificate: compact({
       status: row.certStatus as CertificateStatus,
       issuer: opt(row.certIssuer),
@@ -75,6 +77,8 @@ export function toAttachment(domain: Domain): DomainAttachment {
     tls: domain.tls,
     redirectTo: domain.redirectTo,
     redirectPermanent: domain.redirectPermanent,
+    // M5-L: the uploaded certificate, never its PEM; served once the strategy is `manual`.
+    manualCertificateRef: domain.manualCertificateId ? manualCertificateRef(domain.manualCertificateId) : undefined,
   });
 }
 

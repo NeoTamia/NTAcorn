@@ -6,10 +6,12 @@ import {
   createSecretCipher,
   runMigrations,
 } from "@neotamia/ntacorn-database";
+import { createMemoryBurstGuard, createMemoryNotificationQueue } from "@neotamia/ntacorn-notify";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { reconcileAtStart } from "./agent/reconcile";
 import { createServerSupervisor, syncLocalServer } from "./agent/supervisor";
+import { createCertificateExpiryJob } from "./certificates/expiry";
 import { createApiTokenAuthenticator, createSessionAuthenticator } from "./auth/authenticators";
 import { createBetterAuth } from "./auth/better-auth";
 import { firstOf } from "./auth/compose";
@@ -25,6 +27,8 @@ import { createGitWorker, type GitWorker } from "./git/worker";
 import { createEdgeStatsCollector } from "./observability/collector";
 import { loadObservabilitySettings } from "./observability/node";
 import { errorFields, log } from "./logger";
+import { createRedisNotificationTransport } from "./notifications/queue";
+import { createNotificationWorker, type NotificationWorker } from "./notifications/worker";
 import { createLocalCancellationChannel, createRedisCancellationChannel } from "./worker/cancellation";
 import { createRedisDeploymentQueue } from "./worker/redis-queue";
 import { createDeploymentWorker, type DeploymentWorker } from "./worker/worker";
@@ -93,6 +97,8 @@ const supervisor = createServerSupervisor({
   heartbeatMs: env.heartbeatMs,
   log,
 });
+// M5-L (lot AE): daily certificate expiry alerts, as `certificate.expiring` on the bus for lot AC's notifications.
+const certificateExpiry = createCertificateExpiryJob({ repositories, bus: platform.bus, log });
 
 // M5-G (lot AB): hourly statistics of every server's edge, read from its agent each minute.
 const edgeStats = createEdgeStatsCollector({
@@ -110,6 +116,15 @@ if (!queue) log("warn", "queue.disabled");
 // M3: webhooks go through their own Redis list; the manifest states live in Redis, else in memory.
 const gitEvents = env.redisUrl ? createRedisGitEventQueue(env.redisUrl) : undefined;
 const manifestStates = env.redisUrl ? createRedisManifestStateStore(env.redisUrl) : createMemoryManifestStateStore();
+// M5 (lot AC): notifications go through their own Redis queue and burst guard; without Redis, through
+// memory, which holds for this process only.
+const notificationTransport = env.redisUrl ? createRedisNotificationTransport(env.redisUrl) : undefined;
+const notificationQueue = notificationTransport?.queue ?? createMemoryNotificationQueue();
+const notifications = {
+  queue: notificationQueue,
+  guard: notificationTransport?.guard ?? createMemoryBurstGuard(),
+  dedupWindowMs: env.notificationDedupWindowMs,
+};
 
 // M4 (lot U): Better Auth on the auth_ tables, only with its secret; the administrator token works
 // without it (M1 acceptance, bootstrap of an instance).
@@ -145,6 +160,7 @@ const controlPlane = createControlPlane({
     settings: authSettings,
     mailer: authSettings.smtp ? createSmtpMailer(authSettings.smtp) : undefined,
   },
+  notifications,
 });
 
 const app = createApp({
@@ -171,6 +187,7 @@ const app = createApp({
 
 let worker: DeploymentWorker | undefined;
 let gitWorker: GitWorker | undefined;
+let notificationWorker: NotificationWorker | undefined;
 const starting = new AbortController();
 let stopping = false;
 // Registered before the start-up reconcile, which may take a while: a signal stops it too.
@@ -214,9 +231,20 @@ try {
     });
     gitWorker.start();
   }
+  // Notifications are sent apart from the deployments: a slow channel never holds a deployment.
+  if (!stopping) {
+    notificationWorker = createNotificationWorker({
+      repositories,
+      queue: notificationQueue,
+      retryBaseMs: env.notificationRetryBaseMs,
+      log,
+    });
+    notificationWorker.start();
+  }
   // Heartbeat, certificate probes and renewal: after the start-up reconcile, like the worker.
   if (!stopping) supervisor.start();
   if (!stopping) edgeStats.start();
+  if (!stopping) certificateExpiry.start();
 } catch (error) {
   log("error", "startup.failed", errorFields(error));
   await client.end();
@@ -233,11 +261,14 @@ async function shutdown(): Promise<void> {
     await app.stop();
     await supervisor.stop();
     await edgeStats.stop();
+    await certificateExpiry.stop();
     await gitWorker?.stop();
     await worker?.stop({ timeoutMs: 15_000 });
     await controlPlane.idle();
     controlPlane.close();
     await platform.logs.close();
+    await notificationWorker?.stop();
+    notificationQueue.close();
     queue?.close();
     gitEvents?.close();
     manifestStates.close();

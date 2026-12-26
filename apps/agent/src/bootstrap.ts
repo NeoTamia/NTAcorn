@@ -17,6 +17,7 @@ import {
   type AgentIdentity,
 } from "./certificates";
 import type { AgentEnv } from "./env";
+import { createEdgeCertificates } from "./edge-certificates";
 import { createNodeHealthProbe } from "./health";
 import { errorFields, log as defaultLog, type Logger } from "./logger";
 import { createOperationManager } from "./operations";
@@ -146,6 +147,7 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
     nodeHealth: createNodeHealthProbe({ socketPath: env.dockerSocket, edgeContainer: env.edgeContainer }),
     certificateExpiresAt: () => inspectCertificate(identity.certificatePem).notAfter.toISOString(),
     logs,
+    edgeCertificates: createEdgeCertificates({ socketPath: env.dockerSocket, edgeContainer: env.edgeContainer, log }),
   });
   // M4-E: interactive `docker exec` in the containers of this server.
   const terminals = createTerminalSessions({

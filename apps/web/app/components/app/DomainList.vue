@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { BarChart3, ExternalLink, Globe, MoreHorizontal, Pencil, Plus, Star, Trash2 } from "@lucide/vue";
+  import { BarChart3, ExternalLink, Globe, KeyRound, MoreHorizontal, Pencil, Plus, Star, Trash2 } from "@lucide/vue";
   import type { AuthzTarget, Domain } from "@neotamia/ntacorn-contracts";
   import { DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
   import { TLS_STRATEGY_LABELS } from "~/lib/forms";
@@ -44,6 +44,19 @@
     } else if (makePrimary.failure.value) {
       notify({ tone: "danger", title: makePrimary.failure.value.title, description: makePrimary.failure.value.detail });
     }
+  }
+
+  // M5-L: the manual certificate of a domain, uploaded, replaced or removed in its own dialog.
+  const certificateOpen = ref(false);
+  const certificateOf = ref<Domain>();
+  function openCertificate(domain: Domain) {
+    certificateOf.value = domain;
+    certificateOpen.value = true;
+  }
+  async function onCertificateChanged() {
+    await refresh();
+    void refreshNuxtData(`resource:${props.resourceId}:effective-config`);
+    certificateOf.value = domains.value.find(domain => domain.id === certificateOf.value?.id) ?? certificateOf.value;
   }
 
   const removing = ref<Domain>();
@@ -109,6 +122,9 @@
               redirects {{ domain.redirectPermanent ? "permanently" : "temporarily" }} to {{ domain.redirectTo }}
             </p>
             <p v-if="domain.certificate.error" class="mt-0.5 text-xs text-red-700">{{ domain.certificate.error }}</p>
+            <p v-if="domain.tls === 'manual' && !domain.manualCertificateId" class="mt-0.5 text-xs text-amber-800">
+              Manual TLS without an uploaded certificate: the next deployment is refused until one is uploaded.
+            </p>
           </div>
           <div v-if="canManage" class="row-span-3 justify-self-end md:order-last md:row-span-1">
             <DropdownMenuRoot>
@@ -122,6 +138,9 @@
                   ><Star /> Make primary</UiDropdownMenuItem
                 >
                 <UiDropdownMenuItem @select="openForm(domain)"><Pencil /> Edit TLS and redirect</UiDropdownMenuItem>
+                <UiDropdownMenuItem @select="openCertificate(domain)"
+                  ><KeyRound /> Manual certificate</UiDropdownMenuItem
+                >
                 <UiDropdownMenuItem v-if="domain.origin === 'custom'" class="text-red-700" @select="askRemove(domain)"
                   ><Trash2 /> Remove</UiDropdownMenuItem
                 >
@@ -160,6 +179,7 @@
       :others="domains"
       @saved="onSaved"
     />
+    <AppDomainCertificate v-model:open="certificateOpen" :domain="certificateOf" @changed="onCertificateChanged" />
     <AppConfirm
       v-model:open="removeOpen"
       :title="`Remove ${removing?.host ?? 'this domain'}?`"

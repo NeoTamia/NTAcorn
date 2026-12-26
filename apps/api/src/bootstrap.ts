@@ -28,6 +28,7 @@ import {
   type WorkspacePort,
 } from "@neotamia/ntacorn-core";
 import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
+import { createManualCertificateInstaller } from "@neotamia/ntacorn-edge-caddy/certificates";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
 import type { NodeLogs } from "@neotamia/ntacorn-logs";
@@ -184,6 +185,11 @@ export function bootstrap(options: PlatformOptions): Platform {
       serverId: LOCAL_SERVER_ID,
     }).open,
     logs: localAgentLogs(logs),
+    // M5-L (lot AE): manual certificates go into the local acorn-caddy through the Docker API.
+    manualCertificates: createManualCertificateInstaller({
+      socketPath: options.dockerSocket,
+      edgeContainer: edges.get("caddy").containerName,
+    }),
   });
   const certificateAuthority =
     options.certificateAuthority ??

@@ -1005,6 +1005,9 @@ export const notificationChannels = pgTable(
     settings: text("settings").notNull(),
     enabled: boolean("enabled").notNull().default(true),
     lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    // Lot AC: the last send that failed for good, its retries spent, and its safe message.
+    lastFailedAt: timestamp("last_failed_at", { withTimezone: true }),
+    lastError: text("last_error"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -1012,6 +1015,7 @@ export const notificationChannels = pgTable(
     uniqueIndex("notification_channels_org_name_key").on(t.orgId, t.name),
     check("notification_channels_kind_valid", sql`${t.kind} in ('apprise', 'pushover')`),
     check("notification_channels_settings_encrypted", ENCRYPTED(t.settings)),
+    check("notification_channels_last_error_length", sql`length(${t.lastError}) <= 500`),
   ]
 );
 
@@ -1220,5 +1224,24 @@ export const edgeStatsHourly = pgTable(
       "edge_stats_hourly_counts_positive",
       sql`${t.requests} >= 0 and ${t.status2xx} >= 0 and ${t.status3xx} >= 0 and ${t.status4xx} >= 0 and ${t.status5xx} >= 0 and ${t.bytesOut} >= 0`
     ),
+  ]
+);
+
+// M5-L (lot AE): the expiry alerts already sent, one per domain, certificate (its notAfter) and
+// threshold of CERTIFICATE_EXPIRY_ALERT_DAYS. A renewed certificate has another notAfter, so its
+// thresholds alert again.
+export const certificateExpiryAlerts = pgTable(
+  "certificate_expiry_alerts",
+  {
+    domainId: uuid("domain_id")
+      .notNull()
+      .references(() => domainAttachments.id, { onDelete: "cascade" }),
+    notAfter: timestamp("not_after", { withTimezone: true }).notNull(),
+    thresholdDays: integer("threshold_days").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  t => [
+    primaryKey({ name: "certificate_expiry_alerts_pkey", columns: [t.domainId, t.notAfter, t.thresholdDays] }),
+    check("certificate_expiry_alerts_threshold_positive", sql`${t.thresholdDays} > 0`),
   ]
 );

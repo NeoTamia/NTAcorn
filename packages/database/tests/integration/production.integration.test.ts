@@ -213,9 +213,7 @@ describe("production migration", () => {
 
   test("the lots' repositories are typed skeletons until they implement them", async () => {
     expect(await codeOf(repositories.secretProviders.list(DEFAULT_ORGANIZATION_ID))).toBe("NOT_IMPLEMENTED");
-    expect(await codeOf(repositories.notificationRules.findById(Bun.randomUUIDv7()))).toBe("NOT_IMPLEMENTED");
     expect(await codeOf(repositories.backupRuns.findById(Bun.randomUUIDv7()))).toBe("NOT_IMPLEMENTED");
-    expect(await codeOf(repositories.manualCertificates.expiringBefore(new Date()))).toBe("NOT_IMPLEMENTED");
   });
 });
 

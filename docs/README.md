@@ -451,12 +451,16 @@ one line each. Lot AF (M5 acceptance) starts once AA to AE are merged.
   `EdgeStatsHourly` per server, host and hour (aligned, checked by the database).
 - **Notifications (M5-H).** Rules follow `NOTIFICATION_EVENTS`; `deployment.started` is the
   `deployment.status_changed` to `starting`, `agent.disconnected` a `server.status_changed` to
-  `offline`, `preview.ready` its own bus event. `Notification.dedupKey` drives the burst guard.
+  `offline`, `preview.ready` its own bus event. `Notification.dedupKey` drives the burst guard. Lot AC
+  follows the bus: another lot notifies by emitting its event, `backup.failed` (AD) or
+  `certificate.expiring` (AE, once per threshold), and never calls the notifiers itself. The
+  [notify README](../packages/notify/README.md) lists the burst key of each event.
 - **Backups (M5-I).** `backupObjectKey` names the objects, `validateCronExpression` checks schedules
   (five fields or a macro, UTC), `backup_runs` allows one queued or running run per policy.
 - **Manual certificates (M5-L).** `DomainAttachment.manualCertificateRef` is
   `manualCertificateRef(certificateId)`; the agent writes `manualCertificatePaths(id)` in the edge's
-  volume (`MANUAL_CERTIFICATE_DIR`).
+  volume (`MANUAL_CERTIFICATE_DIR`). Lot AE: `Domain.manualCertificateId`, the label
+  `caddy.tls=<cert> <key>`, and the daily expiry job (`apps/api/src/certificates/expiry.ts`).
 - **Timestamps.** `lastRunAt`, `nextRunAt`, `hour` and `lastSentAt` join `API_TIMESTAMP_KEYS`.
 
 ## Deviations from the spec (Écarts avec la spec)
@@ -956,19 +960,122 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      and `DELETE /v1/edge/certificates/:certificateId` answer 501 on optional `AgentService` methods,
      so that AB and AE never edit the same routes. `createRemoteAgent` (agent-client) does not call
      them yet: the lot adds its client call.
-151. **MinIO**: MinIO no longer publishes community images; the helper pins the last one
-     (`RELEASE.2025-09-07T16-13-09Z`) by digest and creates buckets with the `mc` it ships.
-     `TEST_MINIO_PORT` and `TEST_MINIO_CONSOLE_PORT` fix its ports (S7: 18700, 18701); otherwise
-     Docker picks free ones.
+151. **The S3 test server is Adobe S3Mock** (`adobe/s3mock:5.2.3`, pinned by digest), behind the
+     `startMinio` helper of `test-utils`: MinIO stopped publishing its community images and the pinned
+     tag cannot be pulled any more (CI failed on it). S3Mock creates its buckets from
+     `COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS`, accepts any credentials and has no console.
 152. **HTTP fakes of Infisical and Doppler** join those the spec lists, for AA (fake Doppler on
      18712, Infisical if its image needs external services). Vault has no fake: AA runs
      `hashicorp/vault` in dev mode.
 153. **Ports of S7**: Compose project `ntacorn-s7`, PostgreSQL 55580, Redis 56500, MinIO 18700 and 18701. S7 starts no API listener; the `api` and `agent` images were built under `ntacorn-s7/*`
      and removed.
 
+### Found during lot AC (notifications)
+
+154. **The last failure of a channel** is an additive contract (`lastFailedAt`, `lastError` on
+     `NotificationChannel`, `lastFailedAt` in `API_TIMESTAMP_KEYS`) and the migration
+     `20261226170255_notification_failures` (two columns of `notification_channels`). The UI shows it;
+     the message is the notifier's safe one (kind and HTTP status), never the target's answer.
+155. **Two bus events had no emitter.** The heartbeat now emits `server.status_changed` on each
+     online/offline transition (not `syncLocalServer` at start). `preview.ready` is emitted by the
+     notification subscriber when a preview environment's first deployment is activated, as
+     `describePreview` turns `active` (NTA-93); the preview service is unchanged.
+156. **What "identical" means** for the burst guard: a failure keys on its resource and error code,
+     not its revision, so 5 failures give 1 notification per channel; a start or a success keys on
+     its deployment; the other events on their policy, server, environment or host and threshold (see
+     the notify README). The guard runs when the job is queued, per channel: a notification that then
+     fails for good still holds its window. `NOTIFICATION_DEDUP_WINDOW_MS=0` turns it off.
+157. **A filter field applies to the events that carry it**: `statuses` to the deployment events
+     (`starting`, `active`, `failed`), the environment and resource fields to the events of an
+     environment or a resource. A server going offline carries none, so only a rule's events select it.
+158. **`agent.disconnected` goes to organization rules only**, of every organization: servers belong to
+     the instance, not to a project. `GET /notification-rules` lists every rule of the organization,
+     project rules included (with their `projectId`); `GET /projects/:projectId/notification-rules`
+     that project's only.
+159. **Retries**: `NOTIFICATION_MAX_ATTEMPTS` (5) attempts, the first retry after
+     `NOTIFICATION_RETRY_BASE_MS` (2 s, new), four times longer each time, at most 5 minutes. Timeouts,
+     network errors, 408, 424 (apprise-api's failed target), 429 and 5xx are retried; other refusals
+     fail at once. The queue (`<prefix>:notifications:ready` and `:delayed`) and the guard
+     (`:sent:<sha256>`, SET NX PX) are on Redis; without `REDIS_URL` both are in memory, for one process.
+160. **The test button** sends at once, past the queue and the guard, and records `lastSentAt` or the
+     failure like a real send. Its message is a `deployment.succeeded` of severity `info`.
+161. **Authorization**: the subject loader resolves `:ruleId` to the rule's project, so a project's
+     admins manage its rules; an organization rule needs organization roles. Channels stay
+     `InstanceSettings` (deviation 147).
+162. **apprise-api in `compose.production.yaml`**: `caronc/apprise:2.4.0` pinned by digest, behind the
+     `notifications` profile (`docker compose --profile notifications up -d`), stateful mode `simple`
+     with its configurations in the `apprise-config` volume. It shares a network of its own,
+     `notifications`, with the API only: not internal, since Apprise delivers outside, and kept off
+     `acorn-platform` so that resources never reach it. It is not `read_only` (its nginx and gunicorn
+     write in place). A channel then uses `http://apprise:8000`. The API gets
+     `NOTIFICATION_DEDUP_WINDOW_MS`.
+163. **CLI**: `acorn notify channel list|add|show|update|remove|test` and
+     `acorn notify rule list|add|update|remove`. Credentials are read from files (`--token-file`,
+     `--user-file`, `--urls-file`), never from arguments. A rule is a project's with `--project` or
+     `ACORN_PROJECT`, else the organization's: the CLI does not fall back to "the only project".
+164. **Web**: one page, `/settings/notifications`, for the channels (state, last success and failure,
+     test, enable, remove) and the rules of every scope; its filter offers the environment kinds, the
+     API and the CLI also take environment ids and statuses.
+165. **Ports of AC**: Compose project `ntacorn-lotac`, PostgreSQL 55610, Redis 56530, fake Apprise 18730
+     and fake Pushover 18731 (`TEST_APPRISE_PORT`, `TEST_PUSHOVER_PORT`); the M1 acceptance ran with
+     `ntacorn-lotac-poc` and `ntacorn-lotac-edge` (55611, 56531, API 18732, edge 18733 and 18734).
+
+### Found during lot AE (TLS)
+
+166. **Certificates reach acorn-caddy through the Docker Engine API**, not through a mount of their
+     volume in the agent: `PUT /containers/<edge>/archive` writes `<id>.crt.new` and `<id>.key.new`
+     (mode 0600, root), then a script run with `exec` swaps them in. The LocalAgent runs in the API
+     container or on a development host, so a shared mount would differ per setup; the agent already
+     holds the socket. The volume `acorn-certificates` is mounted on `MANUAL_CERTIFICATE_DIR` in
+     `compose.production.yaml` and `deploy/edge/compose.yaml` only. `deploy/agent/compose.yaml` (not
+     AE's) keeps the files in its `caddy_data` volume at the same path, which works as is; the same
+     two lines can be added there.
+167. **Hot replacement forces a Caddy reload.** Caddy reads `tls <cert> <key>` files when its
+     configuration loads, and caddy-docker-proxy pushes a configuration only when labels change. When
+     a container label already serves the certificate, the swap script posts the running
+     configuration back to Caddy's admin API inside the container (`POST /load`, `Cache-Control:
+must-revalidate`); a refused pair puts the previous files back and answers `CERTIFICATE_INVALID`.
+     Known limit: a configuration caddy-docker-proxy pushes in the milliseconds between that read and
+     that post is overwritten until the next label change.
+168. **A replacement keeps the certificate's id**, hence its files and the labels already deployed:
+     no deployment. The first upload of a domain needs one (the labels live on the application's
+     container). `toAttachment` adds `manualCertificateRef` as soon as a certificate is uploaded,
+     whatever the strategy, so the resource shows pending changes.
+169. **Removal**: `CONFIG_CONFLICT` while the domain's effective strategy is `manual`, and the agent
+     refuses while any container label names the files, because Caddy would refuse every later
+     configuration of the edge. The files reach the edge before the domain references them, for the
+     same reason. Detaching a domain deletes its certificate row (cascade) and leaves the files on the
+     edge, unreferenced.
+170. **Contract additions**: `Domain.manualCertificateId`, and both files in mode 0600 (the comment of
+     `manualCertificatePaths` said 0400 for the key). The repository's `save` takes the id of a new
+     certificate, and `certificateAlerts` joins `ProductionRepositories`.
+171. **Sent alerts in `certificate_expiry_alerts`** (migration `20261226173036`, after AC's
+     `notification_failures`), keyed by domain, `notAfter` and threshold: the job claims a threshold,
+     then emits `certificate.expiring`, which lot AC's subscriber turns into notifications (a warning,
+     a failure from J-7). The job never calls a notifier. Two passes at once (two API replicas) alert
+     once. A pass that dies between its claim and its emit loses that alert.
+172. **Thresholds**: days left rounded up; an expiry alerts under the smallest threshold not below
+     them (20 days: J-30), once per pass, so a skipped threshold never alerts late; an expired
+     certificate not yet alerted gets J-1 with `daysLeft: 0`. `auto_*` domains use the probes of
+     NTA-84 (status `valid` or `expired`) and skip Caddy's internal CA (12-hour leaves Caddy renews).
+     Caddy renews an ACME certificate when about a third of its lifetime is left, around 30 days for
+     a 90-day one and earlier for shorter ones: a J-30 alert of an `auto_*` domain can precede a
+     routine renewal, as the spec asks.
+173. **Validation** (`@neotamia/ntacorn-edge-caddy/certificates`): the chain comes from `chainPem` or
+     after the leaf in `certificatePem`; each certificate must have issued the previous one and be
+     unexpired; no trust store, so a private CA is allowed; an encrypted key is refused; only DNS
+     subjectAltNames count (no CN); the key is stored in PKCS#8. The agent checks the pair again
+     (without the host) before writing it. Agent refusals come back as `AGENT_REJECTED`; the service
+     answers their own code for `CERTIFICATE_INVALID`, `CONFIG_CONFLICT`, `EDGE_UNAVAILABLE` and
+     `NOT_IMPLEMENTED`.
+174. **Ports of AE**: Compose project `ntacorn-lotae`, PostgreSQL 55630, Redis 56550. The edge
+     integration test takes `TEST_EDGE_CONTAINER`, `TEST_EDGE_HTTP_PORT` and `TEST_EDGE_HTTPS_PORT`
+     (AE ran `acorn-caddy-lotae` on 18750 and 18751); the agent's certificate test picks free ports.
+     NTA-86 (real ACME) was not run: no public host was provided.
+
 ### Found during lot AB (logs and observability)
 
-154. **The edge's access log goes to stdout, read through the Docker API**, not to a file in a
+175. **The edge's access log goes to stdout, read through the Docker API**, not to a file in a
      shared volume: the agent (or the API for the local server) follows `docker logs` of the edge
      container it already knows by name (`followEdgeAccessLog`), so neither `compose.production.yaml`
      nor `deploy/agent/compose.yaml` needs a volume. `deploy/caddy/Caddyfile`, merged by
@@ -978,21 +1085,21 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      kept by no logger). `compose.production.yaml` bounds the edge's Docker log to 3 files of 50 MB;
      `deploy/edge/compose.yaml` (AE) and `deploy/agent/compose.yaml` should get the same `logging`
      block. The edge must run an image rebuilt from `deploy/caddy`.
-155. **`EdgeStatsRepository.record` replaces the hours it writes** instead of adding to them (S7's
+176. **`EdgeStatsRepository.record` replaces the hours it writes** instead of adding to them (S7's
      signature said "adds"): the API polls every online server's `edgeStats` each minute and
      recomputes the current and the previous hour (three hours on the first poll of the process)
      from the agent's minutes, which it keeps three hours. A poll that runs twice or after a restart
      never counts a minute twice; an API down for more than about two hours loses those hours. The
      p95 of an hour is the largest p95 of its minutes, and the stats page does the same across
      servers. Hours are kept 90 days (`EDGE_STATS_RETENTION_DAYS`).
-156. **Build lines are written before the node knows the revision**: `FileLogStore.append` takes a
+177. **Build lines are written before the node knows the revision**: `FileLogStore.append` takes a
      `LogFileTarget` (resource and deployment required), `meta.json` gains the revision at the
      deploy; only runtime lines are forwarded (criterion 3 of spec M5 3.5 names runtime logs). On the
      local server the clone runs in the pipeline, so the node's `build.log` holds the builder output
      and the control plane's `deployments/<id>/build.log` keeps the clone lines too:
      `GET /deployments/:id/logs?stream=build` prefers the control plane's file and falls back to the
      node's. `packages/core` is untouched.
-157. **Redaction is injected** as a `RedactorFactory` (`values => line => line`), `noRedaction` by
+178. **Redaction is injected** as a `RedactorFactory` (`values => line => line`), `noRedaction` by
      default until lot AA: `agentRedactor` in `apps/agent/src/logs/index.ts` and `apiRedactor` in
      `apps/api/src/observability/node.ts` are the two places to plug
      `values => { const r = createRedactor(values); return line => r.redact(line); }`. The values
@@ -1001,18 +1108,18 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      deployment with secrets whose values are unknown is not captured (`logs.capture_skipped`)
      rather than written unredacted. Build lines are redacted with the resource's last known values,
      the revision's own being resolved after the build.
-158. **Runtime capture follows the deployment last applied on the node**: `captureRuntimeLogs`
+179. **Runtime capture follows the deployment last applied on the node**: `captureRuntimeLogs`
      wraps the runtime (agent and LocalAgent alike); a successful `apply` attaches the deployment
      with output from the start of the apply, `reconcile` reattaches the active deployments after a
      restart, `remove` detaches. During an apply the previous capture is sealed: it reads its old
      containers to their end but follows no new ones, which would mix the next revision's lines into
      it (found by the Docker test). A new follow after a container restart skips the lines it already
      wrote (Docker's `since` has a one second resolution).
-159. **File log details**: page offsets count the lines of the segments still kept, so they shift
+180. **File log details**: page offsets count the lines of the segments still kept, so they shift
      when the oldest segment goes; a line is cut at 16 KiB; `prune` runs when a deployment of the
      resource starts writing, so the logs of a removed resource stay on the node until its state
      directory is cleaned.
-160. **Forwarders and retention are configured per node** by environment, the same on the agent and
+181. **Forwarders and retention are configured per node** by environment, the same on the agent and
      on the API: `ACORN_LOG_FORWARD_FILE` (a JSON file of one `LogForwarderSettings` or up to eight,
      a file since OTLP headers may hold credentials), `ACORN_LOG_RETENTION_REVISIONS`,
      `ACORN_LOG_MAX_FILE_BYTES`, `ACORN_LOG_SEGMENTS`, `ACORN_EDGE_STATS=false`. Nothing is in the
@@ -1020,17 +1127,17 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      `revision`, `stream`, `service` and the configured ones (no deployment id: cardinality); OTLP
      resource attributes `ntacorn.*`. A refused batch stays in the buffer, the oldest lines are
      dropped beyond 10 000 and counted.
-161. **API reading of a revision**: `DeploymentLogsQuery` gains `tail` (contracts). The runtime
+182. **API reading of a revision**: `DeploymentLogsQuery` gains `tail` (contracts). The runtime
      stream of the current deployment, followed, stays the live output of its containers; otherwise
      the API returns the revision's file logs (stdout and stderr merged by time, the last 1 000 lines
      by default), the live output standing in while the node has none yet; a purged revision
      answers 404 `NOT_FOUND`. `acorn logs <resource> --revision N-3` (or a number, or `N`),
      `--deployment <id>` and `--tail`. The API has no `GET /domains/:id`: the stats page
      (`/domains/:id?resource=<id>`) finds the host in its resource's domains.
-162. **Edge statistics limits**: at most 1 000 hosts per minute (the Host header is the client's),
+183. **Edge statistics limits**: at most 1 000 hosts per minute (the Host header is the client's),
      a reservoir of 2 048 durations per host and minute for the p95. Statistics are on by default
      when the settings are loaded (`index.ts` of both apps) and off for a `bootstrap` or `startAgent`
      without them (tests).
-163. **Ports of AB**: Compose project `ntacorn-lotab`, PostgreSQL 55600, Redis 56520, fake Loki 18720,
+184. **Ports of AB**: Compose project `ntacorn-lotab`, PostgreSQL 55600, Redis 56520, fake Loki 18720,
      fake OTLP 18721, `acorn-caddy-lotab` on 18722 and 18723 with its own label prefix
      (`lotab_caddy`), so that the other lots' edges on the shared daemon never route its test host.

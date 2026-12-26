@@ -47,6 +47,7 @@ import { createControlPlane, createDeploymentContextPort, type GitDependencies }
 import { createRedisGitEventQueue } from "@/git/queue";
 import { createMemoryManifestStateStore } from "@/git/states";
 import type { Logger } from "@/logger";
+import type { NotificationDependencies } from "@/notifications/service";
 import { createRedisCancellationChannel } from "@/worker/cancellation";
 import { createRedisDeploymentQueue } from "@/worker/redis-queue";
 import { createDeploymentWorker } from "@/worker/worker";
@@ -148,6 +149,8 @@ export interface HarnessOptions {
   git?:
     | ((repositories: Repositories) => Omit<GitDependencies, "events" | "states"> & { credentials?: GitCredentialPort })
     | undefined;
+  /** M5 (lot AC): the notification queue and burst guard. Default: the bus is not followed for notifications. */
+  notifications?: NotificationDependencies | undefined;
 }
 
 /**
@@ -245,6 +248,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     log,
     deletionPollMs: 20,
     ...(gitOptions ? { git: { ...gitOptions, events: gitEvents, states: createMemoryManifestStateStore() } } : {}),
+    notifications: options.notifications,
   });
   const app = createApp({
     corsOrigins: [],
