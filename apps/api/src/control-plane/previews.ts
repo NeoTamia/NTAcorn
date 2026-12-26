@@ -9,6 +9,7 @@ import {
   type PendingTrigger,
   type Preview,
   type PreviewPolicy,
+  type PreviewState,
   type Project,
   type Resource,
   type ResourceSpec,
@@ -68,19 +69,41 @@ function previewSpec(
   return copy;
 }
 
-/** The preview a pull request has, built from its environment and its pending triggers. */
+/** What the deployments of a preview tell: whether one was activated, and the URL it serves. */
+export interface PreviewLiveness {
+  activated: boolean;
+  url?: string | undefined;
+}
+
+/** The state a pull request's preview is in, from its environment and its pending triggers. */
+function previewState(
+  environment: Environment | undefined,
+  pending: PendingTrigger[],
+  activated: boolean
+): PreviewState {
+  if (environment?.status === "deleting") return "deleting";
+  if (pending.some(entry => entry.waitingFor === "approval")) return "awaiting_approval";
+  if (pending.some(entry => entry.waitingFor === "ci")) return "waiting_ci";
+  // NTA-93: between its creation and the activation of its first deployment.
+  return activated ? "active" : "deploying";
+}
+
+/**
+ * The preview a pull request has, built from its environment, its pending triggers and its
+ * deployments. Its URL is given once it serves, from the activation of its first deployment.
+ */
 export function describePreview(
   projectId: string,
   pullRequest: number,
   environment: Environment | undefined,
   pending: PendingTrigger[],
-  url: string | undefined
+  live: PreviewLiveness = { activated: false }
 ): Preview {
   const awaiting = pending.find(entry => entry.waitingFor === "approval");
-  const ci = pending.find(entry => entry.waitingFor === "ci");
   const latest = pending.at(-1);
-  const state =
-    environment?.status === "deleting" ? "deleting" : awaiting ? "awaiting_approval" : ci ? "waiting_ci" : "active";
+  const activated = environment !== undefined && live.activated;
+  const state = previewState(environment, pending, activated);
+  const url = activated ? live.url : undefined;
   const createdAt = environment?.createdAt ?? pending[0]?.createdAt;
   const expiresAt = environment?.expiresAt ?? awaiting?.expiresAt;
   return {
@@ -244,6 +267,16 @@ export function createPreviewService(
     return undefined;
   }
 
+  /** Whether a deployment of the preview was ever activated (NTA-93), and its URL. */
+  async function livenessOf(environmentId: string): Promise<PreviewLiveness> {
+    for (const resource of await repositories.resources.listByEnvironment(environmentId)) {
+      const deployments = await repositories.deployments.listByResource(resource.id, 50);
+      if (deployments.some(deployment => deployment.activatedAt))
+        return { activated: true, url: await urlOf(environmentId) };
+    }
+    return { activated: false };
+  }
+
   async function list(projectId: string): Promise<Preview[]> {
     await find.project(projectId);
     const environments = await repositories.environments.listPreviews(projectId);
@@ -256,8 +289,8 @@ export function createPreviewService(
     for (const pullRequest of [...numbers].toSorted((a, b) => a - b)) {
       const environment = environments.find(entry => entry.preview?.pullRequest === pullRequest);
       const own = pending.filter(entry => entry.prNumber === pullRequest);
-      const url = environment ? await urlOf(environment.id) : undefined;
-      previews.push(describePreview(projectId, pullRequest, environment, own, url));
+      const live = environment ? await livenessOf(environment.id) : undefined;
+      previews.push(describePreview(projectId, pullRequest, environment, own, live));
     }
     return previews;
   }

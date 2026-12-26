@@ -416,7 +416,7 @@ export function createTriggerEngine(
           if (taken) await fire(target, taken.id);
         }
       }
-      return (await current()) ?? describePreview(projectId, pullRequest, undefined, waiting, undefined);
+      return (await current()) ?? describePreview(projectId, pullRequest, undefined, waiting);
     },
   };
 }
