@@ -158,6 +158,18 @@ const acorn = async (...args: string[]): Promise<string> => {
 };
 const acornJson = async <T>(...args: string[]): Promise<T> => JSON.parse(await acorn("--json", ...args)) as T;
 
+/** The structured lines of the API log named `event` (NTA-94). */
+async function apiLogEvents(event: string): Promise<Record<string, unknown>[]> {
+  return lines(await readFile(apiLog, "utf8")).flatMap(line => {
+    try {
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      return parsed.event === event ? [parsed] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** A direct API read with the admin token, for the secrets check. */
 async function apiGet(path: string): Promise<unknown> {
   const response = await fetch(`${apiUrl}/api/v1${path}`, { headers: { authorization: `Bearer ${adminToken}` } });
@@ -857,11 +869,13 @@ async function criteria(): Promise<void> {
       // A dropped trigger stays dropped: the CI passing later on the same commit deploys nothing.
       await gh.ci(pushed.sha, "success");
       await staysQuiet(scope, "api", "after the CI of a dropped trigger passed");
-      const dropped = (await readFile(apiLog, "utf8")).includes("trigger.dropped");
+      // NTA-94: the API logs the drop with its cause.
+      const dropped = (await apiLogEvents("trigger.dropped")).find(line => line.commitSha === pushed.sha);
+      check(dropped?.cause === "ci_failed", `trigger.dropped of ${pushed.sha.slice(0, 7)}: ${JSON.stringify(dropped)}`);
       evidence.push(
         `push ${pushed.sha.slice(0, 7)}, CI failure: still ${revisions} revision(s), ` +
           `${external.length === 0 ? "no GitHub deployment" : "GitHub deployment failure"}, ` +
-          `a later CI success deploys nothing${dropped ? ", trigger.dropped in the API log" : ""}`
+          `a later CI success deploys nothing; API log: trigger.dropped ${String(dropped.ref)} cause ci_failed`
       );
 
       await acorn(...scope, "preview", "policy", "--ttl", SHORT_TTL);
@@ -896,8 +910,11 @@ async function criteria(): Promise<void> {
       await eventually("the PR 3 deployments to become inactive", async () =>
         gh.deployments("preview/pr-3").every(item => gh.statesOf(item).at(-1) === "inactive") ? true : undefined
       );
+      const destroyed = (await apiLogEvents("preview.destroyed")).find(line => line.pullRequest === 3);
+      check(destroyed?.cause === "expired", `preview.destroyed of PR 3: ${JSON.stringify(destroyed)}`);
       evidence.push(
-        `pr-3 removed by the sweeper ${Math.round((Date.now() - activeAt) / 1000)} s after it became active, GitHub deployments inactive`
+        `pr-3 removed by the sweeper ${Math.round((Date.now() - activeAt) / 1000)} s after it became active, GitHub deployments inactive, ` +
+          "preview.destroyed cause expired in the API log"
       );
     }
   );

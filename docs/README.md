@@ -671,8 +671,14 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     activated, and `Preview.url` is given only from that activation on. The CLI (`acorn preview
 list`, `approve`) and the web badge know the new state. A preview whose first deployment failed
     stays `deploying` until a later one is activated.
-95. **The bus events of M3 are not logged** (`trigger.dropped`...): the acceptance proves a dropped
-    trigger by a later CI success on the same commit that deploys nothing.
+95. **The bus events of M3 were not logged** (`trigger.dropped`...): the acceptance proved a dropped
+    trigger by a later CI success on the same commit that deploys nothing. **Resolved (NTA-94)**:
+    `logGitEvents` (`apps/api/src/git/events.ts`) writes one line per `git.event.received`,
+    `trigger.pending`, `trigger.fired`, `trigger.dropped`, `preview.created` and `preview.destroyed`,
+    under the event's name, with fields picked one by one (ids, `ref`, `commitSha`, `reason`,
+    `waitingFor`, `cause`, `pullRequest`, `gitEvent` for `X-GitHub-Event`), never a payload. The
+    acceptance now also reads `trigger.dropped` (cause `ci_failed`) and `preview.destroyed` (cause
+    `expired`) in the API log.
 96. **Acceptance names** (spec M3 6.4): criterion 9 replays M1 through `acorn-caddy-m3` and M2 in the
     Compose projects `ntacorn-m3-m2*` on ports 18620 to 18627, its edge `acorn-caddy-m3-m2`.
 
