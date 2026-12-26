@@ -1175,13 +1175,15 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
 189. **Database credentials** are secret resource variables generated when a postgres database is
      created (a `resource.created` subscriber): `POSTGRES_PASSWORD` (24 random bytes) and
      `DATABASE_URL` (`postgres://postgres:<password>@<slug>.<environment>:5432/postgres`). A preview
-     copy keeps the password and gets the URL of its own host. They reach the container through the
-     bridge of builtin env secrets (`materializeVariableSecrets`, M4-D) until lot AA delivers
-     secrets; the bridge also resolves the `DATABASE_URL` a binding references, which the context
-     port loads as `LinkedResource.databaseUrl` (additive contract). A binding to a postgres
-     database injects `<PREFIX>_URL`, and `DATABASE_URL` when it is the only database bound and the
-     resource does not define it. Changing `POSTGRES_PASSWORD` after the first start does not change
-     the cluster's password.
+     copy keeps the password and gets the URL of its own host. Both stay out of the spec: the
+     password is a `DeploymentSpec.secrets` entry with an `env` target `POSTGRES_PASSWORD`, and a
+     binding to a postgres database injects `<PREFIX>_URL`, and `DATABASE_URL` when it is the only
+     database bound and the resource does not define it, as references to the database's own
+     `DATABASE_URL` (`ResolvedBinding.secrets`, additive contract); lot AA's `secrets` step resolves
+     and freezes them. Its builtin provider resolves only the deployed resource's variables: it now
+     also resolves a bound postgres database's `DATABASE_URL`, nothing else of it, when the deployed
+     resource binds to that database in its environment. Changing `POSTGRES_PASSWORD` after the
+     first start does not change the cluster's password.
 190. **Retention keeps what every bound allows**: the `count` most recent succeeded runs and those
      younger than `maxAge`, the most recent success always; failed runs stay as history. A local
      destination is a folder of the node: the control plane deletes its objects only for resources
@@ -1219,9 +1221,9 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      destinations through the web UI or the API. Web: `/settings/backups` (destinations) and the
      Backups tab of a resource (policies, run now, history with size, duration and error, restore).
      The seed policy has no page yet (API only).
-197. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,context,types,index}.ts`,
+197. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,types,index}.ts`,
      `apps/api/src/{env,index,logger}.ts`, `apps/api/src/agent/local.ts`, `apps/agent/src/{bootstrap.ts,operations/*}`,
-     `packages/agent-client/src/remote.ts`, `packages/core/src/secrets.ts`, the API test harness, the
+     `packages/agent-client/src/remote.ts`, `apps/api/src/secrets/builtin.ts` (lot AA, see 189), the API test harness, the
      tests that expected databases to be refused or the backup routes to answer 501, `.env.example`
      and the web navigation (settings section and palette). `servers.integration.test.ts` waits for
      the delayed check of a join before counting missed heartbeats: under the load of the whole
