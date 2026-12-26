@@ -24,7 +24,8 @@ describe("backup encryption (M5-I)", () => {
       const cipher = createBackupCipher(KEY);
       const sealed = await collect(cipher.encrypt(chunks(plain, 1000)));
       expect(sealed.byteLength).toBeGreaterThan(size);
-      expect(Buffer.from(sealed).includes(plain.subarray(0, Math.min(size, 64)))).toBe(size === 0);
+      // A short plaintext can show up in random ciphertext by chance: only check from 16 bytes on.
+      if (size >= 16) expect(Buffer.from(sealed).includes(plain.subarray(0, 64))).toBe(false);
       // Read back in chunks of another size than written.
       const opened = await collect(cipher.decrypt(chunks(sealed, 777)));
       expect(Buffer.from(opened).equals(plain)).toBe(true);
