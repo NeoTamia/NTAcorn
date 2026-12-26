@@ -1,5 +1,10 @@
-export { createDockerTerminals, type DockerTerminalOptions, type OpenTerminal } from "./docker";
-export { createByteQueue, type ByteQueue } from "./queue";
+export {
+  createByteQueue,
+  createDockerTerminals,
+  type ByteQueue,
+  type DockerTerminalOptions,
+  type OpenTerminal,
+} from "@neotamia/ntacorn-runtime-docker";
 export { terminalRoutes } from "./routes";
 export {
   createTerminalSessions,

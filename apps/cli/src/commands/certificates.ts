@@ -4,11 +4,12 @@ import type { ManualCertificate, UploadManualCertificate } from "@neotamia/ntaco
 import { booleanOption, stringOption } from "../args";
 import type { Command, Context } from "../context";
 import { CliError, usageError } from "../errors";
-import { emit, formatDate, renderFields } from "../output";
+import { emit, formatDate, renderFields, renderTable } from "../output";
 import { resolveResource } from "../scope";
 
 // `acorn domain certificate` (lot AE, M5-L): shows, uploads or removes the manual certificate of a
 // domain. The PEM files are read here and sent once; the key is never printed nor returned.
+// `acorn domain certificates check` (NTA-105) runs the daily expiry check now.
 
 async function readPem(file: string, what: string): Promise<string> {
   try {
@@ -87,5 +88,30 @@ export const domainCertificate: Command = {
     }
     const current = await unwrap(certificate.get());
     emit(context, current, () => describe(current));
+  },
+};
+
+export const domainCertificatesCheck: Command = {
+  name: "domain certificates check",
+  usage: "acorn domain certificates check",
+  summary: "Run the certificate expiry check now and list the alerts it sent (instance owners)",
+  async run(context) {
+    const [extra] = context.args.positionals;
+    if (extra !== undefined) throw usageError(`Unexpected argument: ${extra}`);
+    const client = await context.client();
+    const checked = await unwrap(client.api.v1.certificates["expiry-check"].post());
+    emit(context, checked, () =>
+      renderTable(
+        ["HOST", "STRATEGY", "EXPIRES", "DAYS LEFT", "THRESHOLD"],
+        checked.items.map(alert => [
+          alert.host,
+          alert.strategy,
+          formatDate(alert.notAfter),
+          String(alert.daysLeft),
+          `J-${alert.thresholdDays}`,
+        ]),
+        "No certificate reached a new expiry threshold: no alert sent."
+      )
+    );
   },
 };

@@ -11,6 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { buildLogPath } from "@/control-plane/logs";
 import { createEdgeStatsCollector } from "@/observability/collector";
+import { createBuildLogRetention } from "@/worker/build-logs";
 import { TOKEN, createHarness, seed, until, type Harness } from "./harness";
 
 // Lot AB through the API on PostgreSQL and Redis: the file logs of a past revision read from the
@@ -102,6 +103,39 @@ describe("build logs and frozen secrets", () => {
     const build = await events(`/deployments/${deploymentId}/logs?stream=build`);
     expect(build.lines).toEqual(["token=[redacted]", "encoded=[redacted]"]);
     expect(build.body).not.toContain(value);
+  });
+});
+
+describe("build log retention (NTA-103)", () => {
+  test("the control plane keeps the build logs of the last revisions only", async () => {
+    const retention = createBuildLogRetention({
+      bus: h.bus,
+      repositories: h.repositories,
+      stateDir: h.stateDir,
+      keep: 3,
+      log: quiet,
+    });
+    try {
+      const { resource } = await seed(h);
+      const ids: string[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        // oxlint-disable-next-line no-await-in-loop -- revisions one after the other
+        const deploymentId = await deployed(resource.id);
+        ids.push(deploymentId);
+        const path = buildLogPath(h.stateDir, deploymentId);
+        // oxlint-disable-next-line no-await-in-loop -- see above
+        await mkdir(dirname(path), { recursive: true });
+        // oxlint-disable-next-line no-await-in-loop -- see above
+        await writeFile(path, `build of revision ${index + 1}\n`);
+      }
+      await retention.idle();
+      const kept = await Promise.all(ids.map(id => Bun.file(buildLogPath(h.stateDir, id)).exists()));
+      // The fifth deployment pruned the first two when it started preparing.
+      expect(kept).toEqual([false, false, true, true, true]);
+      expect(await retention.prune(resource.id)).toEqual(ids.slice(0, 2).toReversed());
+    } finally {
+      retention.stop();
+    }
   });
 });
 

@@ -2,6 +2,7 @@ import {
   AcornError,
   resolveTlsStrategy,
   type AgentClient,
+  type CertificateExpiryCheck,
   type Domain,
   type ErrorCode,
   type ManualCertificate,
@@ -10,6 +11,7 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { validateManualCertificate } from "@neotamia/ntacorn-edge-caddy/certificates";
 import type { ControlPlaneDependencies } from "../control-plane/types";
+import { createCertificateExpiryJob } from "./expiry";
 
 // Manual certificates of a domain (lot AE, spec M5 3.2, M5-L): validation at upload, delivery to the
 // agent of the domain's server, then storage through `repositories.manualCertificates` (the key
@@ -22,6 +24,8 @@ export interface CertificateService {
   upload(principal: Principal, domainId: string, input: UploadManualCertificate): Promise<ManualCertificate>;
   /** CONFIG_CONFLICT while the domain's strategy is `manual` or a route still serves the certificate. */
   remove(principal: Principal, domainId: string): Promise<{ status: "accepted" }>;
+  /** NTA-105: a pass of the daily expiry job, now; the alerts it sent. NOT_IMPLEMENTED without a bus. */
+  checkExpiry(principal: Principal): Promise<CertificateExpiryCheck>;
 }
 
 /** Codes of the agent's answer the user can act on; the others stay AGENT_REJECTED. */
@@ -43,6 +47,10 @@ function agentFailure(error: unknown): never {
 
 export function createCertificateService(dependencies: ControlPlaneDependencies): CertificateService {
   const { repositories, agents, log } = dependencies;
+  // The job index.ts runs daily, else one of its own: its claims keep two passes from alerting twice.
+  const expiry =
+    dependencies.certificateExpiry ??
+    (dependencies.bus ? createCertificateExpiryJob({ repositories, bus: dependencies.bus, log }) : undefined);
 
   async function domainOf(domainId: string): Promise<Domain> {
     const domain = await repositories.domains.findById(domainId);
@@ -113,6 +121,21 @@ export function createCertificateService(dependencies: ControlPlaneDependencies)
       await repositories.manualCertificates.remove(domainId);
       log("info", "certificate.removed", { domainId, certificateId: certificate.id });
       return { status: "accepted" };
+    },
+
+    async checkExpiry() {
+      if (!expiry) throw new AcornError("NOT_IMPLEMENTED", "Expiry alerts need the event bus of the notifications");
+      const sent = await expiry.run();
+      return {
+        items: sent.map(alert => ({
+          domainId: alert.domainId,
+          host: alert.payload.host,
+          strategy: alert.payload.strategy,
+          thresholdDays: alert.thresholdDays,
+          daysLeft: alert.payload.daysLeft,
+          notAfter: new Date(alert.payload.notAfter),
+        })),
+      };
     },
   };
 }

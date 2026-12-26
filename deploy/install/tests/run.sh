@@ -6,10 +6,13 @@
 #   refusals (missing setting, unpinned image), non-interactive install, secret files and modes,
 #   bootstrap link printed once, status, API and web through the edge, owner bootstrap (once lot U
 #   implements it; until then the route must answer 501), idempotent second run, rotate-bootstrap,
-#   upgrade to a second local tag without data loss, uninstall keeping the volumes, reinstall on the
-#   kept data, and uninstall --purge.
+#   the optional sign-in provider and SMTP secrets (NTA-95), upgrade to a second local tag without
+#   data loss, uninstall keeping the volumes, reinstall on the kept data, and uninstall --purge.
 #
 #   sh deploy/install/tests/run.sh [--keep]
+#
+# LOTY_PROJECT (default ntacorn-loty), LOTY_HTTP_PORT and LOTY_HTTPS_PORT (18670, 18671) move the
+# throwaway host, so that two runs can share a Docker engine; the image tags follow the project.
 #
 # The images are not published: the test builds ntacorn-loty.local/ntacorn-{api,web,caddy}:t1 from
 # docker/Dockerfile and deploy/caddy, derives :t2 from them (one label more), and loads both tags into
@@ -19,10 +22,12 @@ set -eu
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 TEST_COMPOSE="$ROOT/deploy/install/tests/compose.yaml"
-PROJECT=ntacorn-loty
-REGISTRY=ntacorn-loty.local
-HTTP_PORT=18670
-HTTPS_PORT=18671
+PROJECT=${LOTY_PROJECT:-ntacorn-loty}
+REGISTRY=$PROJECT.local
+HTTP_PORT=${LOTY_HTTP_PORT:-18670}
+HTTPS_PORT=${LOTY_HTTPS_PORT:-18671}
+# The throwaway host's compose.yaml publishes these ports.
+export LOTY_HTTP_PORT="$HTTP_PORT" LOTY_HTTPS_PORT="$HTTPS_PORT"
 WEB_HOST=acorn.loty.localhost
 API_HOST=api.$WEB_HOST
 URL=https://$WEB_HOST:$HTTPS_PORT
@@ -152,9 +157,22 @@ fetch_ca() {
   return 1
 }
 api_image() { on_host docker inspect --format '{{.Config.Image}}' "$(container_of api)"; }
+# secret_modes_ok [count]: that many secret files (7 by default), each 0600 and owned by uid 1000.
 secret_modes_ok() {
   modes=$(on_host sh -c 'stat -c "%a %u %n" /opt/acorn/secrets/*')
-  [ "$(printf '%s\n' "$modes" | wc -l)" -eq 7 ] && ! printf '%s\n' "$modes" | grep -v '^600 1000 '
+  [ "$(printf '%s\n' "$modes" | wc -l)" -eq "${1:-7}" ] && ! printf '%s\n' "$modes" | grep -v '^600 1000 '
+}
+# api_secret_is <name> <file on the host>: what the API container reads at /run/secrets/<name>.
+api_secret_is() {
+  # shellcheck disable=SC2016 # expanded on the throwaway host
+  on_host sh -c 'docker exec "$1" cat "/run/secrets/$2" | cmp -s - "$3"' sh "$(container_of api)" "$1" "$2"
+}
+api_secret_empty() {
+  # shellcheck disable=SC2016 # expanded on the throwaway host
+  [ "$(on_host sh -c 'docker exec "$1" cat "/run/secrets/$2" | wc -c' sh "$(container_of api)" "$1" | tr -d ' ')" = 0 ]
+}
+signs_in_with() {
+  [ "$(edge "$API_HOST" /api/v1/auth-config)" = 200 ] && body_has "\"id\":\"$1\""
 }
 mode_is() { [ "$(on_host stat -c %a "$1")" = "$2" ]; }
 # The .env holds settings only: no secret value appears in it.
@@ -335,6 +353,48 @@ else
   check "  and the API still ready" eventually_edge "$API_HOST" /ready 200
 fi
 
+# --- Optional secrets (NTA-95) -----------------------------------------------------------------
+
+log "Sign-in provider and SMTP secrets"
+# The operator's files, outside the install directory; random values, never printed.
+on_host sh -c 'umask 077 && mkdir -p /root/acorn-input &&
+  od -An -N24 -tx1 /dev/urandom | tr -d " \n" >/root/acorn-input/github-client-secret &&
+  od -An -N24 -tx1 /dev/urandom | tr -d " \n" >/root/acorn-input/smtp-password'
+GITHUB_SECRET=$(on_host cat /root/acorn-input/github-client-secret)
+check "the first install mounted none of them" api_secret_empty auth_github_client_secret
+check "a client secret without its client id is refused" \
+  fails bare_installer half-provider host env ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE=/root/acorn-input/github-client-secret \
+  sh /src/install.sh --yes
+check "  and names the missing setting" output_has half-provider 'needs ACORN_AUTH_GITHUB_CLIENT_ID'
+check "  copying nothing" fails on_host test -e /opt/acorn/secrets/auth_github_client_secret
+with_secrets() {
+  name=$1
+  shift
+  bare_installer "$name" host env ACORN_AUTH_GITHUB_CLIENT_ID=loty-github-client \
+    ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE=/root/acorn-input/github-client-secret \
+    ACORN_SMTP_HOST=smtp.example.com ACORN_SMTP_FROM='NTAcorn <acorn@example.com>' ACORN_SMTP_USER=acorn \
+    ACORN_SMTP_PASSWORD_FILE=/root/acorn-input/smtp-password "$@" sh /src/install.sh --yes
+}
+check "install.sh takes the GitHub sign-in and the SMTP password files" with_secrets secrets
+check "  without printing them" output_lacks secrets "$GITHUB_SECRET"
+check "  copied as two more secret files, 0600 and owned by uid 1000" secret_modes_ok 9
+check "  the .env records the client id" env_records ACORN_AUTH_GITHUB_CLIENT_ID=loty-github-client
+check "  and the copy of the secret" \
+  env_records ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE=/opt/acorn/secrets/auth_github_client_secret
+check "  and still holds no secret" env_without_secrets
+check "the API reads the client secret" api_secret_is auth_github_client_secret /root/acorn-input/github-client-secret
+check "  and the SMTP password" api_secret_is smtp_password /root/acorn-input/smtp-password
+check "  and an empty file for the providers left out" api_secret_empty auth_google_client_secret
+check "the login page offers GitHub" signs_in_with github
+check "status is healthy with the secrets" bare_installer status-secrets host sh /src/install.sh status
+on_host sh -c 'od -An -N24 -tx1 /dev/urandom | tr -d " \n" >/root/acorn-input/github-client-secret'
+check "a new client secret file replaces the copy" with_secrets rotated-secret
+check "  which the API reads after its restart" \
+  api_secret_is auth_github_client_secret /root/acorn-input/github-client-secret
+check "  still offering GitHub" signs_in_with github
+check "a run without them keeps them" bare_installer secrets-kept host sh /src/install.sh --yes
+check "  mounted" api_secret_is smtp_password /root/acorn-input/smtp-password
+
 # --- Upgrade -----------------------------------------------------------------------------------
 
 log "Upgrade to t2"
@@ -348,6 +408,7 @@ check "the data survived the upgrade" project_kept
 check "the web app still answers through the edge" eventually_edge "$WEB_HOST" / 200
 check "status is healthy after the upgrade" bare_installer status-upgraded host sh /src/install.sh status
 check "the app still answers after the upgrade" eventually_edge "$APP_HOST" / 200
+check "the sign-in secrets survived the upgrade" signs_in_with github
 
 # --- Uninstall ---------------------------------------------------------------------------------
 

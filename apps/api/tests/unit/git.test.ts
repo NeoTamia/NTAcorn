@@ -32,7 +32,10 @@ const push = (deliveryId: string): NormalizedGitEvent => ({
 });
 
 describe("status reporting (NTA-19)", () => {
-  async function setup(environment: { kind: "permanent" | "preview"; slug: string; pullRequest?: number }) {
+  async function setup(
+    environment: { kind: "permanent" | "preview"; slug: string; pullRequest?: number },
+    edgeHttpsPort?: number
+  ) {
     const bus = createEventBus();
     const store = createMemoryDeploymentStore();
     const reporter = createFakeStatusReporter();
@@ -65,6 +68,7 @@ describe("status reporting (NTA-19)", () => {
       repositories: repositories as never,
       reporter,
       log: (_level, event) => logged.push(event),
+      edgeHttpsPort,
     });
     const ref = { ...ids, deploymentId: record.id, revision: record.revision };
     return { bus, store, reporter, reporting, record, ref, logged };
@@ -81,6 +85,18 @@ describe("status reporting (NTA-19)", () => {
       { deploymentId: record.id, state: "in_progress" },
       { deploymentId: record.id, state: "success", environmentUrl: "https://web-production-shop.ntacorn.localhost" },
     ]);
+  });
+
+  test("the environment URL keeps the edge port when it is not 443 (NTA-101)", async () => {
+    const { bus, reporter, reporting, record, ref } = await setup({ kind: "permanent", slug: "production" }, 18681);
+    await bus.emit("deployment.queued", { ...ref, trigger: "git_push" });
+    await bus.emit("deployment.succeeded", ref);
+    await reporting.idle();
+    expect(reporter.updates.at(-1)).toEqual({
+      deploymentId: record.id,
+      state: "success",
+      environmentUrl: "https://web-production-shop.ntacorn.localhost:18681",
+    });
   });
 
   test("a preview reports to preview/pr-<n>, transient; a failure reports failure", async () => {

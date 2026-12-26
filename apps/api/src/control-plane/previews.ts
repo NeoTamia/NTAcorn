@@ -280,7 +280,7 @@ export function createPreviewService(
   /** URL of a preview: the primary host of its first exposed resource. */
   async function urlOf(environmentId: string): Promise<string | undefined> {
     for (const resource of await repositories.resources.listByEnvironment(environmentId)) {
-      const url = await primaryUrl(repositories, resource.id);
+      const url = await primaryUrl(repositories, resource.id, dependencies.edgeHttpsPort);
       if (url) return url;
     }
     return undefined;

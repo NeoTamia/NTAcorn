@@ -864,7 +864,7 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 124. **GitHub sign-in uses a dedicated OAuth App** (environment variables), not the M3 App, whose manifest does not declare that callback. GitHub Enterprise and the fake provider go through generic OAuth. Google and Microsoft are configured and listed but their full flows are not tested (fixed endpoints).
 125. **Mandatory second factor for admins** requires an active TOTP or passkey, checked on each request: Better Auth asks for TOTP on password sign-in only. `TWO_FACTOR_REQUIRED` (401) on v1 routes; the Better Auth routes stay reachable to enable it.
 126. **Device flow** codes are hashed in `auth_verification` (not Redis), without `slow_down`; the issued token defaults to scope `*`, 90 days. Bootstrap mutual exclusion and rate limits are in process memory: one API instance is assumed.
-127. **Mail** goes through a small built-in SMTP client (STARTTLS, TLS, AUTH PLAIN): no mail dependency is approved. `install.sh` does not mount the provider client secrets nor the SMTP password yet (NTA-95).
+127. **Mail** goes through a small built-in SMTP client (STARTTLS, TLS, AUTH PLAIN): no mail dependency is approved. `install.sh` does not mount the provider client secrets nor the SMTP password yet (NTA-95). **Resolved (NTA-95)**: see 199 and [Sign-in providers and mail](install.md#sign-in-providers-and-mail).
 128. **Only an owner (or the admin token) grants `owner`.** Without `BETTER_AUTH_SECRET`, sign-in is off (`/auth/*` answers 422 `UNSUPPORTED`) and the admin token keeps working. Contracts added: `RATE_LIMITED` (429), `ProjectTagsSchema` and `Project.tags` (migration `20261226122204_project_tags`).
 
 ### Found while merging lot V (permissions and audit)
@@ -881,16 +881,16 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 ### Found while merging lot X (operations UI, palette, terminal)
 
 134. **The terminal has two `.use` lines in `v1.ts`**: the WebSocket `/api/v1/terminal` sits before the guard (a browser sends no Authorization header on a WebSocket; it authenticates with the single-use signed session in its first frame), the `POST /resources/:id/terminal` after it (capability `terminal`, audited `terminal.opened`).
-135. **`docker exec` is duplicated** in `apps/agent/src/terminal/docker.ts` and `apps/api/src/terminal/docker.ts`: the Engine client of `runtime/docker` is internal to that package.
+135. **`docker exec` is duplicated** in `apps/agent/src/terminal/docker.ts` and `apps/api/src/terminal/docker.ts`: the Engine client of `runtime/docker` is internal to that package. **Resolved (NTA-96)**: `createDockerTerminals` (and its `createByteQueue`) is exported by `@neotamia/ntacorn-runtime-docker` (`src/exec`), which both apps use; their copies are gone.
 136. **Terminal sessions are in memory** with a per-process signing key (several API replicas would need session affinity); idleness counts input only (keystrokes, resizes), so an untouched `top` still closes after 15 min.
 137. **GitHub manifest from the UI**: the web rewrites `redirect_url` to `/git/callback`, which forwards `code` and `state` to the API; the CSP `form-action` allows `https://github.com` (a GitHub Enterprise origin must be added).
      **Resolved (NTA-98)**: `form-action` allows the origin of `ACORN_GITHUB_WEB_URL` instead, through
      the web's server runtime config `githubWebUrl` (`NUXT_GITHUB_WEB_URL` in a built image), else
-     `https://github.com` (see 200).
+     `https://github.com` (see 207).
 138. **Lot X keeps its own `useAction` and `OpsConfirmDialog`** next to W's `useMutation` and `AppConfirm`: a duplication to remove.
      **Resolved (NTA-97)**: the operations pages, the palette and the terminal use `useMutation` (its
      `keepSessionOn401` option keeps the GitHub App callback's refused state from signing out) and
-     `AppConfirm` (a `body` slot for the restore's volume field); both doubles are gone (see 199).
+     `AppConfirm` (a `body` slot for the restore's volume field); both doubles are gone (see 206).
 
 ### Found during the M5 foundation (S7)
 
@@ -1230,7 +1230,7 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      **Resolved (NTA-104)**: the CLI manages databases, destinations, policies and the seed
      (`acorn resource create --type database`, `acorn backup destination|policy ...`,
      `acorn preview seed show|set|remove`), and the project's previews page has a Database seed
-     panel (see 203).
+     panel (see 210).
 197. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,types,index}.ts`,
      `apps/api/src/{env,index,logger}.ts`, `apps/api/src/agent/local.ts`, `apps/agent/src/{bootstrap.ts,operations/*}`,
      `packages/agent-client/src/remote.ts`, `apps/api/src/secrets/builtin.ts` (lot AA, see 189), the API test harness, the
@@ -1243,30 +1243,70 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      server on 18740 (`TEST_MINIO_PORT`); the M1 acceptance ran with `ntacorn-lotad-poc` and
      `ntacorn-lotad-edge` (55621, 56541, API 18742, edge 18743 and 18744).
 
+### Found during lot J4 (M4 and M5 backend follow-ups)
+
+199. **Optional secrets of `install.sh` (NTA-95)**: `ACORN_AUTH_<PROVIDER>_CLIENT_SECRET_FILE` and
+     `ACORN_SMTP_PASSWORD_FILE` name a file of the operator, copied into `ACORN_SECRETS_DIR` only when
+     given; the `.env` records the copy's path, which `compose.production.yaml` mounts as a Compose
+     secret, and `/dev/null` when the setting is empty (the API reads an empty file as no value).
+     The same variable is the host path when the file is run by hand. The client ids, the OIDC
+     issuer and name and the SMTP settings join the `.env` too: a rerun used to drop them. The
+     installer refuses half a provider, an OIDC client without issuer, SMTP without a sender, and
+     quotes, `$`, `\`, `#` or backquotes in those values (Compose's dotenv format reads them).
+     Compose does not recreate a container when a secret file changes: a created, replaced or
+     dropped copy forces the API's recreation. A copy is removed by deleting it and rerunning.
+200. **`createDockerTerminals` lives in `@neotamia/ntacorn-runtime-docker`** (`src/exec`, NTA-96),
+     exported with `createByteQueue` next to the runtime; it keeps its own `fetch` on the socket,
+     since the engine client of `src/engine` answers JSON only and has no hijacked stream. The apps'
+     `terminal/index.ts` re-export it, so their imports are unchanged.
+201. **One edge port per instance (NTA-101)**: the API reads `ACORN_EDGE_HTTPS_PORT` (default 443),
+     which `compose.production.yaml` passes on from the installer, and keeps any other port in every
+     URL `primaryUrl` builds: the GitHub `environment_url`, the preview URLs and the notification
+     links. Every server's edge is assumed to listen on that port.
+202. **Build log retention of the control plane (NTA-103)**: when a deployment starts `preparing`,
+     `worker/build-logs.ts` removes `ACORN_STATE_DIR/deployments/<id>` of the resource's deployments
+     past the node logs' `retention.revisions` (`ACORN_LOG_RETENTION_REVISIONS`, 10), newest
+     revisions first. It applies to every server: on a remote one these files are the copies the
+     RemoteAgent writes (177), which escaped the retention the same way. A deployment counts even
+     when it wrote no log (cancelled while queued), unlike the node, which counts log directories.
+203. **`POST /certificates/expiry-check` (NTA-105)** runs a pass of the daily job (the instance of
+     `index.ts`, else one of the service's own) and answers the alerts it sent,
+     `CertificateExpiryCheckSchema` `{ items }`, not the hosts it looked at. Rule `manageInstance`
+     (owners), audited `certificate.expiry_checked` (contracts addition). `acorn domain certificates
+check` prints them. A pass already claimed by the daily run sends nothing again.
+204. **Activation probes resumed at start (NTA-106)**: `CertificatePoller.start` plans again the
+     probes still due for the resources whose hosts are `pending` and whose active deployment was
+     activated less than the sum of `activationDelaysMs` ago (2 min 35 s by default), from the
+     attempt they had reached. Older ones wait for the five-minute poll, as before.
+205. **Ports of J4**: Compose project `ntacorn-lotj4`, PostgreSQL 55670, Redis 56680, test services
+     on 18920 to 18927. The install test takes `LOTY_PROJECT`, `LOTY_HTTP_PORT` and
+     `LOTY_HTTPS_PORT` (J4 ran `ntacorn-lotj4-install` on 18930 and 18931); its image tags follow
+     the project (`<project>.local/ntacorn-*`), so that two runs never remove each other's images.
+
 ### Found during lot J5 (M4 and M5 UI and CLI follow-ups)
 
-199. **`AppConfirm` closed on every click of its action**: reka's `AlertDialogAction` is a
+206. **`AppConfirm` closed on every click of its action**: reka's `AlertDialogAction` is a
      `DialogClose`, which closes whatever the click handler does, so a refused request never showed
      its problem in the dialog. The action is now a plain button and the caller closes the dialog
      once the request succeeds, as every caller already did. `useAction` also sent a 401 to
      `/login`, which no longer exists; `useMutation` follows `followUnauthenticated`.
-200. **The GitHub origin of the CSP is read when the web starts**: `nuxt.config.ts` takes
+207. **The GitHub origin of the CSP is read when the web starts**: `nuxt.config.ts` takes
      `ACORN_GITHUB_WEB_URL` when the server starts (`nuxt dev`) or builds; a built image only reads
      `NUXT_*` variables, so `compose.production.yaml` gives the web `NUXT_GITHUB_WEB_URL` from
      `ACORN_GITHUB_WEB_URL`. A value that is not an http(s) URL falls back to github.com rather than
      break every page (the API refuses to start with it). `compose.production.yaml` still passes
      neither GitHub URL to the API, and the M4 acceptance keeps its `bypassCSP` step: its overlay gives
      the API the fake GitHub but not the web.
-201. **The environment page reads the deployments of each of its resources** to name those in flight
+208. **The environment page reads the deployments of each of its resources** to name those in flight
      (NTA-100): the API has no deployment listing per environment, and a resource's `deploying`
      status misses a queued deployment. It reads them again when the variables editor opens and
      follows them while one runs; the `preview` profile says nothing, since previews copy the
      variables when they deploy. Resolves item 7 of the M4 acceptance's open points.
-202. **The resource page opens the terminal** (NTA-102) in the palette's `TerminalDialog`, behind
+209. **The resource page opens the terminal** (NTA-102) in the palette's `TerminalDialog`, behind
      `useCan("terminal", ...)` on the resource with its environment's attributes, and not while the
      resource is being deleted, as the palette does. Resolves item 9 of the M4 acceptance's open
      points.
-203. **NTA-104 choices.** `acorn resource create --type database` takes `--engine postgres` (the only
+210. **NTA-104 choices.** `acorn resource create --type database` takes `--engine postgres` (the only
      engine NTAcorn runs) and `--version`, by default the newest major of `POSTGRES_IMAGES`; the
      pipeline gives the database its `data` volume, so `--volume`, `--port` and the sources are
      refused. An S3 destination's secret key is read from `--secret-key-file`, its access key id is

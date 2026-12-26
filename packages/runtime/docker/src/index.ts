@@ -4,3 +4,5 @@
 // edit this file, they fill src/emitter and src/{engine,network,compose,probe,adapter}.
 export * from "./adapter";
 export * from "./emitter";
+// Interactive `docker exec` of the terminals (NTA-96), shared by the LocalAgent and acorn-agent.
+export * from "./exec";

@@ -39,6 +39,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
           repositories: dependencies.repositories,
           reporter,
           log: dependencies.log,
+          edgeHttpsPort: dependencies.edgeHttpsPort,
         })
       : undefined;
   // NTA-94: webhooks, triggers and previews in the API log.

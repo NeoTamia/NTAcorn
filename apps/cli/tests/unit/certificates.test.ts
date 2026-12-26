@@ -1,14 +1,19 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AcornError, type ManualCertificate, type UploadManualCertificate } from "@neotamia/ntacorn-contracts";
+import {
+  AcornError,
+  type CertificateExpiryAlert,
+  type ManualCertificate,
+  type UploadManualCertificate,
+} from "@neotamia/ntacorn-contracts";
 import { run } from "@/cli";
 import { writeConfig } from "@/config";
 import { makeIo, withHome } from "./support/fake-api";
 import { TOKEN, addResource, createInMemoryApi, createState, type FakeState } from "./support/fake-control-plane";
 
-// `acorn domain certificate` (lot AE, M5-L) against the API app in memory: the certificate service
-// is a stand-in that records what the CLI sent.
+// `acorn domain certificate` (lot AE, M5-L) and `acorn domain certificates check` (NTA-105) against
+// the API app in memory: the certificate service is a stand-in that records what the CLI sent.
 
 const quiet = [spyOn(console, "info"), spyOn(console, "error")];
 beforeAll(() => quiet.forEach(spy => spy.mockImplementation(() => {})));
@@ -36,6 +41,8 @@ function setup(state: FakeState) {
   state.domains.push(domain);
   const uploads: UploadManualCertificate[] = [];
   let stored: ManualCertificate | undefined;
+  /** What the next expiry checks answer, one list per check. */
+  const expiryChecks: CertificateExpiryAlert[][] = [];
   const certificates = {
     async get() {
       if (!stored) throw new AcornError("NOT_FOUND", "This domain has no manual certificate");
@@ -63,8 +70,11 @@ function setup(state: FakeState) {
       stored = undefined;
       return { status: "accepted" as const };
     },
+    async checkExpiry() {
+      return { items: expiryChecks.shift() ?? [] };
+    },
   };
-  return { domain, uploads, certificates };
+  return { domain, uploads, certificates, expiryChecks };
 }
 
 async function session(
@@ -148,5 +158,32 @@ describe("acorn domain certificate", () => {
         (await acorn("domain", "certificate", "web", "shop.example.com", "--cert", join(home, "none"), "--key", bad))
           .err
       ).toContain("Cannot read the certificate file");
+    }));
+});
+
+describe("acorn domain certificates check", () => {
+  test("lists the alerts the check sent, then says when it sent none", () =>
+    session(async (acorn, _home, { domain, expiryChecks }) => {
+      expiryChecks.push([
+        {
+          domainId: domain.id,
+          host: domain.host,
+          strategy: "manual",
+          thresholdDays: 14,
+          daysLeft: 10,
+          notAfter: new Date("2027-01-05T10:00:00.000Z"),
+        },
+      ]);
+      const sent = await acorn("domain", "certificates", "check");
+      expect(sent.code).toBe(0);
+      expect(sent.out).toContain("HOST");
+      expect(sent.out).toMatch(/shop\.example\.com\s+manual\s+2027-01-05T10:00:00Z\s+10\s+J-14/);
+
+      const none = await acorn("--json", "domain", "certificates", "check");
+      expect(JSON.parse(none.out)).toEqual({ items: [] });
+      expect((await acorn("domain", "certificates", "check")).out).toBe(
+        "No certificate reached a new expiry threshold: no alert sent.\n"
+      );
+      expect((await acorn("domain", "certificates", "check", "extra")).code).toBe(2);
     }));
 });

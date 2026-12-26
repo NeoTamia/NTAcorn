@@ -8,8 +8,8 @@
 #   reaches by name through these host entries. node 2's agent is reached by its own name;
 # - the fake GitHub clones over file://: its repositories are mounted at the path of their clone URL,
 #   and ACORN_GIT_ALLOW_FILE_URLS lets the git fetcher accept it (never set on a real server);
-# - the generic OIDC provider and the GitHub sign-in are the fakes of packages/test-utils. install.sh
-#   does not take sign-in provider secrets yet (NTA-95): they are given here as plain test values;
+# - the generic OIDC provider and the GitHub sign-in are the fakes of packages/test-utils, given here
+#   as plain test values (install.sh takes their secrets as files since NTA-95);
 # - a 5 s agent heartbeat, so that node 2 shows online without waiting 15 s.
 services:
   api:

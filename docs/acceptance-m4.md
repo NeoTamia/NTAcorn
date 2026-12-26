@@ -191,16 +191,18 @@ Left open, to turn into tickets:
    posted to GitHub Enterprise Server, nor to the fake GitHub. No variable adds an origin; criterion
    3 runs that step with `bypassCSP` and records the refusal in its evidence. The policy could
    follow the GitHub web URL the API is configured with.
-   **Resolved (NTA-98)**: it follows `ACORN_GITHUB_WEB_URL` (deviation 200 of the developer guide).
+   **Resolved (NTA-98)**: it follows `ACORN_GITHUB_WEB_URL` (deviation 207 of the developer guide).
 6. **`install.sh` takes no sign-in provider secret nor SMTP password** (NTA-95, known): the overlay
-   gives the OIDC and GitHub sign-in values directly.
+   gives the OIDC and GitHub sign-in values directly. **Resolved (NTA-95)**: `install.sh` takes them
+   as files ([install](install.md#sign-in-providers-and-mail)); the overlay still sets the values.
 7. **The environment page saves a variable during a deployment without saying it is pending**: only
    the resource page knows the live revision ("Saved as a pending change"); the environment page
    shows the "changes pending" badge of the resource afterwards. Criterion 7 therefore changes a
    resource variable. **Resolved (NTA-100)**: the environment page names the deployments in flight.
 8. **Platform URLs leave out the edge port**: the GitHub deployment statuses name
    `https://api-production-shop.apps.acorn.m4.localhost/` while this edge listens on 18681. Only an
-   edge on another port than 443 is concerned.
+   edge on another port than 443 is concerned. **Resolved (NTA-101)**: the API reads
+   `ACORN_EDGE_HTTPS_PORT`, which `compose.production.yaml` passes on, and keeps a port other than 443.
 9. **The terminal is reachable from the command palette only**, not from the resource page.
    **Resolved (NTA-102)**: the resource page has a Terminal button for whoever may open one.
 

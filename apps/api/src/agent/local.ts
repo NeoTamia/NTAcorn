@@ -25,7 +25,7 @@ export interface LocalAgentOptions {
   builders?: Registry<Builder> | undefined;
   /** Probe of the local acorn-caddy (bootstrap: lot K's prober). Default `pendingProbe`. */
   probeCertificates?: CertificateProbe | undefined;
-  /** Interactive exec in the local containers (M4-E, terminal/docker.ts). Absent: no terminal. */
+  /** Interactive exec in the local containers (M4-E, createDockerTerminals of runtime-docker). Absent: no terminal. */
   openTerminal?: ((ref: RuntimeResourceRef, options: TerminalOpenOptions) => Promise<TerminalChannel>) | undefined;
   /** M5 (lot AD): backup, restore and seed transfers on the local engine. Absent: no backups. */
   transferBackup?:

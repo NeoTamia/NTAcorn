@@ -1,5 +1,6 @@
 import { Type, type Static, type StaticDecode } from "typebox";
 import { DateTimeSchema, HostnameSchema, IdSchema, type SecretRef } from "./common";
+import { TlsStrategySchema } from "./edge";
 import { CertificateFingerprintSchema } from "./servers";
 
 // Manual TLS of M5 (spec M5 2, M5-L, rest of NTA-77): an uploaded PEM certificate, its chain and
@@ -52,6 +53,29 @@ export const ManualCertificateSchema = Type.Object(
   strict
 );
 export type ManualCertificate = StaticDecode<typeof ManualCertificateSchema>;
+
+/** An expiry alert a pass of the daily job sent (`certificate.expiring`), as the API returns it. */
+export const CertificateExpiryAlertSchema = Type.Object(
+  {
+    domainId: IdSchema,
+    host: HostnameSchema,
+    /** The domain's effective TLS strategy: `manual`, or an `auto_*` one whose probe saw the expiry. */
+    strategy: TlsStrategySchema,
+    /** The threshold the alert claimed, one of CERTIFICATE_EXPIRY_ALERT_DAYS. */
+    thresholdDays: Type.Integer({ minimum: 1 }),
+    daysLeft: Type.Integer({ minimum: 0 }),
+    notAfter: DateTimeSchema,
+  },
+  strict
+);
+export type CertificateExpiryAlert = StaticDecode<typeof CertificateExpiryAlertSchema>;
+
+/**
+ * POST /certificates/expiry-check (NTA-105): runs a pass of the daily expiry job now and answers
+ * the alerts it sent. A threshold already alerted is not sent again, so a second run answers none.
+ */
+export const CertificateExpiryCheckSchema = Type.Object({ items: Type.Array(CertificateExpiryAlertSchema) }, strict);
+export type CertificateExpiryCheck = StaticDecode<typeof CertificateExpiryCheckSchema>;
 
 /**
  * PUT /domains/:domainId/certificate: replaces the domain's certificate. CERTIFICATE_INVALID when

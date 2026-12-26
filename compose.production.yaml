@@ -83,8 +83,14 @@ services:
       # proxies: acorn-caddy, on the fixed subnet of acorn-platform below.
       ACORN_TRUSTED_PROXIES: ${ACORN_PLATFORM_SUBNET:-172.30.250.0/24}
       ACORN_ADMIN_TOKEN_DISABLED: ${ACORN_ADMIN_TOKEN_DISABLED:-false}
-      # Sign-in providers and invitation mail (docs/install.md): empty means disabled.
+      # Sign-in providers and invitation mail (docs/install.md): empty means disabled. A provider
+      # needs its client id and its client secret, an optional secret below (NTA-95).
       ACORN_AUTH_GITHUB_CLIENT_ID: ${ACORN_AUTH_GITHUB_CLIENT_ID:-}
+      ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE: /run/secrets/auth_github_client_secret
+      ACORN_AUTH_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/auth_google_client_secret
+      ACORN_AUTH_MICROSOFT_CLIENT_SECRET_FILE: /run/secrets/auth_microsoft_client_secret
+      ACORN_AUTH_OIDC_CLIENT_SECRET_FILE: /run/secrets/auth_oidc_client_secret
+      ACORN_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
       ACORN_AUTH_GOOGLE_CLIENT_ID: ${ACORN_AUTH_GOOGLE_CLIENT_ID:-}
       ACORN_AUTH_MICROSOFT_CLIENT_ID: ${ACORN_AUTH_MICROSOFT_CLIENT_ID:-}
       ACORN_AUTH_MICROSOFT_TENANT_ID: ${ACORN_AUTH_MICROSOFT_TENANT_ID:-}
@@ -111,6 +117,8 @@ services:
       ACORN_AGENT_REATTACH_TIMEOUT: ${ACORN_AGENT_REATTACH_TIMEOUT:-120000}
       # Notifications (M5-H): an identical one at most once per channel in this window (ms).
       NOTIFICATION_DEDUP_WINDOW_MS: ${NOTIFICATION_DEDUP_WINDOW_MS:-600000}
+      # The edge's public HTTPS port, kept in the URLs sent to GitHub and in notifications (NTA-101).
+      ACORN_EDGE_HTTPS_PORT: ${ACORN_EDGE_HTTPS_PORT:-443}
       # Certificate probes of the local edge (M2-G), over the acorn-platform network.
       ACORN_EDGE_PROBE_ADDRESS: acorn-caddy:443
       # The Docker CLI (compose, buildx) keeps its configuration under the writable state volume.
@@ -123,6 +131,11 @@ services:
       - bootstrap_token
       - better_auth_secret
       - backup_key
+      - auth_github_client_secret
+      - auth_google_client_secret
+      - auth_microsoft_client_secret
+      - auth_oidc_client_secret
+      - smtp_password
     # The LocalAgent drives the host's Docker engine (server `local`): the socket is root-equivalent
     # access. A control plane that runs no workload sets ACORN_LOCAL_AGENT=false; the socket is then
     # unused. The bun user joins the group that owns the socket on the host (stat -c %g /var/run/docker.sock).
@@ -300,3 +313,16 @@ secrets:
     file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/better_auth_secret
   backup_key:
     file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/backup_key
+  # Optional secrets (NTA-95): the host path of a file holding the value, which install.sh copies
+  # into ACORN_SECRETS_DIR. Unset, /dev/null is mounted: the API reads an empty file as no value, so
+  # an instance without them starts unchanged.
+  auth_github_client_secret:
+    file: ${ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE:-/dev/null}
+  auth_google_client_secret:
+    file: ${ACORN_AUTH_GOOGLE_CLIENT_SECRET_FILE:-/dev/null}
+  auth_microsoft_client_secret:
+    file: ${ACORN_AUTH_MICROSOFT_CLIENT_SECRET_FILE:-/dev/null}
+  auth_oidc_client_secret:
+    file: ${ACORN_AUTH_OIDC_CLIENT_SECRET_FILE:-/dev/null}
+  smtp_password:
+    file: ${ACORN_SMTP_PASSWORD_FILE:-/dev/null}
