@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { ConfigVariable, DeploymentContext, ResourceSpec } from "@neotamia/ntacorn-contracts";
+import {
+  POSTGRES_IMAGES,
+  type ConfigVariable,
+  type DeploymentContext,
+  type ResourceSpec,
+} from "@neotamia/ntacorn-contracts";
 import {
   createFakeAgent,
   createFakeAgentRegistry,
@@ -184,9 +189,11 @@ describe("seed step (M5-K)", () => {
 describe("database resources (M5-J)", () => {
   test("a postgres database deploys the official image of its version", async () => {
     const t = setup({ spec: { type: "database", engine: "postgres", version: "17" } });
-    const { deployment, result } = await t.run({ sourceRef: { kind: "image", image: "postgres:17" } });
+    const image = POSTGRES_IMAGES["17"] as string;
+    const { deployment, result } = await t.run({ sourceRef: { kind: "image", image } });
     expect(result.outcome).toBe("active");
-    expect(t.imageBuilder.requests[0]?.build).toEqual({ type: "image", image: "postgres:17" });
+    // The image is pinned by digest (lot AD).
+    expect(t.imageBuilder.requests[0]?.build).toEqual({ type: "image", image });
     const service = (await t.store.get(deployment.id))?.spec?.services[0];
     expect(service?.ports).toEqual([{ name: "postgres", containerPort: 5432, protocol: "tcp" }]);
   });

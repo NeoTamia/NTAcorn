@@ -1,4 +1,9 @@
-import { AcornError, type DeploymentContext, type DeploymentSpec } from "@neotamia/ntacorn-contracts";
+import {
+  AcornError,
+  DATABASE_URL_VARIABLE,
+  type DeploymentContext,
+  type DeploymentSpec,
+} from "@neotamia/ntacorn-contracts";
 import { VARIABLE_SECRET_PROVIDER } from "@neotamia/ntacorn-project-config";
 
 /**
@@ -11,7 +16,7 @@ import { VARIABLE_SECRET_PROVIDER } from "@neotamia/ntacorn-project-config";
  */
 export function materializeVariableSecrets(
   spec: DeploymentSpec,
-  context: Pick<DeploymentContext, "variables" | "environment" | "resource">
+  context: Pick<DeploymentContext, "variables" | "environment" | "resource" | "linkedResources">
 ): DeploymentSpec {
   const values = new Map<string, string>();
   for (const variable of context.variables) {
@@ -19,6 +24,10 @@ export function materializeVariableSecrets(
     const owner = variable.level === "resource" ? context.resource.id : context.environment.id;
     values.set(`${variable.level}/${owner}/${variable.key}`, variable.value);
   }
+  // M5-J: a binding to a postgres database references the database's own DATABASE_URL.
+  for (const linked of context.linkedResources ?? [])
+    if (linked.databaseUrl !== undefined)
+      values.set(`resource/${linked.id}/${DATABASE_URL_VARIABLE}`, linked.databaseUrl);
   let changed = false;
   const services = spec.services.map(service => ({
     ...service,
