@@ -1,5 +1,149 @@
 @import "tailwindcss";
 
+/*
+ * Themes. Every view is written against the slate scale (and sky, emerald, amber, red for statuses),
+ * white being the surface colour. The dark theme remaps those scales instead of adding dark: variants
+ * to each class, so every page, the pages of other lots included, follows the theme as written:
+ * slate-950 text on a white surface becomes the lightest text on the darkest surface.
+ *
+ * - no class on <html>: the system preference decides (prefers-color-scheme);
+ * - .light or .dark on <html>: the visitor's choice (useTheme), kept in localStorage.
+ *
+ * The terminal colours stay dark in both themes: logs read better as a terminal.
+ */
+@theme {
+  --color-terminal-bg: oklch(17% 0.02 260);
+  --color-terminal-fg: oklch(90% 0.01 260);
+  --color-terminal-muted: oklch(62% 0.02 260);
+  --color-terminal-accent: oklch(80% 0.1 230);
+  --color-terminal-error: oklch(78% 0.12 25);
+  --color-terminal-hover: oklch(24% 0.02 260);
+}
+
+@layer theme {
+  :root.dark {
+    color-scheme: dark;
+    --color-white: oklch(20.5% 0.014 260);
+    --color-slate-50: oklch(16.5% 0.012 260);
+    --color-slate-100: oklch(24% 0.014 260);
+    --color-slate-200: oklch(30% 0.016 260);
+    --color-slate-300: oklch(38% 0.018 260);
+    --color-slate-400: oklch(52% 0.02 260);
+    --color-slate-500: oklch(64% 0.02 260);
+    --color-slate-600: oklch(73% 0.018 260);
+    --color-slate-700: oklch(82% 0.014 260);
+    --color-slate-800: oklch(88% 0.01 260);
+    --color-slate-900: oklch(93% 0.007 260);
+    --color-slate-950: oklch(97% 0.004 260);
+    --color-sky-50: oklch(23% 0.032 237);
+    --color-sky-100: oklch(27% 0.048 237);
+    --color-sky-200: oklch(35% 0.064 237);
+    --color-sky-300: oklch(44% 0.088 237);
+    --color-sky-400: oklch(60% 0.128 237);
+    --color-sky-500: oklch(67% 0.144 237);
+    --color-sky-600: oklch(73% 0.136 237);
+    --color-sky-700: oklch(81% 0.104 237);
+    --color-sky-800: oklch(87% 0.072 237);
+    --color-sky-900: oklch(91% 0.051 237);
+    --color-sky-950: oklch(95% 0.032 237);
+    --color-emerald-50: oklch(23% 0.032 163);
+    --color-emerald-100: oklch(27% 0.048 163);
+    --color-emerald-200: oklch(35% 0.064 163);
+    --color-emerald-300: oklch(44% 0.088 163);
+    --color-emerald-400: oklch(60% 0.128 163);
+    --color-emerald-500: oklch(67% 0.144 163);
+    --color-emerald-600: oklch(73% 0.136 163);
+    --color-emerald-700: oklch(81% 0.104 163);
+    --color-emerald-800: oklch(87% 0.072 163);
+    --color-emerald-900: oklch(91% 0.051 163);
+    --color-emerald-950: oklch(95% 0.032 163);
+    --color-amber-50: oklch(23% 0.034 75);
+    --color-amber-100: oklch(27% 0.051 75);
+    --color-amber-200: oklch(35% 0.068 75);
+    --color-amber-300: oklch(44% 0.094 75);
+    --color-amber-400: oklch(60% 0.136 75);
+    --color-amber-500: oklch(67% 0.153 75);
+    --color-amber-600: oklch(73% 0.145 75);
+    --color-amber-700: oklch(81% 0.111 75);
+    --color-amber-800: oklch(87% 0.077 75);
+    --color-amber-900: oklch(91% 0.054 75);
+    --color-amber-950: oklch(95% 0.034 75);
+    --color-red-50: oklch(23% 0.042 25);
+    --color-red-100: oklch(27% 0.063 25);
+    --color-red-200: oklch(35% 0.084 25);
+    --color-red-300: oklch(44% 0.116 25);
+    --color-red-400: oklch(60% 0.168 25);
+    --color-red-500: oklch(67% 0.189 25);
+    --color-red-600: oklch(73% 0.178 25);
+    --color-red-700: oklch(81% 0.137 25);
+    --color-red-800: oklch(87% 0.095 25);
+    --color-red-900: oklch(91% 0.067 25);
+    --color-red-950: oklch(95% 0.042 25);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light) {
+      color-scheme: dark;
+      --color-white: oklch(20.5% 0.014 260);
+      --color-slate-50: oklch(16.5% 0.012 260);
+      --color-slate-100: oklch(24% 0.014 260);
+      --color-slate-200: oklch(30% 0.016 260);
+      --color-slate-300: oklch(38% 0.018 260);
+      --color-slate-400: oklch(52% 0.02 260);
+      --color-slate-500: oklch(64% 0.02 260);
+      --color-slate-600: oklch(73% 0.018 260);
+      --color-slate-700: oklch(82% 0.014 260);
+      --color-slate-800: oklch(88% 0.01 260);
+      --color-slate-900: oklch(93% 0.007 260);
+      --color-slate-950: oklch(97% 0.004 260);
+      --color-sky-50: oklch(23% 0.032 237);
+      --color-sky-100: oklch(27% 0.048 237);
+      --color-sky-200: oklch(35% 0.064 237);
+      --color-sky-300: oklch(44% 0.088 237);
+      --color-sky-400: oklch(60% 0.128 237);
+      --color-sky-500: oklch(67% 0.144 237);
+      --color-sky-600: oklch(73% 0.136 237);
+      --color-sky-700: oklch(81% 0.104 237);
+      --color-sky-800: oklch(87% 0.072 237);
+      --color-sky-900: oklch(91% 0.051 237);
+      --color-sky-950: oklch(95% 0.032 237);
+      --color-emerald-50: oklch(23% 0.032 163);
+      --color-emerald-100: oklch(27% 0.048 163);
+      --color-emerald-200: oklch(35% 0.064 163);
+      --color-emerald-300: oklch(44% 0.088 163);
+      --color-emerald-400: oklch(60% 0.128 163);
+      --color-emerald-500: oklch(67% 0.144 163);
+      --color-emerald-600: oklch(73% 0.136 163);
+      --color-emerald-700: oklch(81% 0.104 163);
+      --color-emerald-800: oklch(87% 0.072 163);
+      --color-emerald-900: oklch(91% 0.051 163);
+      --color-emerald-950: oklch(95% 0.032 163);
+      --color-amber-50: oklch(23% 0.034 75);
+      --color-amber-100: oklch(27% 0.051 75);
+      --color-amber-200: oklch(35% 0.068 75);
+      --color-amber-300: oklch(44% 0.094 75);
+      --color-amber-400: oklch(60% 0.136 75);
+      --color-amber-500: oklch(67% 0.153 75);
+      --color-amber-600: oklch(73% 0.145 75);
+      --color-amber-700: oklch(81% 0.111 75);
+      --color-amber-800: oklch(87% 0.077 75);
+      --color-amber-900: oklch(91% 0.054 75);
+      --color-amber-950: oklch(95% 0.034 75);
+      --color-red-50: oklch(23% 0.042 25);
+      --color-red-100: oklch(27% 0.063 25);
+      --color-red-200: oklch(35% 0.084 25);
+      --color-red-300: oklch(44% 0.116 25);
+      --color-red-400: oklch(60% 0.168 25);
+      --color-red-500: oklch(67% 0.189 25);
+      --color-red-600: oklch(73% 0.178 25);
+      --color-red-700: oklch(81% 0.137 25);
+      --color-red-800: oklch(87% 0.095 25);
+      --color-red-900: oklch(91% 0.067 25);
+      --color-red-950: oklch(95% 0.042 25);
+    }
+  }
+}
+
 /* Base rules sit in the base layer so utilities (text-sm on a button, for instance) override them. */
 @layer base {
   :root {
@@ -31,18 +175,20 @@
   }
 
   button,
-  input {
+  input,
+  select,
+  textarea {
     font: inherit;
   }
 
   ::selection {
-    color: white;
+    color: var(--color-white);
     background: var(--color-slate-900);
   }
 
   [role="log"] ::selection {
-    color: var(--color-slate-950);
-    background: var(--color-sky-200);
+    color: var(--color-terminal-bg);
+    background: var(--color-terminal-accent);
   }
 }
 

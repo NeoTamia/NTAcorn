@@ -1,6 +1,8 @@
 <script setup lang="ts">
   import { CircleX } from "@lucide/vue";
-  import { deploymentDuration, describeDeploymentSource, shortHash } from "~/lib/format";
+  import type { Deployment } from "@neotamia/ntacorn-contracts";
+  import { subjectIn } from "~/lib/authz";
+  import { deploymentDuration, describeDeploymentSource, shortHash, triggerLabel } from "~/lib/format";
   import { isDeploymentLive } from "~/lib/status";
 
   const route = useRoute();
@@ -21,6 +23,21 @@
     }
   );
   const trail = useResourceTrail(() => resource.data.value?.environmentId);
+  const environment = useApiData(
+    () => `environment:${resource.data.value?.environmentId ?? "none"}`,
+    async api => {
+      const id = resource.data.value?.environmentId;
+      return id ? api.api.v1.environments({ environmentId: id }).get() : { data: null, error: null };
+    }
+  );
+  const subject = computed(() =>
+    subjectIn("Resource", environment.data.value ?? undefined, deployment.data.value?.resourceId)
+  );
+
+  async function afterAction(created?: Deployment) {
+    if (created) await navigateTo(`/deployments/${created.id}`);
+    else await deployment.refresh();
+  }
 
   const title = computed(() => (deployment.data.value ? `Revision ${deployment.data.value.revision}` : "Deployment"));
   useHead({ title: () => (resource.data.value ? `${title.value} of ${resource.data.value.name}` : title.value) });
@@ -61,9 +78,13 @@
       <template v-else-if="deployment.data.value">
         <AppPageHeader :title="title">
           <AppStatusBadge kind="deployment" :status="deployment.data.value.status" />
-          <span class="text-xs">{{ deployment.data.value.trigger }} by {{ deployment.data.value.triggeredBy }}</span>
+          <UiBadge variant="outline">{{ triggerLabel(deployment.data.value.trigger) }}</UiBadge>
+          <span class="text-xs">by {{ deployment.data.value.triggeredBy }}</span>
           <span class="text-xs">Queued <AppTime :value="deployment.data.value.queuedAt" /></span>
-          <template #actions><AppRefreshButton :pending="deployment.pending.value" @refresh="refreshAll" /></template>
+          <template #actions>
+            <AppRefreshButton :pending="deployment.pending.value" @refresh="refreshAll" />
+            <AppDeploymentActions :deployment="deployment.data.value" :subject="subject" @changed="afterAction" />
+          </template>
         </AppPageHeader>
 
         <div
@@ -149,6 +170,7 @@
           <AppLogViewer
             :deployment-id="deployment.data.value.id"
             :live="live"
+            :active="deployment.data.value.status === 'active'"
             class="lg:sticky lg:top-20 lg:self-start"
           />
         </div>

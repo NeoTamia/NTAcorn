@@ -1,6 +1,6 @@
 <script setup lang="ts">
   import { Rocket } from "@lucide/vue";
-  import { deploymentDuration, describeDeploymentSource } from "~/lib/format";
+  import { deploymentDuration, describeDeploymentSource, triggerLabel } from "~/lib/format";
   import { isDeploymentLive } from "~/lib/status";
 
   const props = defineProps<{ resourceId: string; resourceSlug?: string | undefined }>();
@@ -22,9 +22,10 @@
     title="Not deployed yet"
     :command="`acorn deploy ${resourceSlug ?? '<resource>'} --wait`"
   >
-    Each deployment freezes its configuration as a new revision, listed here with its status.
+    Each deployment freezes its configuration as a new revision, listed here with its status. Deploy from the button
+    above, or with the CLI.
   </AppEmptyState>
-  <ul v-else class="divide-y divide-slate-100">
+  <ul v-else class="divide-y divide-slate-100" aria-label="Deployment history">
     <li v-for="deployment in deployments" :key="deployment.id">
       <NuxtLink
         :to="`/deployments/${deployment.id}`"
@@ -41,7 +42,10 @@
             describeDeploymentSource(deployment.sourceRef)
           }}</span>
           <span class="block truncate text-xs text-slate-500">
-            {{ deployment.trigger }} by {{ deployment.triggeredBy }}
+            <UiBadge variant="outline" class="mr-1 h-4 px-1 align-[1px]">{{
+              triggerLabel(deployment.trigger)
+            }}</UiBadge>
+            by {{ deployment.triggeredBy }}
             <template v-if="deployment.error"> · {{ deployment.error.code }}</template>
           </span>
         </span>

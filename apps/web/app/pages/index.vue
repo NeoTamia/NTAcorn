@@ -1,17 +1,32 @@
 <script setup lang="ts">
-  import { FolderGit2 } from "@lucide/vue";
+  import { FolderGit2, Plus } from "@lucide/vue";
+  import type { Project } from "@neotamia/ntacorn-contracts";
 
   useHead({ title: "Projects" });
 
   const { data, failure, loading, pending, refresh } = useApiData("projects", api => api.api.v1.projects.get());
   const projects = computed(() => data.value?.items ?? []);
+  const canCreate = useCan("manage", "Project");
+  const createOpen = ref(false);
+
+  async function onCreated(project: Project) {
+    useToasts().notify({
+      tone: "success",
+      title: `${project.name} created`,
+      description: "Its production environment is ready.",
+    });
+    await navigateTo(`/projects/${project.id}`);
+  }
 </script>
 
 <template>
   <div class="space-y-6">
     <AppPageHeader title="Projects">
       <span v-if="data">{{ projects.length }} {{ projects.length === 1 ? "project" : "projects" }}</span>
-      <template #actions><AppRefreshButton :pending="pending" @refresh="refresh()" /></template>
+      <template #actions>
+        <AppRefreshButton :pending="pending" @refresh="refresh()" />
+        <UiButton v-if="canCreate" size="sm" @click="createOpen = true"><Plus /> New project</UiButton>
+      </template>
     </AppPageHeader>
 
     <AppPanel>
@@ -23,9 +38,12 @@
         title="No projects yet"
         command="acorn project create <slug>"
       >
-        This interface is read only. Create a project with the CLI; its production environment comes with it.
+        A project groups the environments and resources of one application. Its production environment comes with it.
+        <template v-if="canCreate" #actions>
+          <UiButton size="sm" @click="createOpen = true"><Plus /> New project</UiButton>
+        </template>
       </AppEmptyState>
-      <ul v-else class="divide-y divide-slate-100">
+      <ul v-else class="divide-y divide-slate-100" aria-label="Projects">
         <li v-for="project in projects" :key="project.id">
           <NuxtLink
             :to="`/projects/${project.id}`"
@@ -51,5 +69,6 @@
         </li>
       </ul>
     </AppPanel>
+    <AppProjectForm v-model:open="createOpen" @saved="onCreated" />
   </div>
 </template>
