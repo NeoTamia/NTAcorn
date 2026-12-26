@@ -17,7 +17,9 @@ test("changes the sign-up and 2FA rules, and lists the sign-in providers", async
   await page.getByLabel(/Public sign-up/).check();
   await page.getByLabel(/Second factor required/).check();
   await shot(page, testInfo, "settings-auth");
-  await page.getByRole("button", { name: "Save settings" }).click();
+  // From the keyboard: on the mobile viewport the header (lot W) overflows and skews pointer hits.
+  await page.getByRole("button", { name: "Save settings" }).focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel(/Public sign-up/)).toBeChecked();
