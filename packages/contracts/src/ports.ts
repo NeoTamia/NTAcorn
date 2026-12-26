@@ -16,6 +16,7 @@ import type { Artifact, DeploymentError, DeploymentSourceRef, DeploymentStatus, 
 import type { EdgeRouteSpec, ResolvedTlsContext } from "./edge";
 import type { CertificateCsrResponse, CertificateProbeResult, InstalledCertificate } from "./agent";
 import type { PaasBuild } from "./paas";
+import type { TerminalChannel, TerminalOpenOptions } from "./terminal";
 import {
   OrganizationRoleSchema,
   PrincipalProjectRoleSchema,
@@ -334,6 +335,11 @@ export interface AgentClient {
   createCertificateCsr?(): Promise<CertificateCsrResponse>;
   /** Renewal, step 2 (`PUT /v1/certificate`): the agent swaps its TLS identity. Remote agents only. */
   installCertificate?(certificatePem: string): Promise<InstalledCertificate>;
+  /**
+   * Interactive `docker exec` in a running container of the resource (M4-E, terminal.ts). Absent
+   * on an agent that cannot open one; the API then refuses the terminal.
+   */
+  openTerminal?(ref: RuntimeResourceRef, options: TerminalOpenOptions): Promise<TerminalChannel>;
 }
 
 /** Agents by server (implemented by apps/api): `local` is the LocalAgent, `remote` a RemoteAgent. */

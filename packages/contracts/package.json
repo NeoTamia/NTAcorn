@@ -22,7 +22,8 @@
     "./paas": "./src/paas.ts",
     "./ports": "./src/ports.ts",
     "./resources": "./src/resources.ts",
-    "./servers": "./src/servers.ts"
+    "./servers": "./src/servers.ts",
+    "./terminal": "./src/terminal.ts"
   },
   "scripts": {
     "build": "bun build src/index.ts --outdir dist --target browser --format esm",
