@@ -5,7 +5,7 @@ import { createSecureContext, createServer, type PeerCertificate, type Server } 
 import { certificateStatusOf } from "@neotamia/ntacorn-contracts";
 import { createCertificateProber } from "@/index";
 import { formatIssuer, probeResultOf } from "@/probe";
-import { createTestPki, opensslAvailable, type TestPki } from "./pki";
+import { createTestPki, opensslAvailable, type TestPki } from "../../pki";
 
 // A TLS server standing in for the edge: it serves a certificate for the names it knows and aborts
 // the handshake for the others, as Caddy does before it holds a certificate. Ephemeral ports, so
