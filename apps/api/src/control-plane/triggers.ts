@@ -71,11 +71,14 @@ const pendingRef = (pending: PendingTrigger) => ({
   ...(pending.prNumber ? { prNumber: pending.prNumber } : {}),
 });
 
-/** The exact commit (I35): the fetch checks out this SHA, whatever the branch holds by then. */
-function sourceRefOf(resource: Resource, commitSha: string): DeploymentSourceRef {
+/**
+ * The full ref the trigger matched (`refs/tags/v1.0.0`) and its exact commit (I35, spec M3 5): the
+ * fetch checks out this SHA, whatever the ref holds by then, and GitHub deploys it.
+ */
+function sourceRefOf(resource: Resource, target: Pick<Target, "ref" | "commitSha">): DeploymentSourceRef {
   if (!("source" in resource.spec) || resource.spec.source.kind !== "git")
     throw new AcornError("UNSUPPORTED", `Resource ${resource.id} does not build from Git`);
-  return { kind: "git", url: resource.spec.source.repository.url, ref: commitSha, commitSha };
+  return { kind: "git", url: resource.spec.source.repository.url, ref: target.ref, commitSha: target.commitSha };
 }
 
 export interface TriggerEngineOptions {
@@ -162,7 +165,7 @@ export function createTriggerEngine(
     const deployment = await deployments.queue(copy.id, {
       trigger: "pull_request",
       triggeredBy: GIT_PRINCIPAL,
-      sourceRef: sourceRefOf(copy, target.commitSha),
+      sourceRef: sourceRefOf(copy, target),
     });
     await bus?.emit("trigger.fired", {
       resourceId: copy.id,
@@ -181,7 +184,7 @@ export function createTriggerEngine(
     const deployment = await deployments.queue(resource.id, {
       trigger: DEPLOYMENT_TRIGGERS[target.reason],
       triggeredBy: GIT_PRINCIPAL,
-      sourceRef: sourceRefOf(resource, target.commitSha),
+      sourceRef: sourceRefOf(resource, target),
     });
     await bus?.emit("trigger.fired", {
       resourceId: resource.id,
