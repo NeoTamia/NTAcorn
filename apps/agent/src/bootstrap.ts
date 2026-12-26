@@ -21,6 +21,7 @@ import { createNodeHealthProbe } from "./health";
 import { errorFields, log as defaultLog, type Logger } from "./logger";
 import { createOperationManager } from "./operations";
 import { createOperationRunner } from "./operations/runner";
+import { createAgentSecrets } from "./secrets";
 import { createAgentService } from "./service";
 import { createDockerTerminals, createTerminalSessions } from "./terminal";
 
@@ -73,6 +74,7 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
   const { serverId, instanceId } = identity.state;
 
   const edge = createCaddyEdge({ containerName: env.edgeContainer });
+  const secrets = await createAgentSecrets(env.secretsDir, log);
   const runtime =
     options.runtime?.({ instanceId, serverId }) ??
     createDockerRuntime({
@@ -82,6 +84,8 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
       instanceId,
       serverId,
       stateDir: env.stateDir,
+      secretFiles: secrets.files,
+      redactor: secrets.redactor,
     });
   const builders = new Map<string, Builder>([
     ["image", createImageBuilder()],

@@ -31,6 +31,8 @@ export interface AgentEnv {
   edgeProbe: HostPort;
   /** Test only (ACORN_GIT_ALLOW_FILE_URLS=true): lets the git fetcher clone file:// repositories. */
   allowFileGitUrls: boolean;
+  /** ACORN_SECRETS_DIR (M5-A): tmpfs of the deployments' secret files. Default /run/acorn/secrets. */
+  secretsDir: string | undefined;
 }
 
 export type EnvSource = Record<string, string | undefined>;
@@ -102,5 +104,6 @@ export async function loadAgentEnv(source: EnvSource = process.env): Promise<Age
     edgeContainer,
     edgeProbe,
     allowFileGitUrls: source.ACORN_GIT_ALLOW_FILE_URLS === "true",
+    secretsDir: source.ACORN_SECRETS_DIR || undefined,
   };
 }
