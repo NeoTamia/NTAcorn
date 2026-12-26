@@ -1222,3 +1222,22 @@ export const edgeStatsHourly = pgTable(
     ),
   ]
 );
+
+// M5-L (lot AE): the expiry alerts already sent, one per domain, certificate (its notAfter) and
+// threshold of CERTIFICATE_EXPIRY_ALERT_DAYS. A renewed certificate has another notAfter, so its
+// thresholds alert again.
+export const certificateExpiryAlerts = pgTable(
+  "certificate_expiry_alerts",
+  {
+    domainId: uuid("domain_id")
+      .notNull()
+      .references(() => domainAttachments.id, { onDelete: "cascade" }),
+    notAfter: timestamp("not_after", { withTimezone: true }).notNull(),
+    thresholdDays: integer("threshold_days").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  t => [
+    primaryKey({ name: "certificate_expiry_alerts_pkey", columns: [t.domainId, t.notAfter, t.thresholdDays] }),
+    check("certificate_expiry_alerts_threshold_positive", sql`${t.thresholdDays} > 0`),
+  ]
+);
