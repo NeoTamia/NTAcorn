@@ -51,6 +51,8 @@ interface LogFields {
   cause?: string;
   pullRequest?: number;
   slug?: string;
+  /** Audit and authorization (M4): the action name, the capability. */
+  action?: string;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.

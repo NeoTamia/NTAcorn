@@ -1,5 +1,5 @@
 import { Type, type Static, type StaticDecode } from "typebox";
-import { DateTimeSchema, IdSchema, SlugSchema } from "./common";
+import { DateTimeSchema, IdSchema, SlugSchema, TimestampStringSchema } from "./common";
 import { EnvironmentKindSchema } from "./domain";
 import type { Principal } from "./ports";
 
@@ -73,11 +73,14 @@ export type SubjectType = Static<typeof SubjectTypeSchema>;
 /** CASL's wildcard subject, for rules on every subject type. */
 export const ALL_SUBJECTS = "all";
 
-/** The subjects each capability applies to (spec M4 2). `read` applies to all of them. */
+/**
+ * The subjects each capability applies to (spec M4 2). `read` applies to all of them. `manage`
+ * also covers `ApiToken`: creating and revoking a personal token is a right a scoped token may lack.
+ */
 export const CAPABILITY_SUBJECTS: Readonly<Record<Capability, readonly SubjectType[]>> = {
   read: SUBJECT_TYPES,
   deploy: ["Resource", "Environment"],
-  manage: ["Project", "Environment", "Resource", "Domain", "Variable", "Trigger"],
+  manage: ["Project", "Environment", "Resource", "Domain", "Variable", "Trigger", "ApiToken"],
   manageServers: ["Server"],
   manageGit: ["GitApp", "RepositoryLink"],
   terminal: ["Resource"],
@@ -599,11 +602,17 @@ export const AuditEventSchema = Type.Object(
 );
 export type AuditEvent = StaticDecode<typeof AuditEventSchema>;
 
-/** GET /audit: most recent first. `before` is the id of the last event of the previous page. */
+/**
+ * GET /audit: most recent first. `before` is the id of the last event of the previous page; `from`
+ * (inclusive) and `to` (exclusive) bound the time of the events. The dates stay strings here: a
+ * query string carries text, and the repository reads them.
+ */
 export const AuditQuerySchema = Type.Object(
   {
     limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500, default: 100 })),
     before: Type.Optional(IdSchema),
+    from: Type.Optional(TimestampStringSchema),
+    to: Type.Optional(TimestampStringSchema),
     action: Type.Optional(AuditActionSchema),
     actor: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
     targetType: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),

@@ -72,6 +72,7 @@ import {
 import { Elysia } from "elysia";
 import { auditRoutes } from "../audit/routes";
 import { principalPlugin } from "../auth/principal";
+import { authenticateOnce, createAuthzGuard } from "../authz/guard";
 import { authRoutes } from "../auth/routes";
 import type { ControlPlane } from "../control-plane";
 import type { ProblemOf } from "../problem";
@@ -81,29 +82,33 @@ import { userRoutes } from "./users";
 
 // API v1 (lot F): every route declares its params, body and response schemas, which drive validation,
 // the OpenAPI document and the Eden types. Handlers delegate to the control plane services; their
-// AcornError is turned into a problem document by the app's error handler.
-
-const UNAUTHORIZED = { code: "UNAUTHORIZED", title: "Authentication required" } as const;
+// AcornError is turned into a problem document by the app's error handler. The guard (lot V,
+// authz/guard.ts) checks every route against its rule in authz/routes.ts.
 
 /** The guard below answers 401 first; this only narrows the type. */
 function subject(principal: Principal | null): Principal {
-  if (!principal) throw new AcornError("UNAUTHORIZED", "Authentication required");
+  if (!principal) throw new AcornError("UNAUTHENTICATED", "Authentication required");
   return principal;
 }
 
 export function v1Routes({
-  authenticator,
-  problemOf,
+  authenticator: requestAuthenticator,
   controlPlane,
 }: {
   authenticator: Authenticator;
-  problemOf: ProblemOf;
+  /** Kept for the callers; problems now come from the AcornError the guard throws. */
+  problemOf?: ProblemOf;
   controlPlane: ControlPlane;
 }) {
-  const { catalog, deployments, deletion, servers, git, auth, audit } = controlPlane;
+  const { catalog, deployments, deletion, servers, git, auth, audit, authz } = controlPlane;
+  // One authentication per request for the guard and every route module.
+  const authenticator = authenticateOnce(requestAuthenticator);
+  const guard = createAuthzGuard({ authenticator, authz, audit });
 
   return (
     new Elysia({ name: "api-v1", prefix: "/api/v1" })
+      // Audit (lot V): every v1 route, public ones included, records its audit action once answered.
+      .onAfterResponse(guard.record)
       // Agent join (spec M2 4.3): registered before the admin guard, since the agent holds no admin
       // token. The one-time join token in the body authenticates it (I22).
       .post("/agents/join", { body: JoinRequestSchema, response: responses({ 200: JoinResponseSchema }) }, ({ body }) =>
@@ -139,10 +144,11 @@ export function v1Routes({
       // and the CLI side of the device flow, each authenticated by its own token.
       .use(authRoutes({ auth }))
 
+      // The guard (lot V): 401 without a principal, 403 without the route's capability, before the
+      // request is validated; list routes keep the items the caller may read.
       .use(principalPlugin(authenticator))
-      .onBeforeHandle(({ principal, request }) =>
-        principal ? undefined : problemOf(request, 401, UNAUTHORIZED, { detail: "Send Authorization: Bearer <token>" })
-      )
+      .onTransform(guard.check)
+      .onAfterHandle(guard.filter)
 
       // M4: users and invitations, personal API tokens (lot U), the audit log (lot V).
       .use(userRoutes({ authenticator, auth }))
