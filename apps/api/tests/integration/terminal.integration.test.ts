@@ -75,7 +75,7 @@ const environment = {
   projectId: project.id,
   slug: "production",
   name: "Production",
-  kind: "production",
+  kind: "permanent",
   status: "active",
   serverId,
   createdAt: now,
@@ -369,7 +369,7 @@ describe.skipIf(!docker)("browser terminal over the agent (M4-E)", () => {
         expect(api.authorizer.checks.at(-1)).toMatchObject({
           action: "terminal",
           allowed: false,
-          subject: { type: "Resource", id: resource.id, environment: { kind: "production", serverId } },
+          subject: { type: "Resource", id: resource.id, environment: { kind: "permanent", serverId } },
         });
         const anonymous = await createSession(api.origin, "nobody");
         expect(anonymous.status).toBe(401);
