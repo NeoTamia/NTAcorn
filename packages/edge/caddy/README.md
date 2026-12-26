@@ -66,6 +66,14 @@ Values hold `{{upstreams}}` and bcrypt hashes with `$`: the Compose serializer m
   - keys outside `caddy` and `caddy_N` (`VALIDATION_ERROR`).
 - **Any other caddy key belongs to the user**: it is added, or replaces the generated value.
   `explainLabels` traces it as `user` or `user-override`; generated labels are `generated`.
+- **Checked by the edge before the deployment starts** (NTA-119): caddy-docker-proxy drops a site
+  block that does not adapt (an unknown directive only loses its own site), but a block that adapts
+  and fails when Caddy provisions it (a bad `path_regexp`, an invalid IP range...) makes Caddy refuse
+  the whole merged configuration, so no route of any tenant changes until the label goes (checked
+  with caddy-docker-proxy 2.13.1). `createCaddyLabelCheck` (`./labels-check`) renders a service's
+  labels as caddy-docker-proxy does and runs `caddy validate` inside the edge container; the Docker
+  runtime calls it for every service with custom labels before Compose (`edgeLabelCheck`) and
+  answers `EDGE_LABEL_CONFLICT` with Caddy's error.
 
 ## Wildcard spike (`wildcard_dns01`)
 
@@ -77,10 +85,10 @@ with `tls internal` standing in for `tls.dns` (Caddy 2.11.9, caddy-docker-proxy 
 
 ```caddyfile
 *.client.neotamia.re {
-	@acorn-1a2b3c4d {
+	@acorn-<sha256 of web.client.neotamia.re> {
 		host web.client.neotamia.re
 	}
-	handle @acorn-1a2b3c4d {
+	handle @acorn-<sha256 of web.client.neotamia.re> {
 		reverse_proxy 10.0.3.4:80
 	}
 	tls {
@@ -89,7 +97,10 @@ with `tls internal` standing in for `tls.dns` (Caddy 2.11.9, caddy-docker-proxy 
 }
 ```
 
-Matcher names derive from a host, unique on the edge. The alternative, `auto_https prefer_wildcard`,
+Matcher names derive from a host, unique on the edge, through a full SHA-256 (NTA-117): with a
+short hash, another tenant of the zone could pick a colliding host, and caddy-docker-proxy then
+merges both matchers and both upstreams into one load-balanced `handle` (checked on a lab
+caddy-docker-proxy 2.13.1; the integration test covers it). The alternative, `auto_https prefer_wildcard`,
 is not retained: it is a global option, so it would change how every site of the edge gets its
 certificate.
 

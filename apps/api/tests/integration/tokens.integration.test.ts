@@ -186,6 +186,45 @@ describe("invitations", () => {
       (await admin.request("POST", "/api/v1/invitations", { body: { email: address("y"), role: "member" } })).status
     ).toBe(201);
   });
+
+  test("only an owner demotes or removes an owner, and the last owner stays", async () => {
+    const join = async (name: string, role: string) => {
+      const browser = h.browser();
+      const { token } = await invite(address(name), role);
+      const signUp = await browser.request("POST", "/api/v1/auth/sign-up/email", {
+        body: { email: address(name), password: `${name}-password-123`, name },
+        headers: { "x-acorn-invitation": token },
+      });
+      expect(signUp.status).toBe(200);
+      return { browser, id: signUp.body.user.id as string };
+    };
+    const admin = await join("demoter", "admin");
+    const second = await join("second-owner", "owner");
+
+    const demoted = await admin.browser.request("PATCH", `/api/v1/users/${second.id}`, { body: { role: "member" } });
+    expect(demoted.status).toBe(403);
+    expect((await admin.browser.request("DELETE", `/api/v1/users/${second.id}`)).status).toBe(403);
+    // Nor through its pending owner invitation, replaced by a member one or revoked.
+    const pending = await invite(address("future-owner"), "owner");
+    const replaced = await admin.browser.request("POST", "/api/v1/invitations", {
+      body: { email: address("future-owner"), role: "member" },
+    });
+    expect(replaced.status).toBe(403);
+    expect((await admin.browser.request("DELETE", `/api/v1/invitations/${pending.invitation.id}`)).status).toBe(403);
+    expect((await h.send("POST", "/api/v1/invitations/inspect", { body: { token: pending.token } })).body.role).toBe(
+      "owner"
+    );
+    expect((await owner.request("GET", `/api/v1/users/${second.id}`)).body.role).toBe("owner");
+
+    // An owner manages owners; the last owner cannot go.
+    expect((await owner.request("DELETE", `/api/v1/invitations/${pending.invitation.id}`)).status).toBe(202);
+    expect((await owner.request("PATCH", `/api/v1/users/${second.id}`, { body: { role: "admin" } })).body.role).toBe(
+      "admin"
+    );
+    const self = (await owner.request("GET", "/api/v1/users/me")).body.user.id;
+    expect((await owner.request("DELETE", `/api/v1/users/${self}`)).status).toBe(409);
+    expect((await owner.request("DELETE", `/api/v1/users/${second.id}`)).status).toBe(202);
+  });
 });
 
 describe("personal API tokens (M4-C)", () => {

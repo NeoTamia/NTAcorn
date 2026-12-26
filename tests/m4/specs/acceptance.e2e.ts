@@ -152,11 +152,18 @@ test("[2] Sign-in by email and password with TOTP, then by GitHub OAuth (fake) a
     });
     // oxlint-disable-next-line no-await-in-loop
     await page.getByRole("button", { name: `Continue with ${provider}` }).click();
+    // NTA-110: the owner has TOTP, so the provider alone does not sign it in.
+    // oxlint-disable-next-line no-await-in-loop
+    await expect(page).toHaveURL(/\/auth\/two-factor/);
+    // oxlint-disable-next-line no-await-in-loop
+    await page.getByLabel("Authentication code").fill(await freshCode(secret ?? ""));
+    // oxlint-disable-next-line no-await-in-loop
+    await page.getByRole("button", { name: "Verify" }).click();
     // oxlint-disable-next-line no-await-in-loop
     await expect(accountMenu(page)).toHaveAccessibleName(new RegExp(owner.name));
     // oxlint-disable-next-line no-await-in-loop
     await page.screenshot({ path: `${state.artifacts}/criterion-2-${provider.toLowerCase()}.png` });
-    evidence(2, `"Continue with ${provider}" signed ${owner.email} in through the fake provider`);
+    evidence(2, `"Continue with ${provider}" asked for the TOTP code, then signed ${owner.email} in`);
   }
   const endpoints = await oidc.authorizations();
   expect(endpoints).toContain("github");

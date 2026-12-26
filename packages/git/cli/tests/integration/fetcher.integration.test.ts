@@ -133,6 +133,49 @@ describe("createGitCliFetcher on a file:// repository", () => {
     expect(await readFile(join(result.path, "FORK"), "utf8")).toBe("fork\n");
   });
 
+  test("asks before fetching a commit no branch or tag holds (NTA-115)", async () => {
+    // A manual deployment of a fork's unapproved head: the pipeline says no, before any fetch.
+    const asked: string[] = [];
+    const refused = await fetcher
+      .fetch(
+        { url, ref: shas.fork as string },
+        {
+          workdir: workdir(),
+          signal: new AbortController().signal,
+          log: memoryLog(),
+          allowCommitOutsideRefs: async sha => {
+            asked.push(sha);
+            return false;
+          },
+        }
+      )
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(AcornError);
+    expect(refused).toMatchObject({ code: "PREVIEW_FORK_NOT_APPROVED" });
+    expect(asked).toEqual([shas.fork as string]);
+    // A commit of a branch is never asked about; an approved head is fetched.
+    const branch = await fetcher.fetch(
+      { url, ref: shas.feature as string },
+      {
+        workdir: workdir(),
+        signal: new AbortController().signal,
+        log: memoryLog(),
+        allowCommitOutsideRefs: async () => false,
+      }
+    );
+    expect(branch.commitSha).toBe(shas.feature as string);
+    const approved = await fetcher.fetch(
+      { url, ref: shas.fork as string },
+      {
+        workdir: workdir(),
+        signal: new AbortController().signal,
+        log: memoryLog(),
+        allowCommitOutsideRefs: async () => true,
+      }
+    );
+    expect(approved.commitSha).toBe(shas.fork as string);
+  });
+
   test("applies GitSource.path", async () => {
     const dir = workdir();
     const fetched = await fetcher.fetch(

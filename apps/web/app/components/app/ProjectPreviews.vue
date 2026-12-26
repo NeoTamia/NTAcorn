@@ -143,7 +143,10 @@
                 <span class="sr-only">(opens in a new tab)</span>
               </a>
               <span v-else-if="preview.state === 'awaiting_approval'" class="text-xs text-slate-600">
-                Fork: <code class="font-mono">acorn preview approve {{ preview.pullRequest }}</code>
+                Fork:
+                <code class="font-mono"
+                  >acorn preview approve {{ preview.pullRequest }} --sha {{ preview.headSha }}</code
+                >
               </span>
               <span v-else class="text-xs text-slate-500">no URL yet</span>
             </span>

@@ -97,6 +97,10 @@ const platform = bootstrap({
     snapshots: repositories.deploymentSecrets,
   },
   secretsDir: env.secretsDir,
+  // NTA-115: a commit only a pull request holds deploys once a pull request deployment ran it.
+  pullRequestCommits: {
+    deployed: (projectId, sha) => repositories.pendingTriggers.pullRequestDeployed(projectId, sha),
+  },
   observability,
   log,
   // M5 (lot AD): one backup engine for the pipeline (seeds, pre-deployment backups) and the routes.

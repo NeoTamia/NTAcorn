@@ -403,12 +403,22 @@ export function createTriggerEngine(
     /**
      * `acorn preview approve` (I34): the pull request's triggers waiting for an approval move to the
      * CI gate, or deploy at once without it. PREVIEW_LIMIT_REACHED while the project is at its limit.
+     * The approval names the head commit that was reviewed (NTA-114): when the pull request moved
+     * on since, CONFIG_CONFLICT names the new head, which waits for an approval of its own.
      */
-    async approve(projectId: string, pullRequest: number): Promise<Preview> {
+    async approve(projectId: string, pullRequest: number, headSha: string): Promise<Preview> {
       ensureActive(await find.project(projectId), "project");
       const waiting = (await repositories.pendingTriggers.listPullRequests(projectId)).filter(
         entry => entry.prNumber === pullRequest && entry.waitingFor === "approval"
       );
+      const moved = waiting.find(entry => entry.commitSha !== headSha.toLowerCase());
+      if (moved)
+        throw new AcornError(
+          "CONFIG_CONFLICT",
+          `Pull request #${pullRequest} now points at ${moved.commitSha.slice(0, 12)}, not at the approved ` +
+            `commit: review ${moved.commitSha}, then approve it`,
+          { headSha: moved.commitSha }
+        );
       const current = async () => (await previews.list(projectId)).find(entry => entry.pullRequest === pullRequest);
       if (waiting.length === 0) {
         const preview = await current();

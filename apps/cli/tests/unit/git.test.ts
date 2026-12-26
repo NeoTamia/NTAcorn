@@ -424,7 +424,13 @@ describe("acorn preview", () => {
       expect(json.map((preview: { pullRequest: number }) => preview.pullRequest)).toEqual([7, 12]);
       expect(json[1]).toMatchObject({ headSha: SHA, expiresAt: "2027-01-01T10:00:00.000Z" });
 
-      const approved = await acorn("preview", "approve", "#7");
+      // NTA-114: the approval names the reviewed head, in full.
+      expect((await acorn("preview", "approve", "#7")).err).toContain("--sha expects the full head commit");
+      expect((await acorn("preview", "approve", "#7", "--sha", "aaaaaaa")).code).not.toBe(0);
+      const moved = await acorn("preview", "approve", "#7", "--sha", "b".repeat(40));
+      expect(moved.code).not.toBe(0);
+      expect(git.previews.find(item => item.pullRequest === 7)?.state).toBe("awaiting_approval");
+      const approved = await acorn("preview", "approve", "#7", "--sha", SHA);
       expect(approved.out).toBe(
         "Approved the preview of PR #7 in shop (patch-1@aaaaaaa): it deploys once the CI of its head commit passes.\n"
       );

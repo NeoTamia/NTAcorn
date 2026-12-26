@@ -69,6 +69,39 @@ describe("apply", () => {
     expect(left).toEqual([]);
   });
 
+  test("refuses custom edge labels the edge's Caddy cannot load, before Compose (NTA-119)", async () => {
+    const checked: Record<string, string>[] = [];
+    const checking = createDockerRuntime({
+      instanceId: ids.instanceId,
+      edge: createFakeEdge(EDGE),
+      emitter: fixtureEmitter(),
+      stateDir: "/nonexistent",
+      engine,
+      compose,
+      startupDelayMs: 0,
+      edgeLabelCheck: async labels => {
+        checked.push({ ...labels });
+        return [{ path: "/customLabels", code: "EDGE_LABEL_CONFLICT", message: "bad regexp" }];
+      },
+    });
+    const plain = whoamiSpec({ ids });
+    // Without custom labels, the generated labels are not checked.
+    await checking.apply(plain, recordingContext().ctx);
+    expect(checked).toHaveLength(0);
+    const files = compose.files.length;
+
+    const spec = whoamiSpec({ ids, revision: 2 });
+    const service = spec.services[0];
+    if (!service?.edge) throw new Error("whoami is exposed");
+    service.edge.customLabels = { "caddy.@bad.path_regexp": "(", "caddy.respond": "@bad 403" };
+    const refused = await checking.apply(spec, recordingContext().ctx).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(AcornError);
+    expect(refused).toMatchObject({ code: "EDGE_LABEL_CONFLICT", details: { service: service.key } });
+    expect((refused as AcornError).message).toContain("bad regexp");
+    expect(checked).toHaveLength(1);
+    expect(compose.files).toHaveLength(files);
+  });
+
   test("creates networks and volumes, attaches the edge and starts the services", async () => {
     const spec = whoamiSpec({ ids, volumes: [{ key: "data", retention: "retain", mountPath: "/data" }] });
     const network = spec.networks[0]?.name ?? "";

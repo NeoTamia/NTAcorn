@@ -4,6 +4,7 @@ import {
   acornLabels,
   environmentNetworkName,
   hex,
+  shortHash,
   type DomainAttachment,
   type EdgeLabelInput,
   type EdgeRouteSpec,
@@ -11,6 +12,7 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { testIds, type TestIds } from "@neotamia/ntacorn-test-utils";
 import { createCaddyEdge, type CaddyEdge } from "@/index";
+import { createCaddyLabelCheck } from "@/labels-check";
 import { labelInput } from "../fixtures";
 import { curl, docker, dockerAvailable, labelArgs, removeInstance, scratchDirectory, waitFor } from "./docker";
 
@@ -221,5 +223,55 @@ describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () =
       answer => answer.status === 301
     );
     expect(redirect.location).toBe(`https://${app}/`);
+  }, 180_000);
+
+  test("the edge's caddy validate refuses custom labels Caddy cannot load (NTA-119)", async () => {
+    // A regexp that adapts but fails when Caddy provisions it: caddy-docker-proxy would send it and
+    // Caddy would refuse the whole merged configuration, every tenant's routes included.
+    const check = createCaddyLabelCheck({ edgeContainer: caddyName });
+    const route = (customLabels: Record<string, string>) =>
+      routeLabels(edge, { domains: [{ host: host("checked"), origin: "custom" }], customLabels }).labels;
+    expect(await check(route({ "caddy.header.X-Frame-Options": "DENY" }))).toEqual([]);
+    const refused = await check(route({ "caddy.@bad.path_regexp": "(", "caddy.respond": "@bad 403" }));
+    expect(refused.map(entry => entry.code)).toEqual(["EDGE_LABEL_CONFLICT"]);
+    expect(refused[0]?.message).toContain("path_regexp");
+    expect(refused[0]?.message).not.toContain("/tmp/");
+  }, 60_000);
+
+  test("wildcard_dns01 tenants whose hosts share a short hash keep their own handle (NTA-117)", async () => {
+    // Two hosts of the zone with the same 32-bit FNV-1a hash, the matcher names before NTA-117:
+    // caddy-docker-proxy merged both matchers and both upstreams, load balanced between tenants.
+    const seen = new Map<string, string>();
+    let pair: [string, string] | undefined;
+    for (let index = 0; !pair; index += 1) {
+      const candidate = `t${index}.${wildcardZone}`;
+      const hash = shortHash(candidate, 8);
+      const previous = seen.get(hash);
+      if (previous) pair = [previous, candidate];
+      else seen.set(hash, candidate);
+    }
+    const wildcard = createCaddyEdge({ dnsProvider: "cloudflare", wildcardZones: [wildcardZone] });
+    const tls = { dnsProvider: "cloudflare" as const, wildcardZone };
+    const [first, second] = pair;
+    for (const [name, host] of [
+      ["tenant-a", first],
+      ["tenant-b", second],
+    ] as const)
+      // oxlint-disable-next-line no-await-in-loop -- one container at a time, like two deployments
+      await startWhoami(
+        name,
+        [network],
+        routeLabels(wildcard, { tlsDefault: "wildcard_dns01", domains: [{ host, origin: "platform" }] }, tls)
+      );
+    await waitFor(() => https(first), answersAs("tenant-a"), 75_000);
+    await waitFor(() => https(second), answersAs("tenant-b"), 75_000);
+    // Each host reaches its own tenant only, on every request.
+    const answers = await Promise.all(
+      [first, second].flatMap(host =>
+        Array.from({ length: 6 }, () => https(host).then(answer => [host, answer] as const))
+      )
+    );
+    for (const [host, answer] of answers)
+      expect(answersAs(host === first ? "tenant-a" : "tenant-b")(answer)).toBe(true);
   }, 180_000);
 });

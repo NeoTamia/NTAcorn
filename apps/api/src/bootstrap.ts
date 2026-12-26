@@ -29,12 +29,14 @@ import {
   type DeploymentContextPort,
   type DeploymentPipeline,
   type EventBus,
+  type PipelineDependencies,
   type PipelineSecrets,
   type Registry,
   type WorkspacePort,
 } from "@neotamia/ntacorn-core";
 import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
 import { createManualCertificateInstaller } from "@neotamia/ntacorn-edge-caddy/certificates";
+import { createCaddyLabelCheck } from "@neotamia/ntacorn-edge-caddy/labels-check";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime, createDockerTerminals } from "@neotamia/ntacorn-runtime-docker";
 import type { NodeLogs } from "@neotamia/ntacorn-logs";
@@ -99,6 +101,11 @@ export interface PlatformOptions {
   secrets?: PipelineSecrets | undefined;
   /** ACORN_SECRETS_DIR: the local server's tmpfs of secret files (M5-A). Default /run/acorn/secrets. */
   secretsDir?: string | undefined;
+  /**
+   * NTA-115: the commits a pull request deployment of a project ran. Without it, a commit that no
+   * branch or tag holds deploys from a pull request deployment only.
+   */
+  pullRequestCommits?: PipelineDependencies["pullRequestCommits"];
   /**
    * M5 (lot AD): the backups of the pipeline, built on the platform's agents and bus: the `seed`
    * step of previews and the backup before a production deployment. Absent: neither runs.
@@ -208,6 +215,11 @@ export function bootstrap(options: PlatformOptions): Platform {
       // M5-A and M5-D: the LocalAgent writes secret files to this host's tmpfs, like an agent.
       secretFiles: createSecretFileStore({ root: options.secretsDir }),
       redactor: createRedactor,
+      // NTA-119: custom edge labels go through the edge's `caddy validate` before Compose.
+      edgeLabelCheck: createCaddyLabelCheck({
+        socketPath: options.dockerSocket,
+        edgeContainer: edges.get("caddy").containerName,
+      }),
     }),
     edgeContainer: edges.get("caddy").containerName,
     dockerSocket: options.dockerSocket,
@@ -294,6 +306,7 @@ export function bootstrap(options: PlatformOptions): Platform {
     ...(backups ? { seeder: backups.seeder } : {}),
     // M5 (lot AA): resolves the secrets at apply time and freezes them with the revision (M5-B).
     secrets: options.secrets,
+    pullRequestCommits: options.pullRequestCommits,
   });
 
   return {

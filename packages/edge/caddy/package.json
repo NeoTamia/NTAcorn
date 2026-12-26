@@ -6,10 +6,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./certificates": "./src/certificates/index.ts"
+    "./certificates": "./src/certificates/index.ts",
+    "./labels-check": "./src/labels-check/index.ts"
   },
   "scripts": {
-    "build": "bun build src/index.ts src/certificates/index.ts --outdir dist --target bun",
+    "build": "bun build src/index.ts src/certificates/index.ts src/labels-check/index.ts --outdir dist --target bun",
     "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
     "test:integration": "bun test --pass-with-no-tests tests/integration",
     "test:unit": "bun test --pass-with-no-tests tests/unit",

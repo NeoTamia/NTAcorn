@@ -29,6 +29,7 @@
     state_mismatch: "The sign-in expired or was started in another tab. Try again.",
     unable_to_get_user_info: "The provider did not share your profile or a verified email address.",
     INVITATION_INVALID: "The invitation is no longer valid. Ask an administrator for a new one.",
+    PASSKEY_REQUIRED: "Your account is protected by a passkey: sign in with it.",
   };
   const notice = computed(() => {
     const error = route.query.error;

@@ -529,37 +529,89 @@ export function validateTriggerPattern(pattern: string, path = "/pattern"): Issu
   return [];
 }
 
-const patternCache = new Map<string, RegExp>();
+/**
+ * A state of the matcher: what it consumes (`char`, `?` any but `/`, `any` anything), where it goes
+ * then (`next`), whether it may repeat (`loop`) and the states it reaches without consuming (`skip`).
+ */
+interface GlobState {
+  consumes: { char: string } | "?" | "any" | undefined;
+  loop: boolean;
+  skip: number[];
+}
 
-function patternRegExp(pattern: string): RegExp {
+const patternCache = new Map<string, GlobState[]>();
+
+/**
+ * The glob as a non-deterministic automaton, simulated state set by state set: the cost is the
+ * pattern length times the name length, never exponential. A backtracking RegExp of `**a**a**ac`
+ * took minutes on a 100-character branch name, in the API process (finding M9).
+ */
+function patternStates(pattern: string): GlobState[] {
   const cached = patternCache.get(pattern);
   if (cached) return cached;
-  let source = "";
+  const states: GlobState[] = [];
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index] as string;
+    const here = states.length;
     if (char === "*" && pattern[index + 1] === "*") {
-      // `a/**/b` also matches `a/b`.
       if (pattern[index + 2] === "/") {
-        source += "(?:.*/)?";
+        // `a/**/b` also matches `a/b`: either skip `**/`, or anything then `/`.
+        states.push({ consumes: undefined, loop: false, skip: [here + 1, here + 3] });
+        states.push({ consumes: "any", loop: true, skip: [here + 2] });
+        states.push({ consumes: { char: "/" }, loop: false, skip: [] });
         index += 2;
       } else {
-        source += ".*";
+        states.push({ consumes: "any", loop: true, skip: [here + 1] });
         index += 1;
       }
-    } else if (char === "*") source += "[^/]*";
-    else if (char === "?") source += "[^/]";
-    else source += char.replace(/[.+(){}|$]/g, "\\$&");
+    } else if (char === "*") states.push({ consumes: "?", loop: true, skip: [here + 1] });
+    else if (char === "?") states.push({ consumes: "?", loop: false, skip: [] });
+    else states.push({ consumes: { char }, loop: false, skip: [] });
   }
-  const regexp = new RegExp(`^${source}$`);
   if (patternCache.size > 1000) patternCache.clear();
-  patternCache.set(pattern, regexp);
-  return regexp;
+  patternCache.set(pattern, states);
+  return states;
+}
+
+function consumes(state: GlobState, char: string): boolean {
+  if (state.consumes === undefined) return false;
+  if (state.consumes === "any") return true;
+  if (state.consumes === "?") return char !== "/";
+  return state.consumes.char === char;
+}
+
+/** The states reachable from `from` without consuming, `states.length` being the accepting one. */
+function closure(states: GlobState[], from: Iterable<number>): Set<number> {
+  const reached = new Set<number>();
+  const pending = [...from];
+  for (let state = pending.pop(); state !== undefined; state = pending.pop()) {
+    if (reached.has(state)) continue;
+    reached.add(state);
+    for (const next of states[state]?.skip ?? []) pending.push(next);
+  }
+  return reached;
+}
+
+function globMatches(pattern: string, name: string): boolean {
+  const states = patternStates(pattern);
+  let current = closure(states, [0]);
+  for (const char of name) {
+    const next: number[] = [];
+    for (const index of current) {
+      const state = states[index];
+      if (!state || !consumes(state, char)) continue;
+      next.push(state.loop ? index : index + 1);
+    }
+    if (next.length === 0) return false;
+    current = closure(states, next);
+  }
+  return current.has(states.length);
 }
 
 /** True when the short name (`main`, `release/1.2`, `v1.0.0`) matches a valid pattern. */
 export function matchTriggerPattern(pattern: string, name: string): boolean {
   if (validateTriggerPattern(pattern).length > 0) return false;
-  return patternRegExp(pattern).test(name);
+  return globMatches(pattern, name);
 }
 
 /** Short branch or tag name of a full ref, or null for another kind of ref. */
@@ -717,6 +769,13 @@ export type PutPreviewPolicy = Static<typeof PutPreviewPolicySchema>;
 export const PreviewListSchema = list(PreviewSchema);
 export type PreviewList = StaticDecode<typeof PreviewListSchema>;
 export const PreviewParamsSchema = Type.Object({ projectId: IdSchema, pr: NumericParam }, strict);
+/**
+ * POST /projects/:projectId/previews/:pr/approve (NTA-114): the head commit the administrator
+ * reviewed. Only that commit is released; a newer head answers CONFIG_CONFLICT and waits for an
+ * approval of its own.
+ */
+export const ApprovePreviewSchema = Type.Object({ headSha: CommitShaSchema }, strict);
+export type ApprovePreview = Static<typeof ApprovePreviewSchema>;
 
 /**
  * Headers of POST /webhooks/github. All optional in the schema: a missing signature answers 401

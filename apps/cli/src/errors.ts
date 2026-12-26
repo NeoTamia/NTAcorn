@@ -56,7 +56,7 @@ const HINTS: Record<string, string> = {
     "The project runs as many previews as its policy allows. Destroy one with `acorn preview destroy <pr>`, " +
     "or raise the limit with `acorn preview policy --max <n>`.",
   PREVIEW_FORK_NOT_APPROVED:
-    "Pull requests from forks never deploy on their own. Review the change, then run `acorn preview approve <pr>`.",
+    "Pull requests from forks never deploy on their own. Review the change, then run `acorn preview approve <pr> --sha <head commit>`.",
   TRIGGER_PATTERN_INVALID:
     "A pattern is a glob on the short branch or tag name, such as `main`, `release/*` or `v*`: " +
     "`*` stops at /, `**` does not, `?` is one character.",

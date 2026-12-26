@@ -43,7 +43,7 @@ export function targetOf(fallbackType: string, params: Params): AuditTarget {
 
 export interface SubjectLoaderDependencies {
   repositories: Pick<Repositories, "environments" | "resources" | "domains" | "deployTriggers"> &
-    Partial<Pick<Repositories, "notificationRules">>;
+    Partial<Pick<Repositories, "notificationRules" | "backupPolicies" | "backupRuns">>;
   store: Pick<DeploymentStore, "get">;
 }
 
@@ -83,6 +83,15 @@ export function createSubjectLoader({ repositories, store }: SubjectLoaderDepend
     if (isId(params.triggerId)) {
       const trigger = await repositories.deployTriggers.findById(params.triggerId);
       return trigger ? resourceAttributes(trigger.resourceId) : {};
+    }
+    // A backup policy and its runs act on the policy's resource (NTA-118).
+    if (isId(params.runId)) {
+      const run = await repositories.backupRuns?.findById(params.runId);
+      return run ? resourceAttributes(run.resourceId) : {};
+    }
+    if (isId(params.policyId)) {
+      const policy = await repositories.backupPolicies?.findById(params.policyId);
+      return policy ? resourceAttributes(policy.resourceId) : {};
     }
     if (isId(params.resourceId)) return resourceAttributes(params.resourceId);
     if (isId(params.environmentId)) return environmentAttributes(params.environmentId);

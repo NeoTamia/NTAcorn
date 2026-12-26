@@ -14,6 +14,7 @@ import {
   type DeliveredSecret,
   type DeploymentSecretFiles,
   type DeploymentSpec,
+  type Issue,
   type DesiredRuntimeState,
   type EmittedSecrets,
   type EdgeProvider,
@@ -92,6 +93,13 @@ export interface DockerRuntimeOptions {
    * apply and verify and to the container logs. Without it, nothing is redacted.
    */
   redactor?: ((values: readonly string[]) => LineRedactor) | undefined;
+  /**
+   * NTA-119: checks the edge labels of a service with custom labels against the edge's Caddy
+   * (`createCaddyLabelCheck` of @neotamia/ntacorn-edge-caddy/labels-check) before Compose starts
+   * it, so that a label Caddy cannot load never freezes the edge of every tenant. Without it,
+   * custom labels are only checked by the label generator.
+   */
+  edgeLabelCheck?: ((labels: Readonly<Record<string, string>>) => Promise<Issue[]>) | undefined;
 }
 
 export interface LineRedactor {
@@ -234,10 +242,10 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
   const applied = new Map<string, { deploymentId: string; values: string[] }>();
 
   /**
-   * M5-A: the secrets of the spec. A deployment with a `file` secret gets its tmpfs directory, with
-   * every value (the node then redacts its logs after a restart); only the `file` targets are
-   * mounted. One with `env` secrets only writes nothing: the values go into the Compose file, which
-   * reaches Compose on stdin.
+   * M5-A: the secrets of the spec. The deployment's tmpfs directory gets every value, `env` ones
+   * included, so the node still redacts its logs after a restart of its process (M5-D); only the
+   * `file` targets are mounted. `env` values also go into the Compose file, which reaches Compose on
+   * stdin. Without a secrets directory, `env` secrets are still injected but `file` ones refused.
    */
   async function prepareSecrets(
     spec: DeploymentSpec,
@@ -245,8 +253,11 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
   ): Promise<EmittedSecrets | undefined> {
     if (secrets.length === 0) return undefined;
     const values = Object.fromEntries(secrets.map(secret => [secret.key, secret.value]));
-    if (!spec.secrets.some(secret => secret.target.kind === "file")) return { values, files: {} };
-    if (!secretFiles) throw new AcornError("UNSUPPORTED", "Secret files need a secrets directory on this node");
+    if (!secretFiles) {
+      if (spec.secrets.some(secret => secret.target.kind === "file"))
+        throw new AcornError("UNSUPPORTED", "Secret files need a secrets directory on this node");
+      return { values, files: {} };
+    }
     const files = await secretFiles.write({ deploymentId: spec.deploymentId, resourceId: spec.resource.id }, secrets);
     return { values, files };
   }
@@ -392,6 +403,20 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         const inherited = foreignEdgeLabels(image?.Config?.Labels, {});
         if (inherited.length > 0) throw edgeLabelConflict(key, inherited);
       }
+      if (options.edgeLabelCheck)
+        for (const service of spec.services) {
+          if (Object.keys(service.edge?.customLabels ?? {}).length === 0) continue;
+          const labels = Object.fromEntries(
+            Object.entries(file.services[service.key]?.labels ?? {}).filter(([key]) => EDGE_LABEL.test(key))
+          );
+          const issues = await options.edgeLabelCheck(labels);
+          if (issues.length > 0)
+            throw new AcornError(
+              "EDGE_LABEL_CONFLICT",
+              `The custom labels of ${service.key} cannot be loaded: ${issues[0]?.message ?? "refused by the edge"}`,
+              { service: service.key }
+            );
+        }
       if (ctx.signal.aborted) throw ctx.signal.reason;
       step(ctx, "compose", `Starting ${project}`);
       await compose.up({
@@ -574,7 +599,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       const since = logOptions.since ? Math.floor(Date.parse(logOptions.since) / 1000) : undefined;
       // M5-D: each container's lines are redacted with the secrets of the deployment it runs: the
       // ones this runtime applied, else those of its tmpfs directory (after a restart of the node's
-      // process; a deployment with `env` secrets only then goes unredacted here).
+      // process), which holds `env` secrets too.
       const redactors = new Map<string, Promise<LineRedactor>>();
       const redactorFor = (deploymentId: string | undefined): Promise<LineRedactor> => {
         if (!deploymentId || !options.redactor) return Promise.resolve(IDENTITY);

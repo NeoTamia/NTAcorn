@@ -288,12 +288,16 @@ export function createCertificateRenewal(options: CertificateRenewalOptions): Ce
       days: LEAF_CERTIFICATE_DAYS,
     });
     const installed = await remote.installCertificate(certificatePem);
-    // The agent now serves what it installed: that is the pin, or it becomes unreachable. Its chain
-    // is still checked against the instance CA on every call (I23).
-    if (installed.fingerprint !== ca.fingerprint(certificatePem))
+    // The pin is the certificate the CA just signed, never what the agent reports (security
+    // review L4): an agent that says it installed something else keeps its old pin, so it is cut
+    // off rather than trusted with a certificate the control plane did not issue.
+    const signed = ca.fingerprint(certificatePem);
+    if (installed.fingerprint !== signed) {
       log("warn", "server.certificate_unexpected", { serverId: server.id });
+      throw new AcornError("AGENT_REJECTED", `Server ${server.slug} reported another certificate than the one signed`);
+    }
     const pinned = await repositories.servers.setIdentity(server.id, {
-      certificateFingerprint: installed.fingerprint,
+      certificateFingerprint: signed,
       certificateExpiresAt: new Date(installed.notAfter),
     });
     if (!pinned) throw new AcornError("SERVER_NOT_FOUND", `Server ${server.id} not found`);

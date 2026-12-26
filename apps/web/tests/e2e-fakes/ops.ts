@@ -536,8 +536,9 @@ export function opsControlPlane(apiOrigin: string) {
         return next;
       },
       previews: async (projectId: string) => ({ items: state.previews.filter(item => item.projectId === projectId) }),
-      async approvePreview(_projectId: string, pr: number) {
+      async approvePreview(_projectId: string, pr: number, headSha: string) {
         const preview = state.previews.find(item => item.pullRequest === pr) ?? fail("NOT_FOUND");
+        if (preview.headSha !== headSha) throw new AcornError("CONFIG_CONFLICT", "The pull request moved on");
         Object.assign(preview, { state: "waiting_ci" } satisfies Partial<Preview>);
         return preview;
       },

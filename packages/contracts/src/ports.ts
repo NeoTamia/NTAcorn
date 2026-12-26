@@ -294,6 +294,13 @@ export interface SourceFetchContext {
    * instead of `source.credentialRef`, kept in memory only, never written nor logged.
    */
   credential?: { username: string; token: string } | undefined;
+  /**
+   * NTA-115 (security review M8): asked before a commit that no branch or tag holds is fetched by
+   * its SHA, which GitHub serves for any pull request head, a fork's included. The pipeline allows
+   * pull request deployments and the heads an approved pull request deployed. Absent: allowed (the
+   * node's clone of a commit the control plane already fetched).
+   */
+  allowCommitOutsideRefs?: ((commitSha: string) => Promise<boolean>) | undefined;
 }
 
 /** Git clone (M1: git CLI), GitHub providers in M3. */

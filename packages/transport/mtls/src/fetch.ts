@@ -66,7 +66,7 @@ export function verifyPeer(
  * `fetch` compatible with Eden Treaty that presents the client certificate, verifies the chain
  * against the instance CA only, then the endpoint host, the pinned fingerprint and the subject.
  * Verification is never disabled: a `tls` or `session` option passed per request is dropped, since
- * Bun would use it instead of the session's. TLS and identity failures throw AcornError
+ * Bun would use it instead of the session's, and a redirect of the agent is returned, never followed. TLS and identity failures throw AcornError
  * AGENT_REJECTED; network errors and aborts are rethrown as they are.
  */
 export function mtlsFetch(options: MtlsFetchOptions): MtlsFetch {
@@ -91,7 +91,8 @@ export function mtlsFetch(options: MtlsFetchOptions): MtlsFetch {
   const call = async (input: string | URL | Request, init?: BunFetchRequestInit): Promise<Response> => {
     const { tls: _tls, session: _session, ...rest } = init ?? {};
     try {
-      return await session.fetch(input, rest);
+      // A redirect would leave the session: plain HTTP, no pin, method and body kept on 307 and 308.
+      return await session.fetch(input, { ...rest, redirect: "manual" });
     } catch (error) {
       throw tlsRejection(error) ?? error;
     }

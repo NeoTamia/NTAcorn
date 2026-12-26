@@ -217,8 +217,30 @@ describe("trigger patterns", () => {
     ["v1.0.*", "v1x0x3", false],
     ["a+b", "a+b", true],
     ["a+b", "aab", false],
+    ["**/done", "done", true],
+    ["**/done", "a/b/done", true],
+    ["**/done", "undone", false],
+    ["a**b", "a/x/b", true],
+    ["a*b*c", "abxbc", true],
+    ["a*b*c", "ab/c", false],
+    ["release/**/", "release/x", false],
+    ["**", "", true],
+    ["?", "/", false],
   ])("%s matches %s: %s", (pattern, name, expected) => {
     expect(matchTriggerPattern(pattern, name)).toBe(expected);
+  });
+
+  test("matches in linear time, whatever the stars (no ReDoS)", () => {
+    // Each pattern backtracked exponentially as a RegExp: 8 groups took more than 120 s.
+    const patterns = ["**a**a**a**a**a**a**a**ac", "*a*a*a*a*a*a*a*a*a*a*a*ac", `${"**a".repeat(80)}c`];
+    const names = ["a".repeat(255), `${"a/".repeat(127)}a`];
+    const started = performance.now();
+    for (const pattern of patterns) {
+      expect(validateTriggerPattern(pattern)).toEqual([]);
+      for (const name of names) expect(matchTriggerPattern(pattern, name)).toBe(false);
+    }
+    expect(matchTriggerPattern(patterns[0]!, `${"a".repeat(200)}c`)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   test.each(["", " main", "refs/heads/main", "/main", "main/", "a//b", "a..b", "a@{1}", "-x", "a[bc]", "***", "a:b"])(
