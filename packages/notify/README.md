@@ -52,5 +52,4 @@ queues one job per channel. A missing or failing channel never reaches the emitt
 - **Lot AE**: the daily job emits, once per threshold of `CERTIFICATE_EXPIRY_ALERT_DAYS`,
   `bus.emit("certificate.expiring", { projectId, environmentId, resourceId, host, origin, strategy, notAfter, daysLeft })`.
   The message is a warning, a failure from 7 days on; the burst key includes `daysLeft`, so each
-  threshold is sent once. Until AE runs the job against a real API, `createFakeNotifier` stays its
-  test double.
+  threshold is sent once. The job reserves each threshold in `certificate_expiry_alerts` first.

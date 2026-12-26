@@ -76,6 +76,8 @@ services:
       - ${ACORN_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock:ro
       - caddy_data:/data
       - caddy_config:/config
+      # Manual certificates (M5-L), written by the agent through the Docker API.
+      - acorn-certificates:/data/acorn/certificates
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 10s
@@ -97,3 +99,4 @@ volumes:
   acorn-agent-state:
   caddy_data:
   caddy_config:
+  acorn-certificates:
