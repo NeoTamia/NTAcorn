@@ -322,12 +322,6 @@ describe("API v1", () => {
       new Request(`http://localhost/api/v1/deployments/${id}/secrets`, { headers: authorized }),
       new Request("http://localhost/api/v1/edge/stats", { headers: authorized }),
       new Request("http://localhost/api/v1/notification-channels", { headers: authorized }),
-      new Request(`http://localhost/api/v1/resources/${id}/backup-policies`, { headers: authorized }),
-      new Request(`http://localhost/api/v1/backup-runs/${id}/restore`, {
-        method: "POST",
-        headers: { ...authorized, "content-type": "application/json" },
-        body: "{}",
-      }),
       new Request(`http://localhost/api/v1/domains/${id}/certificate`, { headers: authorized }),
     ];
     for (const request of requests)

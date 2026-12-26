@@ -57,6 +57,13 @@ interface LogFields {
   userId?: string;
   tokenId?: string;
   invitationId?: string;
+  /** Backups (lot AD): ids, sizes and counts, never a key, a password or a destination setting. */
+  policyId?: string;
+  runId?: string;
+  trigger?: string;
+  sizeBytes?: number;
+  removed?: number;
+  generated?: boolean;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.

@@ -8,14 +8,18 @@ import {
   LOCAL_SERVER_ID,
   LOCAL_SERVER_SLUG,
   type AgentClient,
+  type AgentRegistry,
   type Builder,
   type CertificateAuthority,
+  type DeploymentSpec,
   type DeploymentStore,
   type EdgeProvider,
   type ExternalDeploymentStore,
   type GitAppCredentials,
+  type PreviewSeeder,
   type RepositoryLink,
   type RuntimeAdapter,
+  type RuntimeContext,
   type SourceFetcher,
 } from "@neotamia/ntacorn-contracts";
 import {
@@ -79,6 +83,29 @@ export interface PlatformOptions {
   probeCertificates?: CertificateProbe | undefined;
   /** M3: the GitHub App. Without it, no App is ever configured and linked sources clone without a token. */
   git?: PlatformGitOptions | undefined;
+  /**
+   * M5 (lot AD): the backups of the pipeline, built on the platform's agents and bus: the `seed`
+   * step of previews and the backup before a production deployment. Absent: neither runs.
+   */
+  backups?: ((platform: { agents: AgentRegistry; bus: EventBus }) => PlatformBackups) | undefined;
+}
+
+/** What the pipeline takes from the backups (lot AD). */
+export interface PlatformBackups {
+  seeder: PreviewSeeder;
+  /** Runs before every apply; throws to fail the deployment before the runtime changes. */
+  beforeDeploy(spec: DeploymentSpec, ctx: RuntimeContext): Promise<void>;
+}
+
+/** The agent with the backups' hook before each deploy; every other call goes through unchanged. */
+function withBeforeDeploy(agent: AgentClient, backups: PlatformBackups): AgentClient {
+  const deploy: AgentClient["deploy"] = async (spec, ctx) => {
+    await backups.beforeDeploy(spec, ctx);
+    return agent.deploy(spec, ctx);
+  };
+  return new Proxy(agent, {
+    get: (target, property, receiver) => (property === "deploy" ? deploy : Reflect.get(target, property, receiver)),
+  });
 }
 
 /** What the GitHub integration reads from the database (M3). */
@@ -109,6 +136,8 @@ export interface Platform {
   /** GitHub provider, Deployments reporter and App setup (lot P, M3). */
   git: GitHubIntegration;
   pipeline: DeploymentPipeline;
+  /** M5 (lot AD): what `options.backups` built, absent without it. */
+  backups?: PlatformBackups | undefined;
 }
 
 /** Directory of an API without servers: everything is on the local server. */
@@ -208,17 +237,26 @@ export function bootstrap(options: PlatformOptions): Platform {
     apiUrl: options.git?.apiUrl,
     webUrl: options.git?.webUrl,
   });
+  // M5 (lot AD): previews are seeded and production deployments may back up first.
+  const backups = options.backups?.({ agents, bus });
+  const pipelineAgents: AgentRegistry = backups
+    ? {
+        forServer: serverId => withBeforeDeploy(agents.forServer(serverId), backups),
+        forEnvironment: async environmentId => withBeforeDeploy(await agents.forEnvironment(environmentId), backups),
+      }
+    : agents;
   const pipeline = createDeploymentPipeline({
     store: options.store,
     context: options.context,
-    agents,
+    agents: pipelineAgents,
     fetcher: fetchers.get("git"),
     // A linked repository clones with a short-lived installation token (spec M3 3).
     credentials: options.git ? createGitCredentialPort(git.provider, options.git.links) : undefined,
     workspace: options.workspace ?? createFileWorkspace(options.stateDir),
     bus,
     leaseMs: options.leaseMs,
+    ...(backups ? { seeder: backups.seeder } : {}),
   });
 
-  return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, git, pipeline };
+  return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, git, pipeline, backups };
 }

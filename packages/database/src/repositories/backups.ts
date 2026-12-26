@@ -47,7 +47,8 @@ export interface BackupPolicyRepository {
   listForResource(resourceId: string): Promise<BackupPolicy[]>;
   findById(policyId: string): Promise<BackupPolicy | null>;
   create(resourceId: string, input: CreateBackupPolicy & { nextRunAt?: Date | undefined }): Promise<BackupPolicy>;
-  update(policyId: string, input: UpdateBackupPolicy & { nextRunAt?: Date | undefined }): Promise<BackupPolicy>;
+  /** `nextRunAt: null` unschedules the policy (disabled). */
+  update(policyId: string, input: UpdateBackupPolicy & { nextRunAt?: Date | null | undefined }): Promise<BackupPolicy>;
   remove(policyId: string): Promise<void>;
   /** Enabled policies whose `nextRunAt` is past, oldest first. */
   due(now: Date, limit: number): Promise<BackupPolicy[]>;
