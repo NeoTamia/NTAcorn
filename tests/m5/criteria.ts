@@ -594,43 +594,51 @@ const forwardingCriterion: Criterion = {
 
 // --- 4. Notifications -----------------------------------------------------------------------------
 
+/** The Apprise and Pushover channels of criteria 4 and 7, created once. */
+async function ensureChannels(world: World): Promise<void> {
+  const existing = await world.acornJson<{ name: string }[]>("notify", "channel", "list");
+  if (existing.some(channel => channel.name === "apprise")) return;
+  const { ports, pushoverToken } = world.services;
+  const tokenFile = join(world.scratch, "pushover-token");
+  const userFile = join(world.scratch, "pushover-user");
+  await writeFile(tokenFile, pushoverToken, { mode: 0o600 });
+  await writeFile(userFile, PUSHOVER_USER, { mode: 0o600 });
+  await world.acorn(
+    "notify",
+    "channel",
+    "add",
+    "apprise",
+    "--kind",
+    "apprise",
+    "--url",
+    urlOf("apprise", ports),
+    "--key",
+    APPRISE_KEY
+  );
+  await world.acorn(
+    "notify",
+    "channel",
+    "add",
+    "pushover",
+    "--kind",
+    "pushover",
+    "--token-file",
+    tokenFile,
+    "--user-file",
+    userFile,
+    "--api-url",
+    urlOf("pushover", ports)
+  );
+}
+
 const notificationsCriterion: Criterion = {
   id: 4,
   title:
     "A failed deployment notifies the fake Apprise and the fake Pushover; 5 identical failures give one per channel",
   async run(world, evidence) {
     await setUpProject(world);
-    const { ports, pushoverToken } = world.services;
-    const tokenFile = join(world.scratch, "pushover-token");
-    const userFile = join(world.scratch, "pushover-user");
-    await writeFile(tokenFile, pushoverToken, { mode: 0o600 });
-    await writeFile(userFile, PUSHOVER_USER, { mode: 0o600 });
-    await world.acorn(
-      "notify",
-      "channel",
-      "add",
-      "apprise",
-      "--kind",
-      "apprise",
-      "--url",
-      urlOf("apprise", ports),
-      "--key",
-      APPRISE_KEY
-    );
-    await world.acorn(
-      "notify",
-      "channel",
-      "add",
-      "pushover",
-      "--kind",
-      "pushover",
-      "--token-file",
-      tokenFile,
-      "--user-file",
-      userFile,
-      "--api-url",
-      urlOf("pushover", ports)
-    );
+    const { ports } = world.services;
+    await ensureChannels(world);
     for (const channel of ["apprise", "pushover"])
       // oxlint-disable-next-line no-await-in-loop -- two rules
       await world.acorn(...scope, "notify", "rule", "add", "--channel", channel, "--event", "deployment.failed");
@@ -688,7 +696,7 @@ const notificationsCriterion: Criterion = {
 // --- 5. Volume backup to S3 and restore -----------------------------------------------------------
 
 /** The busybox of lot AD's volume source (BACKUP_SIDECAR_IMAGES), already in the host after a backup. */
-const BUSYBOX = "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028";
+export const BUSYBOX = "busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028";
 
 interface BackupRun {
   id: string;
@@ -871,6 +879,9 @@ const backupCriterion: Criterion = {
 };
 
 // --- 6. Preview database seeded from production ---------------------------------------------------
+
+/** The image of a postgres 18 database resource (POSTGRES_IMAGES of the contracts), pulled ahead. */
+export const POSTGRES_18 = "postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc";
 
 const SEEDED = "seeded";
 const seededScope = ["--project", SEEDED];
@@ -1274,11 +1285,24 @@ const certificateCriterion: Criterion = {
     evidence.push(
       `acorn domain list: ${host} tls ${probed.tls ?? "inherited"}, certificate ${probed.certificate.status}, expires ${probed.certificate.notAfter ?? "?"}`
     );
-    await world.page.goto(`/resources/${await resourceId(world, "secure")}`);
-    await world.page.waitForLoadState("networkidle");
-    await world.page.screenshot({ path: join(world.artifacts, "criterion-7-domain.png"), fullPage: true });
-    evidence.push("resource page with the domain and its certificate status (criterion-7-domain.png)");
+    const page = world.page;
+    await page.goto(`/resources/${await resourceId(world, "secure")}`);
+    await page.getByRole("tab", { name: "Domains" }).click();
+    const screenshot = join(world.artifacts, "criterion-7-domain.png");
+    try {
+      await page.getByRole("link", { name: host }).first().waitFor({ timeout: 60_000 });
+    } catch (error) {
+      await page.screenshot({ path: screenshot, fullPage: true });
+      const text = (await page.locator("main").innerText()).replaceAll(/\s+/g, " ").slice(0, 300);
+      throw new Error(`the Domains tab does not list ${host}: ${text}`, { cause: error });
+    }
+    const panel = (await page.locator("main").innerText()).replaceAll(/\s+/g, " ");
+    await page.screenshot({ path: screenshot, fullPage: true });
+    evidence.push(
+      `the resource's Domains tab lists ${host} (criterion-7-domain.png): "${panel.slice(panel.indexOf(host), panel.indexOf(host) + 120).trim()}"`
+    );
 
+    await ensureChannels(world);
     for (const channel of ["apprise", "pushover"])
       // oxlint-disable-next-line no-await-in-loop -- two rules
       await world.acorn(...scope, "notify", "rule", "add", "--channel", channel, "--event", "certificate.expiring");

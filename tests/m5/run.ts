@@ -38,7 +38,7 @@ import {
   type Run,
   type Verdict,
 } from "../poc/harness";
-import { CRITERIA, type World } from "./criteria";
+import { BUSYBOX, CRITERIA, POSTGRES_18, type World } from "./criteria";
 import { nonRegression } from "./non-regression";
 import { DEFAULT_PORTS, startServices, urlOf, type Ports, type Services } from "./services";
 
@@ -177,6 +177,34 @@ async function loadImages(references: string[]): Promise<void> {
   ]).catch(error => {
     throw new Error(`loading ${references.join(" ")} into the host: ${String(error)}`);
   });
+}
+
+/**
+ * Pulls, in the host, every public image the run needs (the instance's PostgreSQL and Redis, the
+ * registry, lot AD's busybox, a postgres 18 database, the app's base image), each up to four times:
+ * a reset connection to Docker Hub then never fails install.sh or a criterion. A reference that
+ * drifts from the code only loses its head start.
+ */
+async function prePull(): Promise<void> {
+  const compose = await Bun.file(join(ROOT, "compose.production.yaml")).text();
+  const pinned = [...compose.matchAll(/^\s+image: (\S+@sha256:[0-9a-f]{64})$/gm)]
+    .map(match => match[1] ?? "")
+    // The optional apprise-api service (profile notifications) is not started.
+    .filter(reference => reference && !reference.startsWith("caronc/"));
+  const base = /^FROM (\S+)/m.exec(await Bun.file(join(ROOT, "tests/m5/app/Dockerfile")).text())?.[1];
+  const references = [...pinned, REGISTRY_IMAGE, BUSYBOX, POSTGRES_18, ...(base ? [base] : [])];
+  for (const reference of references) {
+    let pulled: Run | undefined;
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      // One pull after the other, retried after a pause.
+      // oxlint-disable-next-line no-await-in-loop
+      pulled = await inHost(["docker", "pull", "--quiet", reference]);
+      if (pulled.code === 0) break;
+      // oxlint-disable-next-line no-await-in-loop
+      await Bun.sleep(5000 * attempt);
+    }
+    check(pulled?.code === 0, `the host could not pull ${reference}: ${pulled?.stderr.trim().slice(-300)}`);
+  }
 }
 
 /** Pushes the app image to a registry in the host, where image resources pull it from. */
@@ -352,6 +380,8 @@ async function startWorld(): Promise<World> {
   hostStarted = true;
   await must(dc("up", "-d", "--wait", "--wait-timeout", "180"), { env: composeEnv });
   await loadImages([image("api"), image("web"), image("caddy"), APP_IMAGE]);
+  console.info("Pulling the public images in the host");
+  await prePull();
   await publishApp();
   const gateway = await gatewayOf();
   console.info(`Gateway of ${PROJECT}: ${gateway}`);
