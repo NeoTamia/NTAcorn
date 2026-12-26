@@ -8,6 +8,8 @@ export interface ComposeFile {
   networks: Record<string, { external: true; name: string }>;
   /** Always external: volumes are created by the runtime and survive redeployments. */
   volumes?: Record<string, { external: true; name: string }>;
+  /** M5-A: the files of the deployment's tmpfs, by secret key (Compose without Swarm takes `file:` only). */
+  secrets?: Record<string, { file: string }>;
 }
 
 export interface ComposeService {
@@ -18,6 +20,8 @@ export interface ComposeService {
   expose?: string[];
   networks: Record<string, { aliases?: string[] }>;
   volumes?: { type: "volume"; source: string; target: string }[];
+  /** M5-A: secret files, bind-mounted read-only at `target`. */
+  secrets?: { source: string; target: string }[];
   healthcheck?: {
     test: string[];
     interval?: string;

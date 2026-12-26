@@ -87,14 +87,14 @@ describe("apply", () => {
     expect(compose.files).toHaveLength(0);
   });
 
-  test("refuses a spec of another instance and secrets", async () => {
+  test("refuses a spec of another instance, and secrets it was not given", async () => {
     const { ctx } = recordingContext();
     expect(await codeOf(runtime.apply(whoamiSpec({ ids: { ...ids, instanceId: Bun.randomUUIDv7() } }), ctx))).toBe(
       "VALIDATION_ERROR"
     );
     const spec = whoamiSpec({ ids });
     spec.services[0]?.env.push({ name: "TOKEN", secretRef: { provider: "vault", key: "token" } });
-    expect(await codeOf(runtime.apply(spec, ctx))).toBe("UNSUPPORTED");
+    expect(await codeOf(runtime.apply(spec, ctx))).toBe("SECRET_NOT_FOUND");
   });
 
   test("refuses a volume or a Compose project it does not manage (I13)", async () => {

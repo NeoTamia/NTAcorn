@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createComposeEmitter, serializeCompose } from "@/index";
-import { BCRYPT_HASH, CASES } from "./cases";
+import { BCRYPT_HASH, CASE_SECRETS, CASES } from "./cases";
 import { FIXTURES, fixtureEdge } from "./support";
 
 // `docker compose config` validates a file against the Compose Specification on the client side: it
@@ -38,7 +38,9 @@ describe.skipIf(!hasCompose)("docker compose config", () => {
 
   for (const [name, spec] of Object.entries(CASES)) {
     test(`accepts ${name}`, async () => {
-      const result = await composeConfig(serializeCompose(emitter.emit(spec(), { edge: fixtureEdge() })));
+      const result = await composeConfig(
+        serializeCompose(emitter.emit(spec(), { edge: fixtureEdge(), secrets: CASE_SECRETS[name] }))
+      );
       expect(result.stderr).toBe("");
       expect(result.exitCode).toBe(0);
     });

@@ -23,6 +23,7 @@ import { errorFields, log as defaultLog, type Logger } from "./logger";
 import { createOperationManager } from "./operations";
 import { createOperationRunner } from "./operations/runner";
 import { createAgentLogs, type AgentLogsSettings } from "./logs";
+import { createAgentSecrets } from "./secrets";
 import { createAgentService } from "./service";
 import { createDockerTerminals, createTerminalSessions } from "./terminal";
 
@@ -77,6 +78,7 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
   const { serverId, instanceId } = identity.state;
 
   const edge = createCaddyEdge({ containerName: env.edgeContainer });
+  const secrets = await createAgentSecrets(env.secretsDir, log);
   // M5-E (lot AB): what the runtime applies is captured into the node's file logs.
   const logs = createAgentLogs({
     stateDir: env.stateDir,
@@ -89,6 +91,8 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
         instanceId,
         serverId,
         stateDir: env.stateDir,
+        secretFiles: secrets.files,
+        redactor: secrets.redactor,
       }),
     settings: options.logs,
     edgeContainer: env.edgeContainer,

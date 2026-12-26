@@ -24,6 +24,7 @@ import {
   type DeploymentContextPort,
   type DeploymentPipeline,
   type EventBus,
+  type PipelineSecrets,
   type Registry,
   type WorkspacePort,
 } from "@neotamia/ntacorn-core";
@@ -32,6 +33,8 @@ import { createManualCertificateInstaller } from "@neotamia/ntacorn-edge-caddy/c
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
 import type { NodeLogs } from "@neotamia/ntacorn-logs";
+import { createRedactor } from "@neotamia/ntacorn-secrets/redact";
+import { createSecretFileStore } from "@neotamia/ntacorn-secrets/tmpfs";
 import { createOpensslCertificateAuthority, mtlsFetch } from "@neotamia/ntacorn-transport-mtls";
 import { createLocalAgent, type CertificateProbe } from "./agent/local";
 import { createAgentRegistry, type AgentDirectory, type RemoteAgentFactory, type ServerAgents } from "./agent/registry";
@@ -85,6 +88,13 @@ export interface PlatformOptions {
   /** M5 (lot AB): file logs, forwarders and edge statistics of the local node. Default: no forwarder, no statistics. */
   observability?: ObservabilitySettings | undefined;
   log?: Logger | undefined;
+  /**
+   * M5 (lot AA): the secret providers and the frozen snapshots of the `secrets` step. Without it
+   * the step is skipped and a spec with secrets is refused by the runtime.
+   */
+  secrets?: PipelineSecrets | undefined;
+  /** ACORN_SECRETS_DIR: the local server's tmpfs of secret files (M5-A). Default /run/acorn/secrets. */
+  secretsDir?: string | undefined;
 }
 
 /** What the GitHub integration reads from the database (M3). */
@@ -158,6 +168,9 @@ export function bootstrap(options: PlatformOptions): Platform {
       // I25: the local reconcile and removals only touch the local server's objects, so a remote
       // agent running on the same daemon is left alone.
       serverId: LOCAL_SERVER_ID,
+      // M5-A and M5-D: the LocalAgent writes secret files to this host's tmpfs, like an agent.
+      secretFiles: createSecretFileStore({ root: options.secretsDir }),
+      redactor: createRedactor,
     }),
     edgeContainer: edges.get("caddy").containerName,
     dockerSocket: options.dockerSocket,
@@ -233,6 +246,8 @@ export function bootstrap(options: PlatformOptions): Platform {
     workspace: options.workspace ?? createFileWorkspace(options.stateDir),
     bus,
     leaseMs: options.leaseMs,
+    // M5 (lot AA): resolves the secrets at apply time and freezes them with the revision (M5-B).
+    secrets: options.secrets,
   });
 
   return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, git, pipeline, logs };

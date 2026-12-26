@@ -44,6 +44,9 @@ services:
     volumes:
       - ${ACORN_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock
       - acorn-agent-state:/var/lib/acorn
+      # Deployment secret files (M5-A): same path on the node and here. Create it first, owned by
+      # uid 1000 (bun), mode 0700; see docs/multi-node.md.
+      - /run/acorn/secrets:/run/acorn/secrets
     secrets:
       - acorn_join_token
     ports:

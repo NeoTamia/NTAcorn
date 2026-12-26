@@ -411,7 +411,21 @@ write_secret() {
   info "created secret $name"
 }
 
+# Deployment secret files (M5-A) live on a tmpfs the API writes and the Docker engine bind-mounts
+# into the services, so the path is the same on the host and in the API container. /run is wiped at
+# boot: a tmpfiles.d entry recreates the directory when systemd is there.
+DEPLOYMENT_SECRETS_DIR=/run/acorn/secrets
+ensure_deployment_secrets_dir() {
+  if [ "$(id -u)" = 0 ] && [ -d /etc/tmpfiles.d ]; then
+    printf 'd %s 0700 %s %s -\n' "$DEPLOYMENT_SECRETS_DIR" "$APP_UID" "$APP_GID" >/etc/tmpfiles.d/acorn.conf
+  fi
+  (umask 077 && mkdir -p "$DEPLOYMENT_SECRETS_DIR")
+  chmod 700 "$DEPLOYMENT_SECRETS_DIR"
+  if [ "$(id -u)" = 0 ]; then chown "$APP_UID:$APP_GID" "$DEPLOYMENT_SECRETS_DIR"; fi
+}
+
 ensure_secrets() {
+  ensure_deployment_secrets_dir
   log "Secrets in $ACORN_SECRETS_DIR"
   (umask 077 && mkdir -p "$ACORN_SECRETS_DIR")
   chmod 700 "$ACORN_SECRETS_DIR"

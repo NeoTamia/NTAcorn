@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   AcornError,
+  deliveredSecretResolver,
   type AgentBuildRequest,
   type Artifact,
   type Builder,
@@ -97,10 +98,13 @@ export function createOperationRunner(dependencies: OperationRunnerDependencies)
       case "deploy": {
         const spec = body.deploy?.spec;
         if (!spec) throw new AcornError("VALIDATION_ERROR", "A deploy operation requires its deploy payload");
-        const applied = await runtime.apply(spec, ctx);
+        // M5-A: the delivered values, in memory, answer the runtime's resolver for this spec only.
+        const secrets = body.deploy?.secrets;
+        const runtimeCtx = secrets?.length ? { ...ctx, resolveSecret: deliveredSecretResolver(spec, secrets) } : ctx;
+        const applied = await runtime.apply(spec, runtimeCtx);
         // Between both, so that the deployment shows `verifying` during health checks (apps/api).
         ctx.emit({ type: "step", message: "Verifying health", data: { step: "verify" } });
-        const verified = await runtime.verify(spec, ctx);
+        const verified = await runtime.verify(spec, runtimeCtx);
         return { ...applied, ...verified };
       }
       case "build": {

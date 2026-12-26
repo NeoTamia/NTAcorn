@@ -137,7 +137,11 @@
               class="flex h-9 items-center gap-2 rounded-lg border border-dashed border-slate-300 px-3 text-xs text-slate-600"
             >
               <Lock aria-hidden="true" class="size-3.5 shrink-0" />
-              <span class="flex-1 truncate">Stored secret, kept as is</span>
+              <span class="flex-1 truncate">{{
+                draft.secretRef
+                  ? `From provider ${draft.secretRef.provider}: ${draft.secretRef.key}`
+                  : "Stored secret, kept as is"
+              }}</span>
               <button
                 :id="`variable-value-${draft.id}`"
                 type="button"
@@ -184,6 +188,19 @@
           >
             <Trash2 />
           </UiButton>
+          <div v-if="draft.isSecret" class="md:col-span-4 md:col-start-2 md:max-w-md">
+            <label :for="`variable-mount-${draft.id}`" class="mb-1 block text-xs text-slate-500"
+              >File path (optional): mounted as a read-only file instead of an environment variable</label
+            >
+            <UiInput
+              :id="`variable-mount-${draft.id}`"
+              v-model="draft.mountPath"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="/run/secrets/name"
+              class="h-8 font-mono text-xs"
+            />
+          </div>
           <p
             v-if="tried && problems.has(draft.id)"
             :id="`variable-problem-${draft.id}`"
@@ -236,7 +253,8 @@
           <span v-if="variable.isSecret" class="inline-flex items-center gap-1.5 text-xs text-slate-500">
             <Lock aria-hidden="true" class="size-3.5" />
             <span aria-hidden="true" class="font-mono tracking-widest">••••••••</span>
-            Secret, never shown
+            {{ variable.secretRef ? `From provider: ${variable.secretRef.key}` : "Secret, never shown" }}
+            <span v-if="variable.mountPath" class="font-mono">file {{ variable.mountPath }}</span>
           </span>
           <span v-else class="font-mono text-[0.8125rem] break-all text-slate-700">{{ variable.value }}</span>
           <span class="text-xs text-slate-500"><AppTime :value="variable.updatedAt" /></span>

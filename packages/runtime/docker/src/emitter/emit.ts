@@ -6,6 +6,7 @@ import {
   validateDeploymentSpec,
   type DeploymentSpec,
   type EdgeLabeler,
+  type EmittedSecrets,
   type ErrorCode,
   type HealthCheckSpec,
   type Issue,
@@ -15,9 +16,11 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import type { ComposeFile, ComposeService } from "./types";
 
-// DeploymentSpec to Compose (NTA-47, NTA-58, NTA-80). Pure: the same spec and labeler always give
-// the same file. Networks and volumes are external (the runtime owns them) and no port is ever
-// published on the host (I11).
+// DeploymentSpec to Compose (NTA-47, NTA-58, NTA-80). Pure: the same spec, labeler and secrets always
+// give the same file. Networks and volumes are external (the runtime owns them) and no port is ever
+// published on the host (I11). Secrets (M5-A) come resolved from the runtime: an `env` target goes
+// into the service environment (the file reaches Compose on stdin only), a `file` target is a
+// top-level `secrets: { <key>: { file } }` on the deployment's tmpfs, mounted at its path.
 
 /** Prefix of the images built locally by the dockerfile builder (naming.ts `builtImageTag`). */
 const LOCAL_IMAGE_PREFIX = "acorn.local/";
@@ -52,18 +55,43 @@ function imageOf(service: ServiceSpec): string {
   return `${ref}@${digest}`;
 }
 
-function environmentOf(service: ServiceSpec): Record<string, string> {
+function unresolved(service: ServiceSpec, key: string): never {
+  // The key is a variable name, never a value nor a reference.
+  return fail("SECRET_NOT_FOUND", `Secret ${key} of ${service.key} was not resolved`, {
+    service: service.key,
+    secret: key,
+  });
+}
+
+function environmentOf(
+  spec: DeploymentSpec,
+  service: ServiceSpec,
+  secrets: EmittedSecrets | undefined
+): Record<string, string> {
   const environment: Record<string, string> = {};
   for (const entry of service.env) {
-    // Secrets are resolved at apply time from M5 on; never write them, not even their reference.
-    if ("secretRef" in entry)
-      fail("UNSUPPORTED", `Secret variables are not supported yet (${entry.name})`, {
-        service: service.key,
-        variable: entry.name,
-      });
-    environment[entry.name] = entry.value;
+    // M1 specs carry env secrets in the service env, keyed by the variable name (secretRefsOf).
+    if ("secretRef" in entry) {
+      const value = secrets?.values[entry.name];
+      environment[entry.name] = value ?? unresolved(service, entry.name);
+    } else environment[entry.name] = entry.value;
+  }
+  for (const key of service.secrets) {
+    const mount = spec.secrets.find(secret => secret.key === key);
+    if (mount?.target.kind !== "env") continue;
+    environment[mount.target.name] = secrets?.values[key] ?? unresolved(service, key);
   }
   return environment;
+}
+
+/** The `file` secrets of a service, mounted from the deployment's tmpfs. */
+function secretFilesOf(spec: DeploymentSpec, service: ServiceSpec, secrets: EmittedSecrets | undefined) {
+  return service.secrets.flatMap(key => {
+    const mount = spec.secrets.find(secret => secret.key === key);
+    if (mount?.target.kind !== "file") return [];
+    if (secrets?.files[key] === undefined) unresolved(service, key);
+    return [{ source: key, target: mount.target.path }];
+  });
 }
 
 /** Internal ports only, deduplicated and in numeric order. */
@@ -116,10 +144,14 @@ function labelsOf(spec: DeploymentSpec, service: ServiceSpec, edge: EdgeLabeler)
   return { ...result.value, ...service.labels };
 }
 
-function serviceOf(spec: DeploymentSpec, service: ServiceSpec, edge: EdgeLabeler): ComposeService {
-  if (service.secrets.length > 0)
-    fail("UNSUPPORTED", `Secret mounts are not supported yet (${service.key})`, { service: service.key });
-  const environment = environmentOf(service);
+function serviceOf(
+  spec: DeploymentSpec,
+  service: ServiceSpec,
+  edge: EdgeLabeler,
+  secrets: EmittedSecrets | undefined
+): ComposeService {
+  const environment = environmentOf(spec, service, secrets);
+  const secretFiles = secretFilesOf(spec, service, secrets);
   const expose = exposeOf(service);
   const healthcheck = healthcheckOf(service.healthCheck);
   const deploy = deployOf(service.limits);
@@ -140,6 +172,7 @@ function serviceOf(spec: DeploymentSpec, service: ServiceSpec, edge: EdgeLabeler
           })),
         }
       : {}),
+    ...(secretFiles.length > 0 ? { secrets: secretFiles } : {}),
     ...(healthcheck ? { healthcheck } : {}),
     ...(deploy ? { deploy } : {}),
     restart: service.restart,
@@ -148,17 +181,25 @@ function serviceOf(spec: DeploymentSpec, service: ServiceSpec, edge: EdgeLabeler
 }
 
 /** Builds the Compose file of a deployment. Throws an AcornError on an invalid or unsupported spec. */
-export function emitCompose(spec: DeploymentSpec, options: { edge: EdgeLabeler }): ComposeFile {
+export function emitCompose(
+  spec: DeploymentSpec,
+  options: { edge: EdgeLabeler; secrets?: EmittedSecrets | undefined }
+): ComposeFile {
   const issues = validateDeploymentSpec(spec);
   if (issues.length > 0)
     fail(issueCode(issues, "VALIDATION_ERROR"), "Invalid deployment spec", {
       issues: issues.length,
       path: issues[0]?.path ?? "",
     });
-  if (spec.secrets.length > 0) fail("UNSUPPORTED", "Secret mounts are not supported yet");
+  const files = spec.secrets.flatMap(secret => {
+    const file = options.secrets?.files[secret.key];
+    return secret.target.kind === "file" && file !== undefined ? [[secret.key, { file }] as const] : [];
+  });
   return {
     name: spec.runtimeProject,
-    services: Object.fromEntries(spec.services.map(service => [service.key, serviceOf(spec, service, options.edge)])),
+    services: Object.fromEntries(
+      spec.services.map(service => [service.key, serviceOf(spec, service, options.edge, options.secrets)])
+    ),
     networks: Object.fromEntries(
       spec.networks.map(network => [network.key, { external: true as const, name: network.name }])
     ),
@@ -169,5 +210,6 @@ export function emitCompose(spec: DeploymentSpec, options: { edge: EdgeLabeler }
           ),
         }
       : {}),
+    ...(files.length > 0 ? { secrets: Object.fromEntries(files) } : {}),
   };
 }

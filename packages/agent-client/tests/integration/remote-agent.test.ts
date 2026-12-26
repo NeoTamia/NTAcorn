@@ -69,6 +69,23 @@ describe("RemoteAgent operations over mTLS", () => {
     fetch.close();
   });
 
+  test("sends the frozen secrets of the spec in the operation, by key (M5-A)", async () => {
+    agent.controls.onStart = operation => agent.push(operation, { type: "result", result: DEPLOY_RESULT });
+    const spec = deploymentSpec();
+    spec.secrets = [
+      { key: "API_KEY", secretRef: { provider: "vault-1", key: "api" }, target: { kind: "file", path: "/etc/api" } },
+    ];
+    spec.services[0]!.secrets = ["API_KEY"];
+    const { client, fetch } = remote();
+    const { ctx } = context();
+    await client.deploy(spec, { ...ctx, resolveSecret: { resolve: async () => "frozen-api-key" } });
+    expect(agent.calls.starts[0]?.deploy?.secrets).toEqual([{ key: "API_KEY", value: "frozen-api-key" }]);
+    // Without secrets in the spec, the operation carries none.
+    await client.deploy(deploymentSpec(), ctx);
+    expect(agent.calls.starts[1]?.deploy).not.toHaveProperty("secrets");
+    fetch.close();
+  });
+
   test("resumes the event stream with after=<seq> after a forced cut", async () => {
     agent.controls.cutNextAfter = 2;
     agent.controls.onStart = operation => {

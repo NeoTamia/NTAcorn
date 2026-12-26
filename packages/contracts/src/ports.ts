@@ -258,9 +258,19 @@ export interface EdgeProvider extends EdgeLabeler {
 }
 
 /** Generation separated from execution (NTA-55). Compose today, Swarm and Kubernetes later. */
+/**
+ * What an emitter needs of a deployment's secrets (M5-A), by `SecretMountSpec.key`: the values of the
+ * `env` targets, which go into the service environment, and the node path of the `file` ones.
+ */
+export interface EmittedSecrets {
+  values: Readonly<Record<string, string>>;
+  files: Readonly<Record<string, string>>;
+}
+
 export interface ConfigEmitter<Output> {
   readonly format: "compose" | "swarm" | "kubernetes";
-  emit(spec: DeploymentSpec, options: { edge: EdgeLabeler }): Output;
+  /** Without `secrets`, a spec with secrets is refused. */
+  emit(spec: DeploymentSpec, options: { edge: EdgeLabeler; secrets?: EmittedSecrets | undefined }): Output;
 }
 
 export interface LogSink {

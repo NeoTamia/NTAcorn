@@ -1,0 +1,90 @@
+import { describe, expect, test } from "bun:test";
+import type { ConfigVariable } from "@neotamia/ntacorn-contracts";
+import { createBuiltinProvider } from "@/secrets/builtin";
+import { createSecretProviderRegistry, endpointOf } from "@/secrets/registry";
+
+// The builtin provider and the registry of lot AA, on stub repositories.
+
+const ENV = "0194d2f0-0000-7000-8000-0000000000e1";
+const OTHER_ENV = "0194d2f0-0000-7000-8000-0000000000e2";
+const RESOURCE = "0194d2f0-0000-7000-8000-0000000000a1";
+const OTHER_RESOURCE = "0194d2f0-0000-7000-8000-0000000000a2";
+
+const stored: ConfigVariable[] = [
+  { key: "GREETING", value: "stored-greeting", isSecret: true, level: "environment" },
+  { key: "TOKEN", value: "stored-token", isSecret: true, level: "resource" },
+  { key: "PLAIN", value: "plain-value", isSecret: false, level: "environment" },
+];
+
+const repositories = {
+  variables: { resolve: async () => stored },
+  environments: { findById: async () => ({ kind: "permanent" }) },
+  resources: {
+    findById: async (id: string) => (id === RESOURCE ? { environmentId: ENV } : { environmentId: OTHER_ENV }),
+  },
+  secretProviders: { findById: async () => null },
+} as never;
+
+const ref = (key: string) => ({ provider: "acorn", key });
+
+describe("builtin provider (M5-C)", () => {
+  const builtin = createBuiltinProvider(repositories, true);
+
+  test("resolves the deployment's own secret variables, from its context first (NTA-44)", async () => {
+    const fromStore = await builtin.resolve([ref(`environment/${ENV}/GREETING`), ref(`resource/${RESOURCE}/TOKEN`)], {
+      environmentId: ENV,
+      resourceId: RESOURCE,
+    });
+    expect(fromStore.map(secret => secret.value)).toEqual(["stored-greeting", "stored-token"]);
+    const fromContext = await builtin.resolve([ref(`environment/${ENV}/GREETING`)], {
+      environmentId: ENV,
+      resourceId: RESOURCE,
+      variables: [{ key: "GREETING", value: "context-greeting", isSecret: true, level: "environment" }],
+    });
+    expect(fromContext[0]?.value).toBe("context-greeting");
+  });
+
+  test("refuses another environment's or resource's variable, a clear variable and a malformed key", async () => {
+    const ctx = { environmentId: ENV, resourceId: RESOURCE };
+    for (const key of [
+      `environment/${OTHER_ENV}/GREETING`,
+      `resource/${OTHER_RESOURCE}/TOKEN`,
+      `environment/${ENV}/PLAIN`,
+      "../GREETING",
+    ])
+      await expect(builtin.resolve([ref(key)], ctx)).rejects.toMatchObject({ code: "SECRET_NOT_FOUND" });
+    // Without the resource in the context, the resource's environment decides.
+    await expect(
+      builtin.resolve([ref(`resource/${OTHER_RESOURCE}/TOKEN`)], { environmentId: ENV })
+    ).rejects.toMatchObject({
+      code: "SECRET_NOT_FOUND",
+    });
+  });
+
+  test("test() needs the instance key", async () => {
+    expect((await builtin.test()).ok).toBe(true);
+    expect((await createBuiltinProvider(repositories, false).test()).ok).toBe(false);
+  });
+});
+
+describe("secret provider registry", () => {
+  const registry = createSecretProviderRegistry({ repositories });
+
+  test("gives the builtin provider for `acorn` and refuses an unknown provider", async () => {
+    expect((await registry.forRef(ref("x"), { environmentId: ENV })).kind).toBe("builtin");
+    await expect(registry.forRef({ provider: "not-an-id", key: "x" }, { environmentId: ENV })).rejects.toMatchObject({
+      code: "SECRET_PROVIDER_UNAVAILABLE",
+    });
+    await expect(registry.forRef({ provider: RESOURCE, key: "x" }, { environmentId: ENV })).rejects.toMatchObject({
+      code: "SECRET_PROVIDER_UNAVAILABLE",
+    });
+  });
+
+  test("shows the endpoint of the settings, never a credential", () => {
+    expect(endpointOf({ kind: "doppler", token: "dp.st.x" })).toBe("https://api.doppler.com");
+    expect(endpointOf({ kind: "vault", address: "https://vault.test", auth: { method: "token", token: "t" } })).toBe(
+      "https://vault.test"
+    );
+    expect(endpointOf({ kind: "builtin" })).toBeUndefined();
+  });
+});

@@ -98,6 +98,7 @@ services:
       ACORN_EDGE_CONTAINER: acorn-caddy
       ACORN_DEPLOY_CONCURRENCY: ${ACORN_DEPLOY_CONCURRENCY:-2}
       ACORN_STATE_DIR: /var/lib/acorn
+      ACORN_SECRETS_DIR: /run/acorn/secrets
       # Multi-node (M2, docs/multi-node.md). The instance CA signs the agents: it lives on the state
       # volume and must be kept with the database. Agents join through ACORN_PUBLIC_URL, the API's
       # public URL behind acorn-caddy, and the API then calls them over mTLS.
@@ -127,6 +128,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - acorn-state:/var/lib/acorn
+      # Deployment secret files (M5-A): same path on the host and here, created by install.sh.
+      - /run/acorn/secrets:/run/acorn/secrets
     labels:
       # Routed by acorn-caddy over acorn-platform, like any exposed resource.
       caddy: ${ACORN_API_HOST:?set ACORN_API_HOST}

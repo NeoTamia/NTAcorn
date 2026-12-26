@@ -1,3 +1,4 @@
+import { SECRETS_TMPFS_ROOT } from "@neotamia/ntacorn-contracts";
 import { projectConfigEngine } from "@neotamia/ntacorn-core";
 import {
   createDatabase,
@@ -7,6 +8,7 @@ import {
   runMigrations,
 } from "@neotamia/ntacorn-database";
 import { createMemoryBurstGuard, createMemoryNotificationQueue } from "@neotamia/ntacorn-notify";
+import { isTmpfs } from "@neotamia/ntacorn-secrets/tmpfs";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { reconcileAtStart } from "./agent/reconcile";
@@ -31,6 +33,7 @@ import { createRedisNotificationTransport } from "./notifications/queue";
 import { createNotificationWorker, type NotificationWorker } from "./notifications/worker";
 import { createLocalCancellationChannel, createRedisCancellationChannel } from "./worker/cancellation";
 import { createRedisDeploymentQueue } from "./worker/redis-queue";
+import { createSecretProviderRegistry } from "./secrets/registry";
 import { createDeploymentWorker, type DeploymentWorker } from "./worker/worker";
 
 export type { App } from "./app";
@@ -45,6 +48,8 @@ if (authSettings.adminTokenDisabled) log("info", "auth.admin_token_disabled");
 if (!authSettings.secret) log("warn", "auth.sign_in_disabled");
 if (!authSettings.smtp) log("warn", "auth.no_smtp");
 if (!env.secretKey) log("warn", "secrets.no_instance_key");
+// M5-A: secret files belong on a tmpfs; a disk keeps them after the deployment is gone.
+if (!(await isTmpfs(env.secretsDir ?? SECRETS_TMPFS_ROOT))) log("warn", "secrets.not_tmpfs");
 
 try {
   log("info", "migrations.started");
@@ -82,6 +87,12 @@ const platform = bootstrap({
     apiUrl: env.githubApiUrl,
     webUrl: env.githubWebUrl,
   },
+  // M5 (lot AA): providers of the `secrets` step and the frozen snapshots (M5-B).
+  secrets: {
+    providers: createSecretProviderRegistry({ repositories, hasInstanceKey: env.secretKey !== undefined }),
+    snapshots: repositories.deploymentSecrets,
+  },
+  secretsDir: env.secretsDir,
   observability,
   log,
 });
