@@ -75,6 +75,7 @@ import { principalPlugin } from "../auth/principal";
 import { authRoutes } from "../auth/routes";
 import type { ControlPlane } from "../control-plane";
 import type { ProblemOf } from "../problem";
+import { terminalRoutes } from "../terminal/routes";
 import { responses } from "./responses";
 import { tokenRoutes } from "./tokens";
 import { userRoutes } from "./users";
@@ -138,6 +139,9 @@ export function v1Routes({
       // M4 (lot U): Better Auth under /auth/*, the login and bootstrap pages, the invitation preview
       // and the CLI side of the device flow, each authenticated by its own token.
       .use(authRoutes({ auth }))
+      // M4-E (lot X): the terminal session (authenticated and authorized in its handler) and its
+      // WebSocket (authenticated by the session token of its first frame), before the 401 guard.
+      .use(terminalRoutes({ authenticator, terminal: controlPlane.terminal }))
 
       .use(principalPlugin(authenticator))
       .onBeforeHandle(({ principal, request }) =>

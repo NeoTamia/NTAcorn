@@ -18,6 +18,7 @@ import type { ServerAgents } from "../agent/registry";
 import type { GitAppSetup } from "../git/github";
 import type { GitEventQueue } from "../git/queue";
 import type { ManifestStateStore } from "../git/states";
+import type { TerminalOptions } from "../terminal/service";
 import type { Logger } from "../logger";
 import type { CancellationChannel } from "../worker/cancellation";
 import type { ContextLoader } from "./context";
@@ -49,6 +50,8 @@ export interface ControlPlaneDependencies {
   deletionPollMs?: number | undefined;
   /** M3: the Git provider and the webhook queue. Absent: the Git routes answer GIT_APP_NOT_CONFIGURED. */
   git?: GitDependencies | undefined;
+  /** M4-E: the browser terminal (idle timeout, authorizer, audit log). Defaults of terminal/service.ts. */
+  terminal?: TerminalOptions | undefined;
 }
 
 /** What the Git integration needs (spec M3 4, 5). */
