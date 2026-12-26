@@ -5,6 +5,7 @@ import { ArtifactSchema } from "./domain";
 import type { CertificateStatus } from "./edge";
 import { ErrorCodeSchema } from "./errors";
 import { PaasBuildSchema } from "./paas";
+import { DeliveredSecretSchema } from "./secrets";
 import {
   ApplyResultSchema,
   DesiredRuntimeStateSchema,
@@ -37,6 +38,10 @@ export const AGENT_PATHS = {
   certificateProbe: "/v1/certificates/probe",
   certificateCsr: "/v1/certificate/csr",
   certificate: "/v1/certificate",
+  // M5: file logs of a deployment (M5-E), edge statistics (M5-G), manual certificates (M5-L).
+  deploymentLogs: "/v1/deployments/:deploymentId/logs",
+  edgeStats: "/v1/edge/stats",
+  edgeCertificate: "/v1/edge/certificates/:certificateId",
 } as const;
 /** On the control plane, without the admin token: the join token authenticates the call. */
 export const AGENT_JOIN_PATH = "/api/v1/agents/join";
@@ -105,7 +110,19 @@ export const StartOperationBodySchema = Type.Object(
     kind: OperationKindSchema,
     /** `<deploymentId>:<kind>` for deployments: the same key returns the existing operation. */
     idempotencyKey: Type.String({ minLength: 1, maxLength: 200 }),
-    deploy: Type.Optional(Type.Object({ spec: DeploymentSpecSchema }, strict)),
+    deploy: Type.Optional(
+      Type.Object(
+        {
+          spec: DeploymentSpecSchema,
+          /**
+           * M5-A: the resolved values of `spec.secrets`, by key, kept in memory by the agent and
+           * written only to the deployment's tmpfs. Never journaled nor logged.
+           */
+          secrets: Type.Optional(Type.Array(DeliveredSecretSchema, { maxItems: 500 })),
+        },
+        strict
+      )
+    ),
     build: Type.Optional(AgentBuildRequestSchema),
     reconcile: Type.Optional(Type.Object({ desired: DesiredRuntimeStateSchema }, strict)),
   },

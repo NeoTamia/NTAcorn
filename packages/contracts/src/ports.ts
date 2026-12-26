@@ -17,6 +17,8 @@ import type { EdgeRouteSpec, ResolvedTlsContext } from "./edge";
 import type { CertificateCsrResponse, CertificateProbeResult, InstalledCertificate } from "./agent";
 import type { PaasBuild } from "./paas";
 import type { TerminalChannel, TerminalOpenOptions } from "./terminal";
+import type { AgentManualCertificateBody } from "./certificates";
+import type { DeploymentLogPage, EdgeStatsMinute, LogRange, LogStream } from "./observability";
 import {
   OrganizationRoleSchema,
   PrincipalProjectRoleSchema,
@@ -205,7 +207,10 @@ export interface RuntimeContext {
   signal: AbortSignal;
   /** Progress, stored as deployment_events. */
   emit(event: RuntimeEvent): void;
-  /** Absent in M1. */
+  /**
+   * M5: the frozen values of the deployment's secrets (step `secrets` of the pipeline, M5-B). A
+   * RemoteAgent sends them in the deploy operation (`deploy.secrets`). Absent without secrets.
+   */
   resolveSecret?: SecretResolver | undefined;
 }
 
@@ -340,6 +345,19 @@ export interface AgentClient {
    * on an agent that cannot open one; the API then refuses the terminal.
    */
   openTerminal?(ref: RuntimeResourceRef, options: TerminalOpenOptions): Promise<TerminalChannel>;
+  // M5: optional, so that agents without them keep the port. The control plane answers
+  // NOT_IMPLEMENTED (or UNSUPPORTED) when the agent of a server has none.
+  /** File logs of a deployment (M5-E): one page of one stream (`GET /v1/deployments/:id/logs`). */
+  readDeploymentLogs?(
+    ref: RuntimeResourceRef & { deploymentId: string },
+    stream: LogStream,
+    range: LogRange
+  ): Promise<DeploymentLogPage>;
+  /** Per-minute statistics of the node's edge since `since` (M5-G, `GET /v1/edge/stats`). */
+  edgeStats?(since?: string): Promise<EdgeStatsMinute[]>;
+  /** Writes a manual certificate where the edge reads it (M5-L, `PUT /v1/edge/certificates/:id`). */
+  installManualCertificate?(certificateId: string, body: AgentManualCertificateBody): Promise<void>;
+  removeManualCertificate?(certificateId: string): Promise<void>;
 }
 
 /** Agents by server (implemented by apps/api): `local` is the LocalAgent, `remote` a RemoteAgent. */
@@ -389,7 +407,10 @@ export interface AuditLog {
   record(event: AuditEventInput): Promise<void>;
 }
 
-/** M5. */
+/**
+ * M5: the value of a SecretRef for one deployment. Built by the pipeline over the frozen snapshot,
+ * so an agent never reaches a provider. Throws SECRET_NOT_FOUND for a ref outside the spec.
+ */
 export interface SecretResolver {
   resolve(ref: SecretRef): Promise<string>;
 }

@@ -18,7 +18,14 @@ import { PaasBuildSchema } from "./paas";
 // adding a resource type means adding a member. Variables and domains live in their own tables and
 // are not part of the spec.
 
-export { RESOURCE_TYPES, RESOURCE_TYPES_EXECUTABLE_M1, ResourceTypeSchema, type ResourceType } from "./common";
+export {
+  DATABASE_ENGINES_EXECUTABLE,
+  RESOURCE_TYPES,
+  RESOURCE_TYPES_EXECUTABLE,
+  RESOURCE_TYPES_EXECUTABLE_M1,
+  ResourceTypeSchema,
+  type ResourceType,
+} from "./common";
 
 export const ResourceSourceSchema = Type.Union([
   Type.Object({ kind: Type.Literal("image"), image: ImageRefSchema }, { additionalProperties: false }),
@@ -181,4 +188,25 @@ export function validateResourceSpec(spec: ResourceSpec): Issue[] {
       issues.push(issue("/exposure/http/port", "VALIDATION_ERROR", "Exposed port must be a declared http port"));
   }
   return issues;
+}
+
+// Database resources (M5-J): the official image of the engine, a retained volume, never exposed.
+
+/** Where the official postgres image keeps its cluster: the default volume of a postgres resource. */
+export const POSTGRES_DATA_PATH = "/var/lib/postgresql/data";
+/** PGDATA below the volume root, so that `lost+found` of a fresh volume never blocks `initdb`. */
+export const POSTGRES_PGDATA = `${POSTGRES_DATA_PATH}/pgdata`;
+export const POSTGRES_PORT = 5432;
+
+/** True for a database resource whose engine the pipeline deploys (DATABASE_ENGINES_EXECUTABLE). */
+export function isExecutableDatabase(spec: ResourceSpec): spec is DatabaseResource & { engine: "postgres" } {
+  return spec.type === "database" && spec.engine === "postgres";
+}
+
+/**
+ * Image of a database resource: the official image at the version of the spec (`17`, `17.2`).
+ * Lot AD may pin each major to a digest here; the spec version stays what the user chose.
+ */
+export function databaseImage(spec: DatabaseResource): string {
+  return `${spec.engine}:${spec.version}`;
 }

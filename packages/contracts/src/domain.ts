@@ -213,6 +213,9 @@ export const PIPELINE_STEPS = [
   "resolve",
   "build",
   "snapshot",
+  // M5: resolves and freezes the secrets of the spec (M5-B), then seeds a preview database (M5-K).
+  "secrets",
+  "seed",
   "apply",
   "verify",
   "activate",

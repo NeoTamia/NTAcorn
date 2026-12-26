@@ -16,7 +16,7 @@ describe("errors", () => {
 });
 
 describe("events", () => {
-  test("declares the stable event names of spec 3.8 and spec M3 3", () => {
+  test("declares the stable event names of spec 3.8, spec M3 3 and spec M5 2", () => {
     expect(EVENT_NAMES).toEqual([
       "project.created",
       "project.deleted",
@@ -42,6 +42,13 @@ describe("events", () => {
       "trigger.dropped",
       "preview.created",
       "preview.destroyed",
+      "preview.ready",
+      "server.status_changed",
+      "backup.succeeded",
+      "backup.failed",
+      "restore.succeeded",
+      "restore.failed",
+      "certificate.expiring",
     ]);
   });
 

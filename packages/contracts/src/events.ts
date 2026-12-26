@@ -4,6 +4,7 @@ import { DeploymentStatusSchema, DeploymentTriggerSchema } from "./domain";
 import { CertificateStatusSchema, DomainOriginSchema, TlsStrategySchema } from "./edge";
 import { ErrorCodeSchema } from "./errors";
 import { GitProviderKindSchema, PendingTriggerReasonSchema, PendingTriggerWaitSchema } from "./git";
+import { ServerStatusSchema } from "./servers";
 
 // Events of the core bus (spec 3.8). Stable names; payloads hold ids and scalars only, never secrets.
 // Future subscribers: notifications (NTA-71), NTMetrics, GitHub Deployments (NTA-19).
@@ -87,6 +88,32 @@ export const EventPayloadSchemas = {
     slug: SlugSchema,
     pullRequest: Type.Integer({ minimum: 1 }),
     cause: Type.Enum(["closed", "expired", "manual"]),
+  }),
+  // M5 (spec M5 2): what the notifications follow (NTA-71) besides the deployment events.
+  /** The first deployment of a preview is active: its URL answers (PreviewState `active`). */
+  "preview.ready": object({ ...EnvironmentRef, slug: SlugSchema, pullRequest: Type.Integer({ minimum: 1 }) }),
+  /** A server changed status; `offline` is the "agent disconnected" notification. */
+  "server.status_changed": object({
+    serverId: IdSchema,
+    slug: SlugSchema,
+    from: ServerStatusSchema,
+    to: ServerStatusSchema,
+  }),
+  "backup.succeeded": object({
+    ...ResourceRef,
+    policyId: IdSchema,
+    runId: IdSchema,
+    sizeBytes: Type.Integer({ minimum: 0 }),
+  }),
+  "backup.failed": object({ ...ResourceRef, policyId: IdSchema, runId: IdSchema, errorCode: ErrorCodeSchema }),
+  "restore.succeeded": object({ ...ResourceRef, runId: IdSchema }),
+  "restore.failed": object({ ...ResourceRef, runId: IdSchema, errorCode: ErrorCodeSchema }),
+  /** Sent by the daily job at each threshold of CERTIFICATE_EXPIRY_ALERT_DAYS (M5-L). */
+  "certificate.expiring": object({
+    ...DomainRef,
+    strategy: TlsStrategySchema,
+    notAfter: Type.String(),
+    daysLeft: Type.Integer({ minimum: 0 }),
   }),
 } as const;
 
