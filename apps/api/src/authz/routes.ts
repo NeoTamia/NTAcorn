@@ -247,7 +247,8 @@ const RULES: Record<string, RouteRule> = {
   ),
   "GET /resources/:resourceId/backup-policies": can("read", "Resource"),
   "POST /resources/:resourceId/backup-policies": audited("manage", "Resource", "backup_policy.created"),
-  // `:policyId` and `:runId` name no resource for the subject loader yet: organization roles decide.
+  // `:policyId` and `:runId` act on the policy's resource (subject loader); a restore also needs
+  // `manage` on its target resource, checked by the backup service.
   "GET /backup-policies/:policyId": can("read", "Resource"),
   "PATCH /backup-policies/:policyId": audited("manage", "Resource", "backup_policy.updated"),
   "DELETE /backup-policies/:policyId": audited("manage", "Resource", "backup_policy.removed"),

@@ -10,9 +10,12 @@ import {
   type BackupTransferContext,
 } from "@neotamia/ntacorn-contracts";
 import { auditEvents, backupPolicies } from "@neotamia/ntacorn-database";
-import { createFakeBackupSource } from "@neotamia/ntacorn-test-utils";
+import { TEST_PRINCIPALS, createFakeBackupSource, projectMember } from "@neotamia/ntacorn-test-utils";
 import { eq } from "drizzle-orm";
-import { WHOAMI, createHarness, seed, until, type Harness } from "./harness";
+import type { Principal } from "@neotamia/ntacorn-contracts";
+import { firstOf } from "@/auth/compose";
+import { createStaticTokenAuthenticator } from "@/auth/static-token";
+import { TOKEN, WHOAMI, createHarness, seed, until, type Harness } from "./harness";
 
 // Lot AD on PostgreSQL and Redis: destinations, policies, manual and scheduled runs on the agent of
 // the resource's server, the retention, `backup.failed` for lot AC, restores (audited), the backup
@@ -32,8 +35,23 @@ const runner = createBackupTransferRunner({ sources: { volume, postgres } });
 /** Every transfer, with how many deploys the agent had applied when it ran. */
 const transfers: { key: string; transfer: BackupTransfer; deployedBefore: number }[] = [];
 
+/** Principals by bearer token, next to the administrator token. */
+const principals = new Map<string, Principal>();
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
 beforeAll(async () => {
-  h = await createHarness({ backups: { key: KEY } });
+  h = await createHarness({
+    backups: { key: KEY },
+    authenticator: firstOf(
+      {
+        async authenticate(request) {
+          const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+          return principals.get(token) ?? null;
+        },
+      },
+      createStaticTokenAuthenticator(TOKEN)
+    ),
+  });
   h.agent.transferBackup = async (key: string, transfer: BackupTransfer, ctx: BackupTransferContext) => {
     transfers.push({ key, transfer, deployedBefore: h.agent.deployed.length });
     return runner(transfer, ctx);
@@ -225,6 +243,33 @@ describe("runs", () => {
     expect(audited.at(-1)).toMatchObject({ outcome: "success" });
     const postgresInVolume = await h.api("POST", `/backup-runs/${run.id}/restore`, { resourceId: Bun.randomUUIDv7() });
     expect(postgresInVolume.body.code).toBe("RESOURCE_NOT_FOUND");
+  });
+
+  test("a restore is authorized on the run's project and on its target, by project roles", async () => {
+    const own = await seed(h, WHOAMI);
+    const other = await seed(h, WHOAMI);
+    await deployed(own.resource.id);
+    const run = await runOf((await localPolicy(own.resource.id)).id);
+    principals.set("own-admin", projectMember("project_admin", { projectId: own.project.id }));
+    principals.set("other-admin", projectMember("project_admin", { projectId: other.project.id }));
+    principals.set("own-viewer", projectMember("viewer", { projectId: own.project.id }));
+    // An organization admin of another organization (several exist after M4-A).
+    principals.set("foreign-admin", { ...TEST_PRINCIPALS.admin, orgId: Bun.randomUUIDv7() });
+    const restore = (token: string, body: object) =>
+      h.api("POST", `/backup-runs/${run.id}/restore`, body, bearer(token));
+
+    // The run's own project decides: its admin restores, its viewer and another project's admin do not.
+    expect((await h.api("GET", `/backup-runs/${run.id}`, undefined, bearer("own-viewer"))).status).toBe(200);
+    expect((await h.api("GET", `/backup-runs/${run.id}`, undefined, bearer("other-admin"))).status).toBe(403);
+    expect((await restore("own-viewer", { volume: "restored" })).status).toBe(403);
+    expect((await restore("other-admin", { volume: "restored" })).status).toBe(403);
+    expect((await restore("own-admin", { volume: "restored" })).status).toBe(202);
+    await h.backups?.idle();
+    // The target needs `manage` too: the run's admin cannot overwrite another project's resource.
+    const elsewhere = await restore("own-admin", { resourceId: other.resource.id });
+    expect(elsewhere).toMatchObject({ status: 403, body: { code: "FORBIDDEN" } });
+    // A run of another organization is not found.
+    expect((await restore("foreign-admin", { volume: "restored" })).body.code).toBe("NOT_FOUND");
   });
 });
 
