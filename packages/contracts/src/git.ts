@@ -270,8 +270,11 @@ export const ExternalDeploymentSchema = Type.Object(
 );
 export type ExternalDeployment = StaticDecode<typeof ExternalDeploymentSchema>;
 
-/** A preview of a pull request, as `GET /projects/:projectId/previews` lists it. */
-export const PreviewStateSchema = Type.Enum(["awaiting_approval", "waiting_ci", "active", "deleting"]);
+/**
+ * A preview of a pull request, as `GET /projects/:projectId/previews` lists it. `deploying` (NTA-93):
+ * its environment exists, but none of its deployments has been activated yet.
+ */
+export const PreviewStateSchema = Type.Enum(["awaiting_approval", "waiting_ci", "deploying", "active", "deleting"]);
 export type PreviewState = Static<typeof PreviewStateSchema>;
 
 export const PreviewSchema = Type.Object(
@@ -286,7 +289,7 @@ export const PreviewSchema = Type.Object(
     headRef: GitRef,
     headSha: CommitShaSchema,
     fork: Type.Boolean(),
-    /** Primary preview URL, also injected as PREVIEW_URL. */
+    /** Primary preview URL, also injected as PREVIEW_URL. Given once a deployment is active (NTA-93). */
     url: Type.Optional(Type.String({ maxLength: 2048 })),
     expiresAt: Type.Optional(DateTimeSchema),
     createdAt: Type.Optional(DateTimeSchema),
