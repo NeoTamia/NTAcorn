@@ -3,6 +3,10 @@ import {
   LOCAL_SERVER_ID,
   withServerLabels,
   type AgentClient,
+  type BackupEndpoint,
+  type BackupTransfer,
+  type BackupTransferContext,
+  type BackupTransferResult,
   type Builder,
   type CertificateProbeResult,
   type RuntimeAdapter,
@@ -22,6 +26,18 @@ export interface LocalAgentOptions {
   probeCertificates?: CertificateProbe | undefined;
   /** Interactive exec in the local containers (M4-E, terminal/docker.ts). Absent: no terminal. */
   openTerminal?: ((ref: RuntimeResourceRef, options: TerminalOpenOptions) => Promise<TerminalChannel>) | undefined;
+  /** M5 (lot AD): backup, restore and seed transfers on the local engine. Absent: no backups. */
+  transferBackup?:
+    ((transfer: BackupTransfer, ctx: BackupTransferContext) => Promise<BackupTransferResult>) | undefined;
+}
+
+/** The server label on the specs of a transfer's sources, as a local deploy applies them (I25). */
+function onLocalServer(transfer: BackupTransfer): BackupTransfer {
+  const endpoint = (side: BackupEndpoint): BackupEndpoint =>
+    side.kind === "source"
+      ? { kind: "source", subject: { ...side.subject, spec: withServerLabels(side.subject.spec, LOCAL_SERVER_ID) } }
+      : side;
+  return { ...transfer, from: endpoint(transfer.from), to: endpoint(transfer.to) };
 }
 
 /** Every host stays `pending`, as in M1: what a LocalAgent without a prober answers. */
@@ -43,10 +59,13 @@ export const pendingProbe: CertificateProbe = async hosts => {
  */
 export function createLocalAgent(
   runtime: RuntimeAdapter,
-  { builders, probeCertificates = pendingProbe, openTerminal }: LocalAgentOptions = {}
+  { builders, probeCertificates = pendingProbe, openTerminal, transferBackup }: LocalAgentOptions = {}
 ): AgentClient {
   return {
     ...(openTerminal ? { openTerminal } : {}),
+    ...(transferBackup
+      ? { transferBackup: (_idempotencyKey, transfer, ctx) => transferBackup(onLocalServer(transfer), ctx) }
+      : {}),
     async deploy(spec, ctx) {
       const labelled = withServerLabels(spec, LOCAL_SERVER_ID);
       const applied = await runtime.apply(labelled, ctx);

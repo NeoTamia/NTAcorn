@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { createRemoteAgent } from "@neotamia/ntacorn-agent-client";
+import { createBackupTransferRunner } from "@neotamia/ntacorn-backup/transfer";
 import { createDockerfileBuilder } from "@neotamia/ntacorn-build-dockerfile";
 import { createImageBuilder } from "@neotamia/ntacorn-build-image";
 import {
@@ -169,6 +170,11 @@ export function bootstrap(options: PlatformOptions): Platform {
       instanceId: options.instanceId,
       serverId: LOCAL_SERVER_ID,
     }).open,
+    // M5 (lot AD): backups, restores and preview seeds of the local server, on its engine.
+    // The sidecars talk to the engine the runtime drives, whatever DOCKER_HOST says.
+    transferBackup: createBackupTransferRunner({
+      sidecars: { docker: options.dockerSocket ? ["docker", "--host", `unix://${options.dockerSocket}`] : ["docker"] },
+    }),
   });
   const certificateAuthority =
     options.certificateAuthority ??
