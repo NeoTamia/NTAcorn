@@ -22,6 +22,7 @@ export { loadNodeLogsSettings, type NodeLogsSettings } from "./config";
 export {
   LOG_LINE_MAX_LENGTH,
   createFileLogStore,
+  logFileTarget,
   type FileLogStore,
   type FileLogStoreOptions,
   type LogFileTarget,

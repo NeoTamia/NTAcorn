@@ -11,7 +11,7 @@ import {
   type RuntimeContext,
   type RuntimeResourceRef,
 } from "@neotamia/ntacorn-contracts";
-import type { FileLogStore, LogFileTarget } from "../file";
+import { logFileTarget, type FileLogStore, type LogFileTarget } from "../file";
 import type { BatchingForwarder } from "../forward";
 import {
   compareTimestamps,
@@ -252,7 +252,9 @@ export function createLogCollector(options: LogCollectorOptions): LogCollector {
   }
 
   return {
-    buildSink(target) {
+    buildSink(input) {
+      // Callers pass whole build requests: only the target goes on.
+      const target = logFileTarget(input);
       const redact = redactorOf(lastSecrets.get(target.resourceId) ?? []);
       const writer = appender(target);
       void store.ensure(target).then(

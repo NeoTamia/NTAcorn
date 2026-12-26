@@ -114,6 +114,16 @@ describe("createFileLogStore", () => {
     expect(await store.lastLineAt(deploymentId)).toBe("2026-12-26T10:00:05.000Z");
   });
 
+  test("meta.json keeps the target fields only", async () => {
+    const store = createFileLogStore({ stateDir });
+    const deploymentId = Bun.randomUUIDv7();
+    const request = { resourceId, deploymentId, source: { credential: "ghp_never-written" } };
+    await store.ensure(request);
+    const text = await Bun.file(join(stateDir, "logs", resourceId, deploymentId, "meta.json")).text();
+    expect(text).not.toContain("ghp_never-written");
+    expect(JSON.parse(text).target).toEqual({ resourceId, deploymentId });
+  });
+
   test("refuses ids that are not plain path segments", async () => {
     const store = createFileLogStore({ stateDir });
     await expect(store.append({ resourceId: "../etc", deploymentId: "x" }, [line("a")])).rejects.toMatchObject({

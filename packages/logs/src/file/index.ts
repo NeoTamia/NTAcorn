@@ -69,6 +69,20 @@ export interface FileLogStore extends LogStore {
   idle(): Promise<void>;
 }
 
+/**
+ * Only the fields of a LogFileTarget: callers pass whole build requests, whose other fields (a
+ * clone credential, paths) must never reach `meta.json`.
+ */
+export function logFileTarget(input: LogFileTarget): LogFileTarget {
+  return {
+    resourceId: input.resourceId,
+    deploymentId: input.deploymentId,
+    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+    ...(input.environmentId === undefined ? {} : { environmentId: input.environmentId }),
+    ...(input.revision === undefined ? {} : { revision: input.revision }),
+  };
+}
+
 interface Meta {
   target: LogFileTarget;
   createdAt: number;
@@ -133,7 +147,7 @@ export function createFileLogStore(options: FileLogStoreOptions): FileLogStore {
     await mkdir(dir, { recursive: true });
     const current = await readMeta(path);
     const merged: Meta = {
-      target: { ...current?.target, ...target },
+      target: logFileTarget({ ...current?.target, ...logFileTarget(target) }),
       createdAt: current?.createdAt ?? now(),
     };
     if (current && JSON.stringify(current) === JSON.stringify(merged)) return;
@@ -141,7 +155,8 @@ export function createFileLogStore(options: FileLogStoreOptions): FileLogStore {
   }
 
   /** meta.json once per deployment, again when the target gains fields (the revision). */
-  function ensureMeta(target: LogFileTarget): Promise<void> {
+  function ensureMeta(input: LogFileTarget): Promise<void> {
+    const target = logFileTarget(input);
     resources.set(target.deploymentId, target.resourceId);
     const key = `${target.deploymentId}:${target.revision ?? ""}`;
     let pending = metas.get(key);
