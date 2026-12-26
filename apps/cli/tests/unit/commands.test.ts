@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { run } from "@/cli";
+import { describeSource } from "@/commands/deployments";
 import { configPath, writeConfig } from "@/config";
 import { TOKEN, createFakeApi, makeIo, withHome, type FakeApi } from "./support/fake-api";
 
@@ -284,6 +285,22 @@ describe("deployments", () => {
       expect(deployments.out).toMatch(/1\s+queued\s+cli/);
       expect(JSON.parse((await acorn("status", "web", "--json")).out).deployments).toHaveLength(1);
     }));
+
+  test("status names the branch or tag of a Git deployment, then its commit (NTA-92)", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const git = (ref?: string, commitSha?: string) => ({
+      kind: "git" as const,
+      url: "https://github.com/acme/app.git",
+      ...(ref ? { ref } : {}),
+      ...(commitSha ? { commitSha } : {}),
+    });
+    expect(describeSource(git("refs/tags/v1.0.0", sha))).toBe("v1.0.0@0123456");
+    expect(describeSource(git("refs/heads/feature/a", sha))).toBe("feature/a@0123456");
+    expect(describeSource(git("refs/pull/3/head", sha))).toBe("pr-3@0123456");
+    expect(describeSource(git("main"))).toBe("main");
+    expect(describeSource(git())).toBe("-");
+    expect(describeSource({ kind: "image", image: "traefik/whoami" })).toBe("traefik/whoami");
+  });
 
   test("resource restart and resource stop call the resource's runtime", () =>
     session(async ({ api, acorn }) => {
