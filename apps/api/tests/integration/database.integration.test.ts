@@ -4,11 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBackupTransferRunner } from "@neotamia/ntacorn-backup/transfer";
 import { createImageBuilder } from "@neotamia/ntacorn-build-image";
-import { LABELS, POSTGRES_IMAGES, acornLabels, type Builder } from "@neotamia/ntacorn-contracts";
+import { LABELS, LOCAL_SERVER_ID, POSTGRES_IMAGES, acornLabels, type Builder } from "@neotamia/ntacorn-contracts";
 import { createRegistry, projectConfigEngine } from "@neotamia/ntacorn-core";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
+import { createRedactor } from "@neotamia/ntacorn-secrets/redact";
+import { createSecretFileStore } from "@neotamia/ntacorn-secrets/tmpfs";
 import { createFakeEdge } from "@neotamia/ntacorn-test-utils";
 import { createLocalAgent } from "@/agent/local";
+import { createSecretProviderRegistry } from "@/secrets/registry";
 import { createHarness, seed, until, type Harness } from "./harness";
 
 // Lot AD on the real Docker engine, through the real pipeline and LocalAgent (M5-J): a postgres
@@ -39,12 +42,25 @@ beforeAll(async () => {
   h = await createHarness({
     config: projectConfigEngine,
     backups: {},
+    // Lot AA delivers the password and the binding's DATABASE_URL at apply time (M5-A).
+    secrets: repositories => ({
+      providers: createSecretProviderRegistry({ repositories }),
+      snapshots: repositories.deploymentSecrets,
+    }),
     localAgent: instanceId => {
       edge = `acorn-caddy-db-${instanceId.replaceAll("-", "").slice(-12)}`;
       const builders = createRegistry<Builder>("builders");
       builders.register("image", createImageBuilder());
       return createLocalAgent(
-        createDockerRuntime({ instanceId, edge: createFakeEdge(edge), emitter: createComposeEmitter(), stateDir }),
+        createDockerRuntime({
+          instanceId,
+          edge: createFakeEdge(edge),
+          emitter: createComposeEmitter(),
+          stateDir,
+          serverId: LOCAL_SERVER_ID,
+          secretFiles: createSecretFileStore({ root: join(stateDir, "secrets") }),
+          redactor: createRedactor,
+        }),
         { builders, transferBackup: createBackupTransferRunner() }
       );
     },

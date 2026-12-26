@@ -1,8 +1,6 @@
 import {
   AcornError,
-  DATABASE_URL_VARIABLE,
   LOCAL_SERVER_ID,
-  isExecutableDatabase,
   type DeploymentContext,
   type InstanceSettings,
   type LinkedResource,
@@ -78,29 +76,14 @@ export function createDeploymentContextPort(repositories: Repositories): Context
     };
   }
 
-  async function databaseUrlOf(resourceId: string, environmentId: string): Promise<{ databaseUrl?: string }> {
-    const variables = await repositories.variables.resolve({ environmentId, resourceId });
-    const url = variables.find(entry => entry.level === "resource" && entry.key === DATABASE_URL_VARIABLE)?.value;
-    return url ? { databaseUrl: url } : {};
-  }
-
   /** Targets of the bindings that exist; the configuration engine checks them (NTA-83). */
   async function linked(spec: DeploymentContext["resource"]["spec"]): Promise<LinkedResource[] | undefined> {
     const ids = [...new Set(("bindings" in spec ? (spec.bindings ?? []) : []).map(binding => binding.resourceId))];
     if (ids.length === 0) return undefined;
-    const targets = (await Promise.all(ids.map(id => repositories.resources.findById(id)))).filter(
-      target => target !== null
-    );
-    return Promise.all(
-      targets.map(async target => ({
-        id: target.id,
-        slug: target.slug,
-        environmentId: target.environmentId,
-        spec: target.spec,
-        // M5-J: the URL a binding to a postgres database injects, decrypted like the variables.
-        ...(isExecutableDatabase(target.spec) ? await databaseUrlOf(target.id, target.environmentId) : {}),
-      }))
-    );
+    const targets = await Promise.all(ids.map(id => repositories.resources.findById(id)));
+    return targets
+      .filter(target => target !== null)
+      .map(target => ({ id: target.id, slug: target.slug, environmentId: target.environmentId, spec: target.spec }));
   }
 
   return {

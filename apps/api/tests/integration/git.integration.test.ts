@@ -6,6 +6,7 @@ import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createFakeBuilder, signWebhookBody } from "@neotamia/ntacorn-test-utils";
 import { createFakeGitHub, type FakeGitHub, type FakeRepository } from "@neotamia/ntacorn-test-utils/github";
 import { createGitCredentialPort, createGitHubIntegration } from "@/git/github";
+import { createSecretProviderRegistry } from "@/secrets/registry";
 import { createFileWorkspace } from "@/worker/workspace";
 import { GIT_APP, createHarness, seed, until, type Harness } from "./harness";
 
@@ -54,8 +55,13 @@ beforeAll(async () => {
     );
   h = await createHarness({
     builder,
-    // M5-K (lot AD): previews are seeded by the backup engine of index.ts.
+    // M5-K (lot AD): previews are seeded by the backup engine of index.ts; lot AA delivers the
+    // secrets (the DATABASE_URL of a bound database) as index.ts does.
     backups: {},
+    secrets: repositories => ({
+      providers: createSecretProviderRegistry({ repositories }),
+      snapshots: repositories.deploymentSecrets,
+    }),
     config: projectConfigEngine,
     fetcher: createGitCliFetcher({ allowFileUrls: true }),
     workspace: createFileWorkspace,
@@ -717,15 +723,18 @@ describe("preview database seeds (M5-K, NTA-32, criterion 6 of spec M5 3.5)", ()
       expect(deployed).toContain("db@pr-21");
       expect(deployed).not.toContain("web@pr-21");
       expect(await h.repositories.previewSeeds.status(preview.id)).toBe("seeded");
-      // The app gets the preview database's own DATABASE_URL, on its preview host.
+      // The app gets the preview database's own DATABASE_URL, on its preview host, at apply time.
       const appSpec = h.agent.deployed.findLast(spec => spec.resource.id === app?.id);
-      const url = appSpec?.services[0]?.env.find(entry => entry.name === "DATABASE_URL");
-      expect(url && "value" in url ? url.value : "").toMatch(/^postgres:\/\/postgres:[^@]+@db\.pr-21:5432\/postgres$/);
+      expect(appSpec?.secrets.find(secret => secret.key === "DATABASE_URL")?.secretRef.key).toBe(
+        `resource/${previewDb?.id}/DATABASE_URL`
+      );
+      const url = h.agent.secrets.get(appDeployment?.id ?? "")?.DATABASE_URL ?? "";
+      expect(url).toMatch(/^postgres:\/\/postgres:[^@]+@db\.pr-21:5432\/postgres$/);
       const clear = await h.repositories.variables.resolve({
         environmentId: preview.id,
         resourceId: previewDb?.id ?? "",
       });
-      expect(clear.find(entry => entry.key === "DATABASE_URL")?.value).toBe(url && "value" in url ? url.value : "");
+      expect(clear.find(entry => entry.key === "DATABASE_URL")?.value).toBe(url);
 
       // A new head redeploys the app without seeding again.
       const next = await github.commit(repository.fullName, { branch: "seeded", files: { "s.txt": "2\n" } });
