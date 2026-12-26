@@ -174,22 +174,33 @@ Fixed in separate commits, each with its test, for the pilot to accept or hand b
    listed the API as `connect-src https://api...`, which CSP3 does not match against
    `wss://api.../api/v1/terminal`. The dev server sets no CSP, so the web E2E could not see it.
 
+3. **The previews integration test read the GitHub status too early** (`test(api)`): the status is
+   posted after the activation, asynchronously; under the load of the M1 acceptance (criterion 9)
+   the test found `in_progress` only. It now waits for it, as the same file does elsewhere.
+
 Left open, to turn into tickets:
 
-3. **The CSP's `form-action` allows `https://github.com` only**: the GitHub App manifest cannot be
+4. **The heartbeat integration test "an agent answering for another server is refused" is racy**
+   (`apps/api/tests/integration/servers.integration.test.ts`): under load, one of its three ticks
+   can be absorbed by a heartbeat already in flight, which answered before the test changed the
+   agent's answer, and the server stays `online`. It failed once in three full integration runs on
+   a loaded workstation, never in eight runs of the file alone. Its fix (waiting for the in-flight
+   heartbeat) belongs to the M2 owners. When it fails, criterion 9 is KO with the M1 report saying
+   which test.
+5. **The CSP's `form-action` allows `https://github.com` only**: the GitHub App manifest cannot be
    posted to GitHub Enterprise Server, nor to the fake GitHub. No variable adds an origin; criterion
-   3 runs that step with `bypassCSP` and records the refusal in its evidence. The policy could follow the GitHub web URL
-   the API is configured with.
-4. **`install.sh` takes no sign-in provider secret nor SMTP password** (NTA-95, known): the overlay
+   3 runs that step with `bypassCSP` and records the refusal in its evidence. The policy could
+   follow the GitHub web URL the API is configured with.
+6. **`install.sh` takes no sign-in provider secret nor SMTP password** (NTA-95, known): the overlay
    gives the OIDC and GitHub sign-in values directly.
-5. **The environment page saves a variable during a deployment without saying it is pending**: only
+7. **The environment page saves a variable during a deployment without saying it is pending**: only
    the resource page knows the live revision ("Saved as a pending change"); the environment page
    shows the "changes pending" badge of the resource afterwards. Criterion 7 therefore changes a
    resource variable.
-6. **Platform URLs leave out the edge port**: the GitHub deployment statuses name
+8. **Platform URLs leave out the edge port**: the GitHub deployment statuses name
    `https://api-production-shop.apps.acorn.m4.localhost/` while this edge listens on 18681. Only an
    edge on another port than 443 is concerned.
-7. **The terminal is reachable from the command palette only**, not from the resource page.
+9. **The terminal is reachable from the command palette only**, not from the resource page.
 
 Notes on the test world, not defects: the run reports the CI of a pushed commit as pending before
 it delivers the `push`, as a workflow starting would, so that the CI gate is what releases the
