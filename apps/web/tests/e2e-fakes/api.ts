@@ -18,6 +18,7 @@ import {
   servers,
   triggers,
 } from "../fixtures/api";
+import { opsControlPlane, resetOps } from "./ops";
 import { E2E_TOKEN } from "./token";
 
 const port = Number(process.env.E2E_API_PORT ?? 18550);
@@ -39,8 +40,9 @@ const resourceById = (resourceId: string) =>
     "RESOURCE_NOT_FOUND"
   );
 
-// Only the reads of the server, project, resource and Git views.
-const controlPlane = {
+// Only the reads of the server, project, resource and Git views; ops.ts (lot X) adds the
+// operations, merged service by service below.
+const reads = {
   catalog: {
     listProjects: async () => ({ items: [project] }),
     project: async (projectId: string) => found(projectId === project.id ? project : undefined, "PROJECT_NOT_FOUND"),
@@ -93,7 +95,15 @@ const controlPlane = {
         "SERVER_NOT_FOUND"
       ),
   },
-} as unknown as ControlPlane;
+};
+
+const ops = opsControlPlane(`http://127.0.0.1:${port}`);
+const controlPlane = Object.fromEntries(
+  [...new Set([...Object.keys(reads), ...Object.keys(ops)])].map(key => [
+    key,
+    { ...reads[key as keyof typeof reads], ...ops[key as keyof typeof ops] },
+  ])
+) as unknown as ControlPlane;
 
 const app = createApp({
   corsOrigins: [webOrigin],
@@ -102,5 +112,20 @@ const app = createApp({
   controlPlane,
 });
 
-const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: request => app.handle(request) });
-console.info(`e2e fake API on ${server.url.origin}`);
+// Test only (lot X): reset the ops state, and a fake GitHub page that answers the manifest form
+// with the redirect GitHub would send.
+app
+  .post("/__e2e/reset", () => {
+    resetOps();
+    return { status: "reset" };
+  })
+  .post("/__e2e/github/settings/apps/new", ({ body, query, redirect }) => {
+    const manifest = JSON.parse(String((body as { manifest?: unknown }).manifest ?? "{}")) as { redirect_url?: string };
+    const target = new URL(manifest.redirect_url ?? webOrigin);
+    target.searchParams.set("code", "e2e-manifest-code");
+    target.searchParams.set("state", String(query.state ?? ""));
+    return redirect(target.toString(), 302);
+  });
+
+// listen() rather than Bun.serve: the terminal's WebSocket needs Elysia's handler.
+app.listen({ hostname: "127.0.0.1", port }, () => console.info(`e2e fake API on http://127.0.0.1:${port}`));
