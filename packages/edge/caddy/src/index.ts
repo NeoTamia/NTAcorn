@@ -16,7 +16,7 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { edgeContainerLabels, planCaddyLabels, type CaddyLabelPlan, type EdgeSettings } from "./labels";
 
-export { isReservedEdgeKey, type CaddyLabelSource } from "./custom-labels";
+export { isReservedEdgeKey, isUnsafeEdgeKey, type CaddyLabelSource } from "./custom-labels";
 export { CLOUDFLARE_TOKEN_PLACEHOLDER, type CaddyLabelPlan } from "./labels";
 export { createCertificateProber, type CertificateProber, type CertificateProberOptions } from "./probe";
 

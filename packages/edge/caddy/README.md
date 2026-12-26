@@ -56,6 +56,13 @@ Values hold `{{upstreams}}` and bcrypt hashes with `$`: the Compose serializer m
   - values with Go templates, `{env.*}`, `{$*}`, `{file.*}` or control characters
     (`VALIDATION_ERROR`): caddy-docker-proxy renders values as templates with Sprig's `env`, so a
     header could leak the Cloudflare token;
+  - keys going through a directive that reaches past the route (`EDGE_LABEL_CONFLICT`, security
+    review): `forward_auth`, `php_fastcgi`, `handle_response`, `intercept`, `copy_response*`
+    (other upstreams, such as the Docker socket the edge mounts), `root`, `file_server`, `fs`,
+    `log*` (the edge's files and certificate keys), `templates` (renders the upstream's answer with
+    `env`), `import`, `invoke`, `bind`, `acme_server`, `metrics` and `tracing`;
+  - values with a `{` or `}` outside a placeholder such as `{uri}` (`VALIDATION_ERROR`): they would
+    open or close a block, and a Caddyfile that does not adapt stops every route update;
   - keys outside `caddy` and `caddy_N` (`VALIDATION_ERROR`).
 - **Any other caddy key belongs to the user**: it is added, or replaces the generated value.
   `explainLabels` traces it as `user` or `user-override`; generated labels are `generated`.
