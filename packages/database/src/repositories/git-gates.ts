@@ -165,6 +165,22 @@ function toPendingTrigger(row: PendingRow): PendingTrigger {
 
 export function createPendingTriggerRepository(db: Database): PendingTriggerRepository {
   return {
+    async pullRequestDeployed(projectId, commitSha) {
+      const [row] = await db
+        .select({ id: deployments.id })
+        .from(deployments)
+        .innerJoin(resources, eq(resources.id, deployments.resourceId))
+        .innerJoin(environments, eq(environments.id, resources.environmentId))
+        .where(
+          and(
+            eq(environments.projectId, projectId),
+            eq(deployments.trigger, "pull_request"),
+            sql`${deployments.sourceRef}->>'commitSha' = ${commitSha}`
+          )
+        )
+        .limit(1);
+      return row !== undefined;
+    },
     async upsert(input) {
       const values = {
         triggerId: input.triggerId ?? null,

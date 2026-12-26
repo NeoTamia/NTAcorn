@@ -173,6 +173,11 @@ export interface PendingTriggerRepository {
   take(pendingTriggerId: string): Promise<PendingTrigger | null>;
   /** Deletes the expired ones and returns them. */
   takeExpired(now?: Date): Promise<PendingTrigger[]>;
+  /**
+   * NTA-115: true when a pull request deployment of one of the project's resources ran the commit,
+   * so a fork's head was approved (I34): another deployment may then fetch it by its SHA.
+   */
+  pullRequestDeployed(projectId: string, commitSha: string): Promise<boolean>;
 }
 
 export interface ExternalDeploymentRepository extends ExternalDeploymentStore {

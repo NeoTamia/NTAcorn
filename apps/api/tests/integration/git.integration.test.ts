@@ -676,6 +676,56 @@ describe("previews (NTA-15, M3-F, M3-G, I32, I33)", () => {
     await h.controlPlane.idle();
   });
 
+  test("a manual deployment refuses a commit only an unapproved fork pull request holds (NTA-115)", async () => {
+    const { project, repository, resource } = await linkedProject();
+    await h.api("PUT", `/projects/${project.id}/preview-policy`, { enabled: true, requireCiPass: false });
+    // The head of a fork's pull request: GitHub serves it at refs/pull/12/head, on no branch nor tag.
+    const head = await github.commit(repository.fullName, { branch: "fork-12", files: { "f.txt": "fork\n" } });
+    const dir = github.repository(repository.fullName).dir;
+    for (const args of [
+      ["update-ref", "refs/pull/12/head", head],
+      ["branch", "-D", "fork-12"],
+    ])
+      expect(Bun.spawnSync({ cmd: ["git", "-C", dir, ...args], env: { PATH: process.env.PATH ?? "" } }).exitCode).toBe(
+        0
+      );
+    await deliver(
+      "pull_request",
+      github.payloads.pullRequest(repository.fullName, {
+        action: "opened",
+        number: 12,
+        headSha: head,
+        headRef: "fork-12",
+        forkOwner: "stranger",
+      })
+    );
+    await h.processGitEvents();
+
+    // A deployer names the fork's head on the production resource: refused at the fetch.
+    const manual = async () => {
+      const queued = await h.api("POST", `/resources/${resource.id}/deployments`, { ref: head });
+      expect(queued.status).toBe(202);
+      await until(async () =>
+        ["active", "failed"].includes((await h.api("GET", `/deployments/${queued.body.id}`)).body.status)
+      );
+      return (await h.api("GET", `/deployments/${queued.body.id}`)).body;
+    };
+    expect(await manual()).toMatchObject({ status: "failed", error: { code: "PREVIEW_FORK_NOT_APPROVED" } });
+
+    // Once that head is approved and its preview deployed, the commit may deploy elsewhere too.
+    expect((await h.api("POST", `/projects/${project.id}/previews/12/approve`, { headSha: head })).status).toBe(202);
+    await h.controlPlane.idle();
+    const environment = (await h.api("GET", `/projects/${project.id}/environments`)).body.items.find(
+      (entry: { slug: string }) => entry.slug === "pr-12"
+    );
+    const [copy] = (await h.api("GET", `/environments/${environment.id}/resources`)).body.items;
+    const [preview] = await deploymentsOf(copy.id);
+    await settled(preview?.id ?? "");
+    expect(await manual()).toMatchObject({ status: "active", sourceRef: { ref: head } });
+    expect((await h.api("DELETE", `/projects/${project.id}/previews/12`)).status).toBe(202);
+    await h.controlPlane.idle();
+  });
+
   test("maxConcurrent refuses a new preview with PREVIEW_LIMIT_REACHED; the TTL sweeper removes idle ones", async () => {
     const { project, repository } = await linkedProject();
     await h.api("PUT", `/projects/${project.id}/preview-policy`, {

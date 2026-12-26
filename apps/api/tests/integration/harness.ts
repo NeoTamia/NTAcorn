@@ -249,6 +249,10 @@ export async function createHarness(options: HarnessOptions = {}) {
     bus,
     leaseMs: options.leaseMs,
     secrets: options.secrets?.(repositories),
+    // NTA-115, as index.ts wires it.
+    pullRequestCommits: {
+      deployed: (projectId, commitSha) => repositories.pendingTriggers.pullRequestDeployed(projectId, commitSha),
+    },
   });
   const controlPlane = createControlPlane({
     repositories,
