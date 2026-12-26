@@ -1,0 +1,110 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "1470f090-67d9-46c6-892d-ee8bc8d64174",
+  "prevIds": [
+    "77a68228-950d-43fe-bdf8-60306e773256"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "notification_channels",
+        "last_failed_at"
+      ],
+      "writes": [
+        "s|col|public.notification_channels.last_failed_at",
+        "n|col|public.notification_channels.last_failed_at",
+        "e|col|public.notification_channels.last_failed_at"
+      ],
+      "reads": [
+        "n|tbl|public.notification_channels",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "notification_channels",
+        "last_error"
+      ],
+      "writes": [
+        "s|col|public.notification_channels.last_error",
+        "n|col|public.notification_channels.last_error",
+        "e|col|public.notification_channels.last_error"
+      ],
+      "reads": [
+        "n|tbl|public.notification_channels",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notification_channels"
+      ],
+      "writes": [
+        "s|ck|public.notification_channels.notification_channels_last_error_length",
+        "n|ck|public.notification_channels.notification_channels_last_error_length",
+        "e|ck|public.notification_channels.notification_channels_last_error_length",
+        "n|con|public.notification_channels.notification_channels_last_error_length"
+      ],
+      "reads": [
+        "n|tbl|public.notification_channels",
+        "n|sch|public",
+        "n|col|public.notification_channels.last_error"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notification_channels",
+        "name": "last_failed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notification_channels",
+        "name": "last_error",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notification_channels",
+        "name": "notification_channels_last_error_length",
+        "value": "length(\"last_error\") <= 500",
+        "entityType": "checks"
+      }
+    }
+  ]
+}
