@@ -213,7 +213,6 @@ describe("production migration", () => {
 
   test("the lots' repositories are typed skeletons until they implement them", async () => {
     expect(await codeOf(repositories.backupRuns.findById(Bun.randomUUIDv7()))).toBe("NOT_IMPLEMENTED");
-    expect(await codeOf(repositories.edgeStats.purge(new Date()))).toBe("NOT_IMPLEMENTED");
   });
 });
 

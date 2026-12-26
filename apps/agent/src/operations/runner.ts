@@ -30,14 +30,19 @@ export interface OperationRunnerDependencies {
   fetcherFor(credential: string | undefined): SourceFetcher;
   /** ACORN_AGENT_STATE_DIR: clones go to `<stateDir>/builds/<deploymentId>` and are removed after. */
   stateDir: string;
+  /** M5-E (lot AB): the node's file log of the build, written beside the journal. */
+  buildLog?: ((request: AgentBuildRequest) => LogSink) | undefined;
 }
 
 const LOG_LINE_MAX_LENGTH = 4000;
 
-/** Build output as `log` runtime events, like the build log of the control plane. */
-function logSink(ctx: OperationContext): LogSink {
+/** Build output as `log` runtime events, like the build log of the control plane, and to `file`. */
+function logSink(ctx: OperationContext, file: LogSink | undefined): LogSink {
   return {
-    write: line => ctx.emit({ type: "log", message: line.slice(0, LOG_LINE_MAX_LENGTH), data: { step: "build" } }),
+    write: line => {
+      file?.write(line);
+      ctx.emit({ type: "log", message: line.slice(0, LOG_LINE_MAX_LENGTH), data: { step: "build" } });
+    },
   };
 }
 
@@ -61,7 +66,7 @@ async function build(
   const builder = dependencies.builders.get(request.build.type);
   if (!builder)
     throw new AcornError("UNSUPPORTED_BUILD_TYPE", `Builds of type ${request.build.type} are not supported`);
-  const log = logSink(ctx);
+  const log = logSink(ctx, dependencies.buildLog?.(request));
   const workdir = join(dependencies.stateDir, "builds", request.deploymentId);
   try {
     let source: FetchedSource | undefined;

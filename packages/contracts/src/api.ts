@@ -410,7 +410,12 @@ export const DeploymentEventSchema = Type.Object(
 );
 export const DeploymentEventListSchema = list(DeploymentEventSchema);
 export const DeploymentLogsQuerySchema = Type.Object(
-  { stream: Type.Optional(Type.Enum(["build", "runtime"])), follow: Type.Optional(Type.Boolean()) },
+  {
+    stream: Type.Optional(Type.Enum(["build", "runtime"])),
+    follow: Type.Optional(Type.Boolean()),
+    /** M5-E: the last lines of the file logs of the revision (runtime: stdout and stderr merged by time). */
+    tail: Type.Optional(Type.Integer({ minimum: 1, maximum: 10_000 })),
+  },
   strict
 );
 export const AcceptedSchema = Type.Object({ status: Type.Literal("accepted") }, strict);

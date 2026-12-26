@@ -1072,3 +1072,77 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
      integration test takes `TEST_EDGE_CONTAINER`, `TEST_EDGE_HTTP_PORT` and `TEST_EDGE_HTTPS_PORT`
      (AE ran `acorn-caddy-lotae` on 18750 and 18751); the agent's certificate test picks free ports.
      NTA-86 (real ACME) was not run: no public host was provided.
+
+### Found during lot AB (logs and observability)
+
+175. **The edge's access log goes to stdout, read through the Docker API**, not to a file in a
+     shared volume: the agent (or the API for the local server) follows `docker logs` of the edge
+     container it already knows by name (`followEdgeAccessLog`), so neither `compose.production.yaml`
+     nor `deploy/agent/compose.yaml` needs a volume. `deploy/caddy/Caddyfile`, merged by
+     caddy-docker-proxy (`CADDY_DOCKER_CADDYFILE_PATH`), writes the JSON access log of every host:
+     the Caddyfile only enables access logs per site and the generated sites have no `log`, so the
+     global `servers { trace }` turns them on for the whole server (its DEBUG handler traces are
+     kept by no logger). `compose.production.yaml` bounds the edge's Docker log to 3 files of 50 MB;
+     `deploy/edge/compose.yaml` (AE) and `deploy/agent/compose.yaml` should get the same `logging`
+     block. The edge must run an image rebuilt from `deploy/caddy`.
+176. **`EdgeStatsRepository.record` replaces the hours it writes** instead of adding to them (S7's
+     signature said "adds"): the API polls every online server's `edgeStats` each minute and
+     recomputes the current and the previous hour (three hours on the first poll of the process)
+     from the agent's minutes, which it keeps three hours. A poll that runs twice or after a restart
+     never counts a minute twice; an API down for more than about two hours loses those hours. The
+     p95 of an hour is the largest p95 of its minutes, and the stats page does the same across
+     servers. Hours are kept 90 days (`EDGE_STATS_RETENTION_DAYS`).
+177. **Build lines are written before the node knows the revision**: `FileLogStore.append` takes a
+     `LogFileTarget` (resource and deployment required, nothing else ever reaches `meta.json`), which
+     gains the revision at the deploy; only runtime lines are forwarded (criterion 3 of spec M5 3.5
+     names runtime logs). On a remote node the agent writes the build output to its `build.log` while
+     the RemoteAgent copies it to the control plane's. The LocalAgent writes no node `build.log`: on
+     the control plane's own host that would write every line twice, and its
+     `deployments/<id>/build.log` (clone lines included) is the local node's build log.
+     `GET /deployments/:id/logs?stream=build` reads the control plane's file, else the node's.
+     `packages/core` is untouched.
+178. **Redaction (M5-D) uses lot AA's `createRedactor`**, at three places. The Docker runtime
+     (given `redactor: createRedactor` by both composition roots) redacts each container's output by
+     its deployment's secrets, so the collector writes the runtime lines as they come
+     (`runtimeRedacts`, no second masking) and also captures, after a restart of the node, a
+     deployment whose values this process no longer knows (the runtime reads them from the tmpfs;
+     AA's limit applies to `env`-only secrets). The collector redacts the build lines on the node
+     (`agentRedactor`, `apps/agent/src/logs/index.ts`) with the resource's last values known from
+     `RuntimeContext.resolveSecret`, the revision's own being resolved after the build. The API
+     masks a build log after the fact with `deploymentSecrets.read` when it serves it
+     (`frozenSecretsRedaction`, `control-plane/logs.ts`). `apiRedactor` and `RedactorFactory`
+     remain for a runtime that does not redact (the collector then skips a deployment with unknown
+     values, `logs.capture_skipped`, rather than write it unredacted).
+179. **Runtime capture follows the deployment last applied on the node**: `captureRuntimeLogs`
+     wraps the runtime (agent and LocalAgent alike); a successful `apply` attaches the deployment
+     with output from the start of the apply, `reconcile` reattaches the active deployments after a
+     restart, `remove` detaches. During an apply the previous capture is sealed: it reads its old
+     containers to their end but follows no new ones, which would mix the next revision's lines into
+     it (found by the Docker test). A new follow after a container restart skips the lines it already
+     wrote (Docker's `since` has a one second resolution).
+180. **File log details**: page offsets count the lines of the segments still kept, so they shift
+     when the oldest segment goes; a line is cut at 16 KiB; `prune` runs when a deployment of the
+     resource starts writing, so the logs of a removed resource stay on the node until its state
+     directory is cleaned.
+181. **Forwarders and retention are configured per node** by environment, the same on the agent and
+     on the API: `ACORN_LOG_FORWARD_FILE` (a JSON file of one `LogForwarderSettings` or up to eight,
+     a file since OTLP headers may hold credentials), `ACORN_LOG_RETENTION_REVISIONS`,
+     `ACORN_LOG_MAX_FILE_BYTES`, `ACORN_LOG_SEGMENTS`, `ACORN_EDGE_STATS=false`. Nothing is in the
+     database nor the UI. Loki labels: `source`, `project_id`, `environment_id`, `resource_id`,
+     `revision`, `stream`, `service` and the configured ones (no deployment id: cardinality); OTLP
+     resource attributes `ntacorn.*`. A refused batch stays in the buffer, the oldest lines are
+     dropped beyond 10 000 and counted.
+182. **API reading of a revision**: `DeploymentLogsQuery` gains `tail` (contracts). The runtime
+     stream of the current deployment, followed, stays the live output of its containers; otherwise
+     the API returns the revision's file logs (stdout and stderr merged by time, the last 1 000 lines
+     by default), the live output standing in while the node has none yet; a purged revision
+     answers 404 `NOT_FOUND`. `acorn logs <resource> --revision N-3` (or a number, or `N`),
+     `--deployment <id>` and `--tail`. The API has no `GET /domains/:id`: the stats page
+     (`/domains/:id?resource=<id>`) finds the host in its resource's domains.
+183. **Edge statistics limits**: at most 1 000 hosts per minute (the Host header is the client's),
+     a reservoir of 2 048 durations per host and minute for the p95. Statistics are on by default
+     when the settings are loaded (`index.ts` of both apps) and off for a `bootstrap` or `startAgent`
+     without them (tests).
+184. **Ports of AB**: Compose project `ntacorn-lotab`, PostgreSQL 55600, Redis 56520, fake Loki 18720,
+     fake OTLP 18721, `acorn-caddy-lotab` on 18722 and 18723 with its own label prefix
+     (`lotab_caddy`), so that the other lots' edges on the shared daemon never route its test host.

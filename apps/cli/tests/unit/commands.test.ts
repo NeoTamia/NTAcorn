@@ -346,6 +346,24 @@ describe("deployments", () => {
           .map(line => JSON.parse(line).line)
       ).toEqual(["Step 1/2", "Step 2/2"]);
     }));
+
+  test("logs --revision reads a past revision of the resource (M5-E)", () =>
+    session(async ({ api, acorn }) => {
+      await withResource(api, acorn);
+      for (let index = 0; index < 5; index += 1)
+        // oxlint-disable-next-line no-await-in-loop -- revisions in order
+        await acorn("deploy", "web");
+      api.logStream = 'data: {"at":"2026-12-25T10:00:00.000Z","stream":"stdout","line":"revision 2"}\n\n';
+      const second = api.deployments.find(deployment => deployment.revision === 2);
+      const result = await acorn("logs", "web", "--revision", "N-3", "--stream", "runtime", "--tail", "50");
+      expect(result).toMatchObject({ code: 0, out: "revision 2\n" });
+      expect(api.requests.at(-1)?.path).toBe(`/api/v1/deployments/${second?.id}/logs?stream=runtime&tail=50`);
+      expect((await acorn("logs", "web", "--revision", "2")).code).toBe(0);
+      expect(api.requests.at(-1)?.path).toBe(`/api/v1/deployments/${second?.id}/logs`);
+      expect((await acorn("logs", "web", "--revision", "N-9")).code).not.toBe(0);
+      expect((await acorn("logs", "web", "--revision", "last")).code).toBe(2);
+      expect((await acorn("logs", "--deployment", String(second?.id))).code).toBe(0);
+    }));
 });
 
 describe("acorn validate", () => {

@@ -21,7 +21,12 @@ export interface NavSection {
  * Servers and Git; the shell needs no other change.
  */
 export const NAV_SECTIONS: readonly NavSection[] = [
-  { label: "Projects", to: "/", icon: FolderGit2, match: ["/projects", "/environments", "/resources", "/deployments"] },
+  {
+    label: "Projects",
+    to: "/",
+    icon: FolderGit2,
+    match: ["/projects", "/environments", "/resources", "/deployments", "/domains"],
+  },
   { label: "Servers", to: "/servers", icon: Server, match: ["/servers"] },
   { label: "Git", to: "/git", icon: GitBranch, match: ["/git"] },
   // Lot X: previews, users (invitations, API tokens) and settings (the audit log).

@@ -25,6 +25,20 @@ export interface LocalAgentOptions {
   openTerminal?: ((ref: RuntimeResourceRef, options: TerminalOpenOptions) => Promise<TerminalChannel>) | undefined;
   /** Manual certificates of the local edge (M5-L, lot AE). Absent: refused as NOT_IMPLEMENTED. */
   manualCertificates?: Pick<ManualCertificateInstaller, "install" | "remove"> | undefined;
+  /**
+   * M5 (lot AB): the file logs and edge statistics of the local node (observability/node.ts), whose
+   * runtime is the one given here. Absent: the M5 log methods are absent too.
+   */
+  logs?: LocalAgentLogs | undefined;
+}
+
+/**
+ * What the LocalAgent needs of the node logs of the control plane's host. Build lines are not
+ * written twice on this host: the control plane's build log is the local node's.
+ */
+export interface LocalAgentLogs {
+  readDeploymentLogs: NonNullable<AgentClient["readDeploymentLogs"]>;
+  edgeStats: NonNullable<AgentClient["edgeStats"]>;
 }
 
 /** Every host stays `pending`, as in M1: what a LocalAgent without a prober answers. */
@@ -46,10 +60,11 @@ export const pendingProbe: CertificateProbe = async hosts => {
  */
 export function createLocalAgent(
   runtime: RuntimeAdapter,
-  { builders, probeCertificates = pendingProbe, openTerminal, manualCertificates }: LocalAgentOptions = {}
+  { builders, probeCertificates = pendingProbe, openTerminal, manualCertificates, logs }: LocalAgentOptions = {}
 ): AgentClient {
   return {
     ...(openTerminal ? { openTerminal } : {}),
+    ...(logs ? { readDeploymentLogs: logs.readDeploymentLogs, edgeStats: logs.edgeStats } : {}),
     // M5-L: the API validated the upload; the installer writes it into the local acorn-caddy.
     ...(manualCertificates
       ? {
