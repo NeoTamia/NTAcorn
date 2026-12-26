@@ -1149,7 +1149,10 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      `apps/api/src/{env,index,logger}.ts`, `apps/api/src/agent/local.ts`, `apps/agent/src/{bootstrap.ts,operations/*}`,
      `packages/agent-client/src/remote.ts`, `packages/core/src/secrets.ts`, the API test harness, the
      tests that expected databases to be refused or the backup routes to answer 501, `.env.example`
-     and the web navigation (settings section and palette).
+     and the web navigation (settings section and palette). `servers.integration.test.ts` waits for
+     the delayed check of a join before counting missed heartbeats: under the load of the whole
+     suite that check could run during the three ticks and merge with one of them (one heartbeat in
+     flight per server), leaving the server online.
 188. **Ports of AD**: Compose project `ntacorn-lotad`, PostgreSQL 55620, Redis 56540, the S3 test
      server on 18740 (`TEST_MINIO_PORT`); the M1 acceptance ran with `ntacorn-lotad-poc` and
      `ntacorn-lotad-edge` (55621, 56541, API 18742, edge 18743 and 18744).
