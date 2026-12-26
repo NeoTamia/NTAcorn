@@ -5,6 +5,7 @@ import {
   type AgentClient,
   type Builder,
   type CertificateProbeResult,
+  type LogSink,
   type RuntimeAdapter,
   type RuntimeResourceRef,
   type TerminalChannel,
@@ -22,6 +23,18 @@ export interface LocalAgentOptions {
   probeCertificates?: CertificateProbe | undefined;
   /** Interactive exec in the local containers (M4-E, terminal/docker.ts). Absent: no terminal. */
   openTerminal?: ((ref: RuntimeResourceRef, options: TerminalOpenOptions) => Promise<TerminalChannel>) | undefined;
+  /**
+   * M5 (lot AB): the file logs and edge statistics of the local node (observability/node.ts), whose
+   * runtime is the one given here. Absent: the M5 log methods are absent too.
+   */
+  logs?: LocalAgentLogs | undefined;
+}
+
+/** What the LocalAgent needs of the node logs of the control plane's host. */
+export interface LocalAgentLogs {
+  buildSink(target: { resourceId: string; deploymentId: string; projectId: string; environmentId: string }): LogSink;
+  readDeploymentLogs: NonNullable<AgentClient["readDeploymentLogs"]>;
+  edgeStats: NonNullable<AgentClient["edgeStats"]>;
 }
 
 /** Every host stays `pending`, as in M1: what a LocalAgent without a prober answers. */
@@ -43,10 +56,11 @@ export const pendingProbe: CertificateProbe = async hosts => {
  */
 export function createLocalAgent(
   runtime: RuntimeAdapter,
-  { builders, probeCertificates = pendingProbe, openTerminal }: LocalAgentOptions = {}
+  { builders, probeCertificates = pendingProbe, openTerminal, logs }: LocalAgentOptions = {}
 ): AgentClient {
   return {
     ...(openTerminal ? { openTerminal } : {}),
+    ...(logs ? { readDeploymentLogs: logs.readDeploymentLogs, edgeStats: logs.edgeStats } : {}),
     async deploy(spec, ctx) {
       const labelled = withServerLabels(spec, LOCAL_SERVER_ID);
       const applied = await runtime.apply(labelled, ctx);
@@ -69,7 +83,17 @@ export function createLocalAgent(
       const builder = builders?.find(request.build.type);
       if (!builder)
         throw new AcornError("UNSUPPORTED_BUILD_TYPE", `Builds of type ${request.build.type} are not supported`);
-      return builder.build(request, { signal: ctx.signal, log: ctx.log });
+      // M5-E: the build output also goes to the node's file log of the deployment.
+      const file = logs?.buildSink(request);
+      const log: LogSink = file
+        ? {
+            write: line => {
+              file.write(line);
+              ctx.log.write(line);
+            },
+          }
+        : ctx.log;
+      return builder.build(request, { signal: ctx.signal, log });
     },
     probeCertificates: hosts => probeCertificates(hosts),
   };

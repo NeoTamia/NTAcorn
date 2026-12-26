@@ -12,7 +12,7 @@ import {
   type Resource,
 } from "@neotamia/ntacorn-contracts";
 import { errorFields } from "../logger";
-import { buildLogLines, buildLogPath, sseResponse } from "./logs";
+import { buildLogPath, deploymentLogSource, sseResponse } from "./logs";
 import { ensureActive, type ControlPlaneDependencies, type Lookups } from "./types";
 import { toDeployment, toDeploymentDetail } from "./views";
 
@@ -136,22 +136,33 @@ export function createDeploymentService(dependencies: ControlPlaneDependencies, 
       return { items: await repositories.deployments.listEvents(deploymentId) };
     },
 
-    async logs(deploymentId: string, query: { stream?: "build" | "runtime"; follow?: boolean }, headers = {}) {
+    /** Build or runtime lines of a revision (control-plane/logs.ts, M5-E). */
+    async logs(
+      deploymentId: string,
+      query: { stream?: "build" | "runtime"; follow?: boolean; tail?: number },
+      headers = {}
+    ) {
       const record = await deployment(deploymentId);
-      const follow = query.follow ?? false;
-      if ((query.stream ?? "build") === "build") {
-        const path = buildLogPath(dependencies.stateDir, deploymentId);
-        const finished = async () => {
-          const current = await store.get(deploymentId);
-          return !current || !(current.status === "queued" || isInFlight(current.status));
-        };
-        return sseResponse(signal => buildLogLines(path, { follow, finished, signal }), headers);
-      }
-      // Runtime logs belong to the resource: they show what runs now, whatever the revision.
       const resource = await find.resource(record.resourceId);
-      const ref = await find.runtimeRef(resource);
-      const agent = await agentOf(resource);
-      return sseResponse(() => agent.logs(ref, { follow, tail: 500 }), headers);
+      const finished = async () => {
+        const current = await store.get(deploymentId);
+        return !current || !(current.status === "queued" || isInFlight(current.status));
+      };
+      const source = await deploymentLogSource(
+        {
+          buildLogPath: buildLogPath(dependencies.stateDir, deploymentId),
+          finished,
+          // The active deployment, or one the pipeline is applying: its containers are the live ones.
+          current: async () =>
+            !(await finished()) || (await repositories.deployments.findActive(resource.id))?.id === deploymentId,
+          agent: async () => ({
+            agent: await agentOf(resource),
+            ref: { ...(await find.runtimeRef(resource)), deploymentId },
+          }),
+        },
+        query
+      );
+      return sseResponse(source, headers);
     },
 
     /** NTA-30: restarts the containers of the active deployment, without a new revision. */

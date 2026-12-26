@@ -30,11 +30,14 @@ import {
 import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
+import type { NodeLogs } from "@neotamia/ntacorn-logs";
 import { createOpensslCertificateAuthority, mtlsFetch } from "@neotamia/ntacorn-transport-mtls";
 import { createLocalAgent, type CertificateProbe } from "./agent/local";
 import { createAgentRegistry, type AgentDirectory, type RemoteAgentFactory, type ServerAgents } from "./agent/registry";
 import { createControlPlaneIdentity, createRemoteAgentFactory, lazyCertificateAuthority } from "./agent/remote";
 import { createGitCredentialPort, createGitHubIntegration, type GitHubIntegration } from "./git/github";
+import type { Logger } from "./logger";
+import { createLocalNodeLogs, localAgentLogs, type ObservabilitySettings } from "./observability/node";
 import { createDockerTerminals } from "./terminal/docker";
 import { createFileWorkspace } from "./worker/workspace";
 
@@ -78,6 +81,9 @@ export interface PlatformOptions {
   probeCertificates?: CertificateProbe | undefined;
   /** M3: the GitHub App. Without it, no App is ever configured and linked sources clone without a token. */
   git?: PlatformGitOptions | undefined;
+  /** M5 (lot AB): file logs, forwarders and edge statistics of the local node. Default: no forwarder, no statistics. */
+  observability?: ObservabilitySettings | undefined;
+  log?: Logger | undefined;
 }
 
 /** What the GitHub integration reads from the database (M3). */
@@ -108,6 +114,8 @@ export interface Platform {
   /** GitHub provider, Deployments reporter and App setup (lot P, M3). */
   git: GitHubIntegration;
   pipeline: DeploymentPipeline;
+  /** M5 (lot AB): the local node's logs; `close` at shutdown. */
+  logs: NodeLogs;
 }
 
 /** Directory of an API without servers: everything is on the local server. */
@@ -137,9 +145,10 @@ export function bootstrap(options: PlatformOptions): Platform {
   edges.register("caddy", createCaddyEdge({ containerName: options.edgeContainer }));
 
   const runtimes = createRegistry<RuntimeAdapter>("runtimes");
-  runtimes.register(
-    "docker",
-    createDockerRuntime({
+  // M5-E (lot AB): what the local runtime applies is captured into the node's file logs.
+  const logs = createLocalNodeLogs({
+    stateDir: options.stateDir,
+    runtime: createDockerRuntime({
       socketPath: options.dockerSocket,
       edge: edges.get("caddy"),
       emitter: createComposeEmitter(),
@@ -148,8 +157,13 @@ export function bootstrap(options: PlatformOptions): Platform {
       // I25: the local reconcile and removals only touch the local server's objects, so a remote
       // agent running on the same daemon is left alone.
       serverId: LOCAL_SERVER_ID,
-    })
-  );
+    }),
+    edgeContainer: edges.get("caddy").containerName,
+    dockerSocket: options.dockerSocket,
+    settings: options.observability,
+    log: options.log,
+  });
+  runtimes.register("docker", logs.runtime);
 
   const builders = createRegistry<Builder>("builders");
   builders.register("image", createImageBuilder());
@@ -169,6 +183,7 @@ export function bootstrap(options: PlatformOptions): Platform {
       instanceId: options.instanceId,
       serverId: LOCAL_SERVER_ID,
     }).open,
+    logs: localAgentLogs(logs),
   });
   const certificateAuthority =
     options.certificateAuthority ??
@@ -214,5 +229,5 @@ export function bootstrap(options: PlatformOptions): Platform {
     leaseMs: options.leaseMs,
   });
 
-  return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, git, pipeline };
+  return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, git, pipeline, logs };
 }

@@ -22,6 +22,8 @@ import { loadApiEnv } from "./env";
 import { createRedisGitEventQueue } from "./git/queue";
 import { createMemoryManifestStateStore, createRedisManifestStateStore } from "./git/states";
 import { createGitWorker, type GitWorker } from "./git/worker";
+import { createEdgeStatsCollector } from "./observability/collector";
+import { loadObservabilitySettings } from "./observability/node";
 import { errorFields, log } from "./logger";
 import { createLocalCancellationChannel, createRedisCancellationChannel } from "./worker/cancellation";
 import { createRedisDeploymentQueue } from "./worker/redis-queue";
@@ -30,6 +32,8 @@ import { createDeploymentWorker, type DeploymentWorker } from "./worker/worker";
 export type { App } from "./app";
 
 const env = await loadApiEnv();
+// M5 (lot AB): retention and forwarders of the local node's logs, edge statistics.
+const observability = await loadObservabilitySettings(process.env);
 const authSettings = await loadAuthSettings(process.env, { apiPort: env.port });
 const { client, db } = createDatabase(env.databaseUrl);
 if (!env.adminToken) log("warn", "auth.no_admin_token");
@@ -74,6 +78,8 @@ const platform = bootstrap({
     apiUrl: env.githubApiUrl,
     webUrl: env.githubWebUrl,
   },
+  observability,
+  log,
 });
 if (!env.localAgent) log("warn", "agent.local_disabled");
 await syncLocalServer(repositories.servers, env.localAgent);
@@ -85,6 +91,14 @@ const supervisor = createServerSupervisor({
   certificateAuthority: platform.certificateAuthority,
   bus: platform.bus,
   heartbeatMs: env.heartbeatMs,
+  log,
+});
+
+// M5-G (lot AB): hourly statistics of every server's edge, read from its agent each minute.
+const edgeStats = createEdgeStatsCollector({
+  servers: repositories.servers,
+  edgeStats: repositories.edgeStats,
+  agents: platform.agents,
   log,
 });
 
@@ -202,6 +216,7 @@ try {
   }
   // Heartbeat, certificate probes and renewal: after the start-up reconcile, like the worker.
   if (!stopping) supervisor.start();
+  if (!stopping) edgeStats.start();
 } catch (error) {
   log("error", "startup.failed", errorFields(error));
   await client.end();
@@ -217,10 +232,12 @@ async function shutdown(): Promise<void> {
   try {
     await app.stop();
     await supervisor.stop();
+    await edgeStats.stop();
     await gitWorker?.stop();
     await worker?.stop({ timeoutMs: 15_000 });
     await controlPlane.idle();
     controlPlane.close();
+    await platform.logs.close();
     queue?.close();
     gitEvents?.close();
     manifestStates.close();
