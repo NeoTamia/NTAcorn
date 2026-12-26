@@ -488,4 +488,22 @@ describe("certificate renewal", () => {
     // Not due any more.
     expect((await h.supervisor.renewal.renewDue()).map(entry => entry.id)).not.toContain(server.id);
   });
+
+  test("the pin is the certificate the CA signed, never a fingerprint the agent reports (L4)", async () => {
+    const server = await onlineServer();
+    const remote = h.remoteAgent(server.id);
+    remote.reportedFingerprint = "ab".repeat(32);
+    await h.database.db
+      .update(servers)
+      .set({ certificateExpiresAt: sql`now() + interval '10 days'` })
+      .where(eq(servers.id, server.id));
+    try {
+      expect((await h.supervisor.renewal.renewDue()).map(entry => entry.id)).not.toContain(server.id);
+    } finally {
+      remote.reportedFingerprint = undefined;
+    }
+    const stored = (await h.api("GET", `/servers/${server.id}`)).body;
+    expect(stored.certificateFingerprint).not.toBe("ab".repeat(32));
+    expect(stored.certificateFingerprint).toBe(server.certificateFingerprint);
+  });
 });
