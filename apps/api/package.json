@@ -19,6 +19,7 @@
     "typecheck": "bun check"
   },
   "dependencies": {
+    "@better-auth/passkey": "catalog:",
     "@elysia/cors": "catalog:",
     "@elysia/openapi": "catalog:",
     "@neotamia/ntacorn-agent-client": "workspace:*",
@@ -30,9 +31,11 @@
     "@neotamia/ntacorn-edge-caddy": "workspace:*",
     "@neotamia/ntacorn-git-cli": "workspace:*",
     "@neotamia/ntacorn-git-github": "workspace:*",
+    "@neotamia/ntacorn-permissions": "workspace:*",
     "@neotamia/ntacorn-project-config": "workspace:*",
     "@neotamia/ntacorn-runtime-docker": "workspace:*",
     "@neotamia/ntacorn-transport-mtls": "workspace:*",
+    "better-auth": "catalog:",
     "drizzle-orm": "catalog:",
     "elysia": "catalog:",
     "typebox": "catalog:"
