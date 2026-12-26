@@ -16,7 +16,7 @@
 //
 // Criterion 9 replays the M1 acceptance (bun run check and the integration tests included) on its
 // reserved ports and the same edge, then the M2 acceptance in Compose projects prefixed
-// `ntacorn-m3-m2` on ports 18620 to 18629.
+// `ntacorn-m3-m2` on ports 18620 to 18627 (the M3_M2_* variables override them).
 //
 // Everything the run creates carries the label of a fresh NTAcorn instance, belongs to one of its
 // Compose projects or lives in its temporary directory, and is removed at the end unless --keep.
@@ -997,16 +997,16 @@ async function nonRegression(): Promise<void> {
           "M2",
           ["bun", "run", "test:acceptance:m2", "--skip-checks"],
           {
-            M2_POSTGRES_PORT: "18620",
-            M2_REDIS_PORT: "18621",
-            M2_API_PORT: "18622",
-            M2_AGENT_PORT: "18623",
-            M2_NODE_HTTP_PORT: "18624",
-            M2_NODE_HTTPS_PORT: "18625",
-            M2_EDGE_HTTP_PORT: "18626",
-            M2_EDGE_HTTPS_PORT: "18627",
-            M2_EDGE_CONTAINER: "acorn-caddy-m3-m2",
-            M2_PLATFORM_NETWORK: "acorn-platform-m3-m2",
+            M2_POSTGRES_PORT: env.M3_M2_POSTGRES_PORT ?? "18620",
+            M2_REDIS_PORT: env.M3_M2_REDIS_PORT ?? "18621",
+            M2_API_PORT: env.M3_M2_API_PORT ?? "18622",
+            M2_AGENT_PORT: env.M3_M2_AGENT_PORT ?? "18623",
+            M2_NODE_HTTP_PORT: env.M3_M2_NODE_HTTP_PORT ?? "18624",
+            M2_NODE_HTTPS_PORT: env.M3_M2_NODE_HTTPS_PORT ?? "18625",
+            M2_EDGE_HTTP_PORT: env.M3_M2_EDGE_HTTP_PORT ?? "18626",
+            M2_EDGE_HTTPS_PORT: env.M3_M2_EDGE_HTTPS_PORT ?? "18627",
+            M2_EDGE_CONTAINER: env.M3_M2_EDGE_CONTAINER ?? "acorn-caddy-m3-m2",
+            M2_PLATFORM_NETWORK: env.M3_M2_PLATFORM_NETWORK ?? "acorn-platform-m3-m2",
             M2_COMPOSE_PROJECT: m2Project,
             M2_NODE_COMPOSE_PROJECT: `${m2Project}-node2`,
             M2_NODE_CONTAINER: `${m2Project}-node2`,

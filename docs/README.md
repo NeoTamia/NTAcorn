@@ -752,3 +752,13 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 116.  **Ports of S6**: Compose project `ntacorn-s6`, PostgreSQL 55550, Redis 56470; the pilot moved the
       test API from 18620 (spec M4 4.5, now used by the M3 acceptance) to 18695. S6 starts no API
       listener in its tests.
+
+### Found during lot J3 (M3 follow-ups)
+
+117. **Criterion 9 of the M3 acceptance takes `M3_M2_*` overrides** for the ports, edge container and
+     platform network of its M2 run (see [docs/git.md](git.md)), so that two M3 runs can share a
+     Docker engine. The defaults are unchanged.
+118. **A deployment is `active` a moment before its resource is `running`**: the pipeline activates the
+     deployment, records the event, then sets the resource status. The window is one statement and
+     the deployment stays the source of truth, so the order is kept; the integration test
+     `runs to active` now waits for both.
