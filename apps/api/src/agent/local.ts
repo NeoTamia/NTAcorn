@@ -3,6 +3,10 @@ import {
   LOCAL_SERVER_ID,
   withServerLabels,
   type AgentClient,
+  type BackupEndpoint,
+  type BackupTransfer,
+  type BackupTransferContext,
+  type BackupTransferResult,
   type Builder,
   type CertificateProbeResult,
   type RuntimeAdapter,
@@ -23,6 +27,9 @@ export interface LocalAgentOptions {
   probeCertificates?: CertificateProbe | undefined;
   /** Interactive exec in the local containers (M4-E, terminal/docker.ts). Absent: no terminal. */
   openTerminal?: ((ref: RuntimeResourceRef, options: TerminalOpenOptions) => Promise<TerminalChannel>) | undefined;
+  /** M5 (lot AD): backup, restore and seed transfers on the local engine. Absent: no backups. */
+  transferBackup?:
+    ((transfer: BackupTransfer, ctx: BackupTransferContext) => Promise<BackupTransferResult>) | undefined;
   /** Manual certificates of the local edge (M5-L, lot AE). Absent: refused as NOT_IMPLEMENTED. */
   manualCertificates?: Pick<ManualCertificateInstaller, "install" | "remove"> | undefined;
   /**
@@ -39,6 +46,15 @@ export interface LocalAgentOptions {
 export interface LocalAgentLogs {
   readDeploymentLogs: NonNullable<AgentClient["readDeploymentLogs"]>;
   edgeStats: NonNullable<AgentClient["edgeStats"]>;
+}
+
+/** The server label on the specs of a transfer's sources, as a local deploy applies them (I25). */
+function onLocalServer(transfer: BackupTransfer): BackupTransfer {
+  const endpoint = (side: BackupEndpoint): BackupEndpoint =>
+    side.kind === "source"
+      ? { kind: "source", subject: { ...side.subject, spec: withServerLabels(side.subject.spec, LOCAL_SERVER_ID) } }
+      : side;
+  return { ...transfer, from: endpoint(transfer.from), to: endpoint(transfer.to) };
 }
 
 /** Every host stays `pending`, as in M1: what a LocalAgent without a prober answers. */
@@ -60,10 +76,20 @@ export const pendingProbe: CertificateProbe = async hosts => {
  */
 export function createLocalAgent(
   runtime: RuntimeAdapter,
-  { builders, probeCertificates = pendingProbe, openTerminal, manualCertificates, logs }: LocalAgentOptions = {}
+  {
+    builders,
+    probeCertificates = pendingProbe,
+    openTerminal,
+    transferBackup,
+    manualCertificates,
+    logs,
+  }: LocalAgentOptions = {}
 ): AgentClient {
   return {
     ...(openTerminal ? { openTerminal } : {}),
+    ...(transferBackup
+      ? { transferBackup: (_idempotencyKey, transfer, ctx) => transferBackup(onLocalServer(transfer), ctx) }
+      : {}),
     ...(logs ? { readDeploymentLogs: logs.readDeploymentLogs, edgeStats: logs.edgeStats } : {}),
     // M5-L: the API validated the upload; the installer writes it into the local acorn-caddy.
     ...(manualCertificates

@@ -1146,3 +1146,89 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
 184. **Ports of AB**: Compose project `ntacorn-lotab`, PostgreSQL 55600, Redis 56520, fake Loki 18720,
      fake OTLP 18721, `acorn-caddy-lotab` on 18722 and 18723 with its own label prefix
      (`lotab_caddy`), so that the other lots' edges on the shared daemon never route its test host.
+
+### Found during lot AD (backups and seed)
+
+185. **Backups run on the node, through the agent.** The contracts gain a `backup` operation kind,
+     `BackupTransfer` (`from` and `to`, each a source subject or a destination object, and an
+     optional `encryptionKey`) and the optional `AgentClient.transferBackup`: a backup is a source to
+     an object, a restore an object to a source, a `prod-snapshot` seed a source to a source, so
+     pg_dump streams straight into pg_restore. The LocalAgent runs `createBackupTransferRunner` of
+     `@neotamia/ntacorn-backup/transfer` in process, acorn-agent in its operation runner. Destination
+     credentials, database passwords and the backup key travel in the operation body, in memory,
+     never journaled; the subjects carry the agent's server label like a deploy (I25).
+186. **The postgres sidecar is the database's own image** (same major, pinned, already on the node)
+     rather than a separate `postgres:<major>` tag; `SidecarOptions.images.postgres` overrides it. It
+     joins the resource's network and reaches `<slug>.<environment>`, the password in its environment
+     (`--env PGPASSWORD`, read from the Docker CLI's own), never an argument. The restore is
+     `pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error`: what the dump
+     holds is replaced in one transaction, other objects stay.
+187. **A volume restore replaces the content** of its target volume. `RestoreBackup.volume` names
+     another key of the resource: the volume `acorn-v-<resource>-<key>` is created with the
+     resource's labels and `retain`, so it goes with the resource (delete-all). The running
+     containers are not stopped: stop the resource before restoring into its live volume. A backup
+     refuses a missing volume (`docker run -v` would create an empty one).
+188. **Postgres images are pinned by digest** (`POSTGRES_IMAGES`: 16.16, 17.12, 18.7, multi-arch
+     indexes), which replaces the unpinned `postgres:<version>` of deviation 148. A version naming a
+     major or its pinned release runs the pinned image; any other release (`17.2`) runs its tag.
+     `deployments.ts` gives a database the image source ref, the trigger engine too.
+189. **Database credentials** are secret resource variables generated when a postgres database is
+     created (a `resource.created` subscriber): `POSTGRES_PASSWORD` (24 random bytes) and
+     `DATABASE_URL` (`postgres://postgres:<password>@<slug>.<environment>:5432/postgres`). A preview
+     copy keeps the password and gets the URL of its own host. Both stay out of the spec: the
+     password is a `DeploymentSpec.secrets` entry with an `env` target `POSTGRES_PASSWORD`, and a
+     binding to a postgres database injects `<PREFIX>_URL`, and `DATABASE_URL` when it is the only
+     database bound and the resource does not define it, as references to the database's own
+     `DATABASE_URL` (`ResolvedBinding.secrets`, additive contract); lot AA's `secrets` step resolves
+     and freezes them. Its builtin provider resolves only the deployed resource's variables: it now
+     also resolves a bound postgres database's `DATABASE_URL`, nothing else of it, when the deployed
+     resource binds to that database in its environment. Changing `POSTGRES_PASSWORD` after the
+     first start does not change the cluster's password.
+190. **Retention keeps what every bound allows**: the `count` most recent succeeded runs and those
+     younger than `maxAge`, the most recent success always; failed runs stay as history. A local
+     destination is a folder of the node: the control plane deletes its objects only for resources
+     of the local server and otherwise logs `backup.retention_skipped` and keeps the runs.
+191. **The scheduler** is a loop of the API process (`ACORN_BACKUP_SCHEDULER_MS`, 30 s), not a Redis
+     queue: it takes due policies and claims each occurrence by compare-and-set on `nextRunAt`
+     (`backupPolicies.scheduled(..., previous)`), so several API processes never run it twice, and a
+     policy has one run in flight (partial unique index). Runs left queued or running by a stopped
+     control plane fail as `INTERRUPTED` at start. `nextRunAt` is set on creation and when the
+     schedule or `enabled` changes, cleared when disabled.
+192. **The backup before a production deployment** (`preDeploy`) runs for the environment `production`
+     only, in a hook around the pipeline agents' `deploy` (`agentsWithBackups` of `bootstrap.ts`), so
+     the core is unchanged. A first deployment has nothing to back up. A failed backup fails the
+     deployment with `BACKUP_FAILED` before the runtime changes.
+193. **Preview seeds**: a preview copies, besides the repository-linked resources, the template's
+     databases they bind to and the seed policy's database (bindings remapped, credentials copied),
+     and the trigger engine queues those databases before the applications. The `seed` step of an
+     application waits up to 10 minutes for the preview's database to run, then seeds once per
+     preview: the new table `preview_seeds` (migration `20261226175639_preview_seeds`, after `20261226173036_certificate_expiry_alerts`) holds the claim, taken again after a failure or 30
+     minutes. `prod-snapshot` needs the template database on the preview's server (M3-F keeps it
+     there); `s3` restores the run `runId`, else the latest succeeded run of `policyId`. A seed
+     policy creates the preview policy row with its defaults when the project has none.
+194. **Encryption**: AES-256-GCM in 64 KiB records (header `ACBK` v1 and a random 7-byte nonce
+     prefix, a flag on the last record, the header as associated data), so a stream is encrypted on
+     the node and checked chunk by chunk; a flipped, cut or extended stream fails `RESTORE_FAILED`.
+     `ACORN_BACKUP_KEY_FILE` is a file only and is refused when equal to the instance key.
+195. **API**: destinations belong to the principal's organization (`orgId`, else the default one) and
+     a policy only uses one of its resource's organization; `runNow` answers the queued run, the run
+     going on in the background; a restore answers 202 and emits `restore.succeeded` or
+     `restore.failed`, `backup.failed` carries `{ projectId, environmentId, resourceId, policyId,
+runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`,
+     `backupRuns.failInterrupted`, `previewSeeds`.
+196. **CLI and web**: `acorn backup run <resource> [--policy] [--wait]`, `acorn backup list <resource>
+[--policy]`, `acorn backup restore <run> [--into <resource>] [--volume <key>]`; policies and
+     destinations through the web UI or the API. Web: `/settings/backups` (destinations) and the
+     Backups tab of a resource (policies, run now, history with size, duration and error, restore).
+     The seed policy has no page yet (API only).
+197. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,types,index}.ts`,
+     `apps/api/src/{env,index,logger}.ts`, `apps/api/src/agent/local.ts`, `apps/agent/src/{bootstrap.ts,operations/*}`,
+     `packages/agent-client/src/remote.ts`, `apps/api/src/secrets/builtin.ts` (lot AA, see 189), the API test harness, the
+     tests that expected databases to be refused or the backup routes to answer 501, `.env.example`
+     and the web navigation (settings section and palette). `servers.integration.test.ts` waits for
+     the delayed check of a join before counting missed heartbeats: under the load of the whole
+     suite that check could run during the three ticks and merge with one of them (one heartbeat in
+     flight per server), leaving the server online.
+198. **Ports of AD**: Compose project `ntacorn-lotad`, PostgreSQL 55620, Redis 56540, the S3 test
+     server on 18740 (`TEST_MINIO_PORT`); the M1 acceptance ran with `ntacorn-lotad-poc` and
+     `ntacorn-lotad-edge` (55621, 56541, API 18742, edge 18743 and 18744).

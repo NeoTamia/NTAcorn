@@ -304,6 +304,10 @@ describe("heartbeat and I24", () => {
 
   test("an agent answering for another server is refused", async () => {
     const server = await onlineServer();
+    // The join schedules its own check (joinCheckDelayMs): once it has run, it cannot merge with
+    // one of the ticks below (one heartbeat in flight per server) and leave a miss uncounted.
+    await Bun.sleep(100);
+    await h.supervisor.idle();
     const remote = h.remoteAgent(server.id);
     const health = remote.health.bind(remote);
     remote.health = async () => ({ ...(await health()), serverId: LOCAL_SERVER_ID });

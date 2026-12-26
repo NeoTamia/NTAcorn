@@ -8,7 +8,7 @@ import {
   type ResourceSpec,
 } from "@neotamia/ntacorn-contracts";
 import { WHOAMI } from "@neotamia/ntacorn-test-utils";
-import { deriveDeploymentSpec, resolveInheritance, specHash } from "@/index";
+import { databaseUrlSecretRef, deriveDeploymentSpec, resolveInheritance, specHash } from "@/index";
 import { IDS, context, deriveInput } from "./helpers";
 
 const DB_ID = "01940000-0000-7000-8000-0000000000d1";
@@ -54,7 +54,16 @@ describe("bindings (NTA-83)", () => {
     const { config } = resolveInheritance(ctx);
     expect(config.bindings).toEqual([
       { resourceId: CACHE_ID, prefix: "JOBS_QUEUE", host: "cache.production", port: 6379 },
-      { resourceId: DB_ID, prefix: "MAIN_DB", host: "main-db.production", port: 5432 },
+      {
+        resourceId: DB_ID,
+        prefix: "MAIN_DB",
+        host: "main-db.production",
+        port: 5432,
+        secrets: [
+          { name: "MAIN_DB_URL", secretRef: databaseUrlSecretRef(DB_ID) },
+          { name: "DATABASE_URL", secretRef: databaseUrlSecretRef(DB_ID) },
+        ],
+      },
     ]);
     expect(config.sources["/bindings/0/prefix"]).toEqual({ kind: "ui" });
     expect(parseWith(EffectiveConfigSchema, undefined, config).ok).toBe(true);
@@ -66,6 +75,34 @@ describe("bindings (NTA-83)", () => {
         { name: "MAIN_DB_PORT", value: "5432" },
       ])
     );
+  });
+
+  test("give a postgres target's connection URL as secrets, never in the env (M5-J)", () => {
+    const ctx = bound([{ resourceId: DB_ID }]);
+    const { config } = resolveInheritance(ctx);
+    const spec = deriveDeploymentSpec(deriveInput(config, ctx));
+    const ref = { provider: "acorn", key: `resource/${DB_ID}/DATABASE_URL` };
+    expect(spec.secrets).toEqual([
+      { key: "DATABASE_URL", secretRef: ref, target: { kind: "env", name: "DATABASE_URL" } },
+      { key: "MAIN_DB_URL", secretRef: ref, target: { kind: "env", name: "MAIN_DB_URL" } },
+    ]);
+    expect(spec.services[0]?.secrets).toEqual(["DATABASE_URL", "MAIN_DB_URL"]);
+    expect(spec.services[0]?.env.map(entry => entry.name)).not.toContain("DATABASE_URL");
+  });
+
+  test("leave DATABASE_URL to the user, and to no database when several are bound", () => {
+    const own = bound([{ resourceId: DB_ID }], {
+      variables: [{ key: "DATABASE_URL", value: "postgres://elsewhere", isSecret: false, level: "resource" }],
+    });
+    const { config } = resolveInheritance(own);
+    expect(config.bindings?.[0]?.secrets?.map(entry => entry.name)).toEqual(["MAIN_DB_URL"]);
+
+    const replica: LinkedResource = { ...database, id: CACHE_ID, slug: "replica" };
+    const two = bound([{ resourceId: DB_ID }, { resourceId: CACHE_ID }], { linkedResources: [database, replica] });
+    const names = resolveInheritance(two)
+      .config.bindings?.flatMap(binding => binding.secrets ?? [])
+      .map(e => e.name);
+    expect(names).toEqual(["MAIN_DB_URL", "REPLICA_URL"]);
   });
 
   test("take the exposed port, else the first declared one, and skip _PORT without any", () => {

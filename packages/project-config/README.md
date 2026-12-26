@@ -68,6 +68,12 @@ another environment, the resource itself, an invalid prefix (`VALIDATION_ERROR`)
 reserved (`ACORN_*`), already a user variable at any level or injected by another binding
 (`CONFIG_CONFLICT`). A resource without bindings keeps its spec and hash.
 
+A postgres target (M5-J) also gives its connection URL as a secret, never in the env: `<PREFIX>_URL`,
+and `DATABASE_URL` when it is the only database bound and the resource does not define that
+variable itself. Both reference the database's own secret variable `DATABASE_URL`
+(`databaseUrlSecretRef`, `resource/<id>/DATABASE_URL` of the builtin provider), which the API
+generates with its password when the database is created; they become `DeploymentSpec.secrets`.
+
 ## Derivation
 
 One service named after the resource, on the network of its scope (`app`). Platform variables

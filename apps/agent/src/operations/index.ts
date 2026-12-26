@@ -1,6 +1,7 @@
 import {
   AcornError,
   type Artifact,
+  type BackupTransferResult,
   type DeployResult,
   type ErrorCode,
   type OperationEvent,
@@ -17,7 +18,7 @@ import { errorFields, silentLog, type Logger } from "../logger";
 // the control plane (deploy, build, reconcile) run here and stream their journal over SSE, so a
 // dropped connection resumes with `after=<seq>` instead of restarting the work.
 
-export type OperationResult = DeployResult | Artifact | ReconcileReport;
+export type OperationResult = DeployResult | Artifact | ReconcileReport | BackupTransferResult;
 
 export interface OperationContext {
   signal: AbortSignal;

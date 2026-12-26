@@ -1164,6 +1164,21 @@ export const seedPolicies = pgTable(
   ]
 );
 
+// M5-K (lot AD): the seed of each preview environment, taken by the first application deployment
+// and kept once done, so the seed runs once; gone with the environment.
+export const previewSeeds = pgTable(
+  "preview_seeds",
+  {
+    environmentId: uuid("environment_id")
+      .primaryKey()
+      .references(() => environments.id, { onDelete: "cascade" }),
+    status: text("status").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [check("preview_seeds_status_valid", sql`${t.status} in ('seeding', 'seeded', 'failed')`)]
+);
+
 // M5-L: one uploaded certificate per domain. The certificate and its chain are public; the key is
 // encrypted.
 export const manualCertificates = pgTable(

@@ -1,0 +1,171 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "cd360942-0e11-4690-b51c-2d9d2505e07c",
+  "prevIds": [
+    "c8b9b115-2b81-451d-85cc-ec52180d65a6"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "preview_seeds"
+      ],
+      "writes": [
+        "s|tbl|public.preview_seeds",
+        "n|tbl|public.preview_seeds",
+        "e|tbl|public.preview_seeds",
+        "n|rel|public.preview_seeds",
+        "n|type|public.preview_seeds",
+        "n|rel|public.preview_seeds_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "preview_seeds"
+      ],
+      "writes": [
+        "s|fk|public.preview_seeds.preview_seeds_environment_id_environments_id_fkey",
+        "n|fk|public.preview_seeds.preview_seeds_environment_id_environments_id_fkey",
+        "e|fk|public.preview_seeds.preview_seeds_environment_id_environments_id_fkey",
+        "n|con|public.preview_seeds.preview_seeds_environment_id_environments_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.preview_seeds",
+        "n|sch|public",
+        "n|tbl|public.environments",
+        "n|sch|public",
+        "n|col|public.preview_seeds.environment_id",
+        "n|col|public.environments.id",
+        "e|uniqueness|public.environments.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "preview_seeds",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_seeds",
+        "name": "environment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_seeds",
+        "name": "status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_seeds",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_seeds",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_seeds",
+        "name": "preview_seeds_environment_id_environments_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "environment_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "environments",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_seeds",
+        "name": "preview_seeds_pkey",
+        "columns": [
+          "environment_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "preview_seeds",
+        "name": "preview_seeds_status_valid",
+        "value": "\"status\" in ('seeding', 'seeded', 'failed')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import {
   type BackupDestinationRepository,
   type BackupPolicyRepository,
   type BackupRunRepository,
+  type PreviewSeedRepository,
   type SeedPolicyRepository,
 } from "./backups";
 import {
@@ -36,6 +37,7 @@ export interface ProductionRepositories {
   backupPolicies: BackupPolicyRepository;
   backupRuns: BackupRunRepository;
   seedPolicies: SeedPolicyRepository;
+  previewSeeds: PreviewSeedRepository;
   manualCertificates: ManualCertificateRepository;
   certificateAlerts: CertificateAlertRepository;
   edgeStats: EdgeStatsRepository;
@@ -46,7 +48,7 @@ export function createProductionRepositories(db: Database, cipher: SecretCipher 
     ...createSecretRepositories(db, cipher),
     ...createObservabilityRepositories(db),
     ...createNotificationRepositories(db, cipher),
-    ...createBackupRepositories(),
+    ...createBackupRepositories(db, cipher),
     ...createCertificateRepositories(db, cipher),
   };
 }

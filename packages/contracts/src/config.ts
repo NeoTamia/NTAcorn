@@ -4,6 +4,7 @@ import {
   EnvKeySchema,
   IdSchema,
   NetworkScopeSchema,
+  SecretRefSchema,
   type Issue,
   type SecretRef,
 } from "./common";
@@ -65,6 +66,13 @@ export const ResolvedBindingSchema = Type.Object(
     host: Type.String({ minLength: 1 }),
     /** Exposed port of the target, else its first declared port, else its engine default. */
     port: Type.Optional(Type.Integer({ minimum: 1, maximum: 65535 })),
+    /**
+     * M5-J: secrets the binding gives as environment variables, such as the `DATABASE_URL` of a
+     * postgres target (a reference to the target's own secret variable). Absent without any.
+     */
+    secrets: Type.Optional(
+      Type.Array(Type.Object({ name: EnvKeySchema, secretRef: SecretRefSchema }, { additionalProperties: false }))
+    ),
   },
   { additionalProperties: false }
 );

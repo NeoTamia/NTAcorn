@@ -57,6 +57,13 @@ interface LogFields {
   userId?: string;
   tokenId?: string;
   invitationId?: string;
+  /** Backups (lot AD): ids, sizes and counts, never a key, a password or a destination setting. */
+  policyId?: string;
+  runId?: string;
+  trigger?: string;
+  sizeBytes?: number;
+  removed?: number;
+  generated?: boolean;
   /** Notifications (M5, lot AC): the channel id, the NTA-71 event and counts, never a message or a setting. */
   channelId?: string;
   notificationEvent?: string;

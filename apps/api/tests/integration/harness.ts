@@ -44,6 +44,8 @@ import {
 import { createAgentRegistry, type RemoteAgentConnection, type RemoteAgentFactory } from "@/agent/registry";
 import { createServerSupervisor } from "@/agent/supervisor";
 import { createApp } from "@/app";
+import { createBackupEngine } from "@/backups/engine";
+import { agentsWithBackups } from "@/bootstrap";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import { createControlPlane, createDeploymentContextPort, type GitDependencies } from "@/control-plane";
 import { createRedisGitEventQueue } from "@/git/queue";
@@ -155,6 +157,11 @@ export interface HarnessOptions {
   git?:
     | ((repositories: Repositories) => Omit<GitDependencies, "events" | "states"> & { credentials?: GitCredentialPort })
     | undefined;
+  /**
+   * M5 (lot AD): the backup engine of index.ts, for the pipeline's seed step and pre-deployment
+   * backups and for the routes. Transfers go to `agent.transferBackup`, which the test sets.
+   */
+  backups?: { key?: Uint8Array | undefined } | undefined;
   /** M5 (lot AC): the notification queue and burst guard. Default: the bus is not followed for notifications. */
   notifications?: NotificationDependencies | undefined;
 }
@@ -227,10 +234,14 @@ export async function createHarness(options: HarnessOptions = {}) {
   const log = options.log ?? quiet;
   const gitOptions = options.git?.(repositories);
   const gitEvents = gitOptions ? createRedisGitEventQueue(redisUrl(), { prefix, pollMs: 50 }) : undefined;
+  const backups = options.backups
+    ? createBackupEngine({ repositories, agents, bus, log, backupKey: options.backups.key, pollMs: 20 })
+    : undefined;
   const pipeline = createDeploymentPipeline({
     store,
     context,
-    agents,
+    agents: backups ? agentsWithBackups(agents, backups) : agents,
+    ...(backups ? { seeder: backups.seeder } : {}),
     fetcher: options.fetcher ?? createFakeFetcher(),
     credentials: gitOptions?.credentials,
     workspace: options.workspace?.(stateDir) ?? createFakeWorkspace(),
@@ -256,6 +267,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     deletionPollMs: 20,
     ...(gitOptions ? { git: { ...gitOptions, events: gitEvents, states: createMemoryManifestStateStore() } } : {}),
     notifications: options.notifications,
+    ...(backups ? { backups: { key: options.backups?.key, engine: backups } } : {}),
   });
   const app = createApp({
     corsOrigins: [],
@@ -309,6 +321,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   }
 
   return {
+    backups,
     database,
     repositories,
     gitEvents,
@@ -337,6 +350,7 @@ export async function createHarness(options: HarnessOptions = {}) {
       await supervisor.stop();
       await worker.stop({ timeoutMs: 2_000 });
       await controlPlane.idle();
+      await backups?.idle();
       const redis = new RedisClient(redisUrl());
       await redis.del(`${prefix}:deployments:ready`, `${prefix}:deployments:delayed`, `${prefix}:git:events`);
       redis.close();

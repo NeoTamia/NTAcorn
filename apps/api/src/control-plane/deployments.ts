@@ -2,6 +2,8 @@ import {
   AcornError,
   CANCELLABLE_STATUSES,
   RESOURCE_TYPES_EXECUTABLE_M1,
+  databaseImage,
+  isExecutableDatabase,
   isInFlight,
   type CreateDeployment,
   type DeploymentRecord,
@@ -32,6 +34,11 @@ export function createDeploymentService(dependencies: ControlPlaneDependencies, 
 
   function sourceRefOf(resource: Resource, ref: string | undefined): DeploymentSourceRef {
     const spec = resource.spec;
+    // M5-J: a postgres database runs the official image of its version, pinned (lot AD).
+    if (isExecutableDatabase(spec)) {
+      if (ref) throw new AcornError("VALIDATION_ERROR", "`ref` only applies to resources built from Git");
+      return { kind: "image", image: databaseImage(spec) };
+    }
     if (!(RESOURCE_TYPES_EXECUTABLE_M1 as readonly string[]).includes(spec.type) || !("source" in spec))
       throw new AcornError("UNSUPPORTED_RESOURCE_TYPE", `Resources of type ${spec.type} cannot be deployed yet`);
     if (spec.source.kind === "image") {

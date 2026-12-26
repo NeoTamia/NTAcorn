@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import type { AcornEvent, Artifact, DeploymentSpec } from "@neotamia/ntacorn-contracts";
+import type { AcornEvent, Artifact, BackupTransfer, DeploymentSpec } from "@neotamia/ntacorn-contracts";
 import { projectConfigEngine } from "@neotamia/ntacorn-core";
 import { gitApps, previewPolicies } from "@neotamia/ntacorn-database";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createFakeBuilder, signWebhookBody } from "@neotamia/ntacorn-test-utils";
 import { createFakeGitHub, type FakeGitHub, type FakeRepository } from "@neotamia/ntacorn-test-utils/github";
 import { createGitCredentialPort, createGitHubIntegration } from "@/git/github";
+import { createSecretProviderRegistry } from "@/secrets/registry";
 import { createFileWorkspace } from "@/worker/workspace";
 import { GIT_APP, createHarness, seed, until, type Harness } from "./harness";
 
@@ -54,6 +55,13 @@ beforeAll(async () => {
     );
   h = await createHarness({
     builder,
+    // M5-K (lot AD): previews are seeded by the backup engine of index.ts; lot AA delivers the
+    // secrets (the DATABASE_URL of a bound database) as index.ts does.
+    backups: {},
+    secrets: repositories => ({
+      providers: createSecretProviderRegistry({ repositories }),
+      snapshots: repositories.deploymentSecrets,
+    }),
     config: projectConfigEngine,
     fetcher: createGitCliFetcher({ allowFileUrls: true }),
     workspace: createFileWorkspace,
@@ -646,5 +654,114 @@ describe("secrets (M3-C)", () => {
     await h.api("GET", "/git/installations");
     expect(responses.length).toBeGreaterThan(50);
     for (const secret of secrets) for (const text of [...responses, ...logged]) expect(text).not.toContain(secret);
+  });
+});
+
+describe("preview database seeds (M5-K, NTA-32, criterion 6 of spec M5 3.5)", () => {
+  test("a preview copies the bound database, seeds it from prod-snapshot before the app starts, and drops it on close", async () => {
+    const { project, environment, resource, repository } = await linkedProject();
+    const db = await h.api("POST", `/environments/${environment.id}/resources`, {
+      slug: "db",
+      name: "DB",
+      spec: { type: "database", engine: "postgres", version: "18" },
+    });
+    expect(db.status).toBe(201);
+    const dbDeployment = await h.api("POST", `/resources/${db.body.id}/deployments`, {});
+    await settled(dbDeployment.body.id);
+    const current = (await h.api("GET", `/resources/${resource.id}`)).body;
+    const bound = await h.api(
+      "PATCH",
+      `/resources/${resource.id}`,
+      { spec: { ...current.spec, bindings: [{ resourceId: db.body.id }] } },
+      { "if-match": `"${current.specVersion}"` }
+    );
+    expect(bound.status).toBe(200);
+    await h.api("PUT", `/projects/${project.id}/preview-policy`, { enabled: true, requireCiPass: false });
+    const seedPolicy = await h.api("PUT", `/projects/${project.id}/preview-policy/seed`, {
+      resourceSlug: "db",
+      source: { kind: "prod-snapshot" },
+    });
+    expect(seedPolicy.body).toMatchObject({ resourceSlug: "db", source: { kind: "prod-snapshot" }, enabled: true });
+
+    const transfers: { transfer: BackupTransfer; deployed: string[] }[] = [];
+    h.agent.transferBackup = async (_key, transfer) => {
+      transfers.push({
+        transfer,
+        deployed: h.agent.deployed.map(spec => `${spec.resource.slug}@${spec.environment.slug}`),
+      });
+      return { sizeBytes: 42 };
+    };
+    try {
+      const head = await github.commit(repository.fullName, { branch: "seeded", files: { "s.txt": "1\n" } });
+      const opened = github.payloads.pullRequest(repository.fullName, {
+        action: "opened",
+        number: 21,
+        headSha: head,
+        headRef: "seeded",
+      });
+      await deliver("pull_request", opened);
+      await h.processGitEvents();
+      const preview = (await h.api("GET", `/projects/${project.id}/environments`)).body.items.find(
+        (entry: { slug: string }) => entry.slug === "pr-21"
+      );
+      const copies = (await h.api("GET", `/environments/${preview.id}/resources`)).body.items as {
+        id: string;
+        slug: string;
+      }[];
+      expect(copies.map(entry => entry.slug).toSorted()).toEqual(["db", "web"]);
+      const app = copies.find(entry => entry.slug === "web");
+      const previewDb = copies.find(entry => entry.slug === "db");
+      const [appDeployment] = await deploymentsOf(app?.id ?? "");
+      await settled(appDeployment?.id ?? "");
+
+      // One snapshot of the production database, streamed into the preview's, before the app ran.
+      expect(transfers).toHaveLength(1);
+      const [{ transfer, deployed } = { transfer: undefined, deployed: [] }] = transfers;
+      expect(transfer?.from).toMatchObject({ kind: "source", subject: { target: { kind: "postgres" } } });
+      expect(transfer?.from.kind === "source" && transfer.from.subject.spec.environment.slug).toBe("production");
+      expect(transfer?.to.kind === "source" && transfer.to.subject.spec.resource.id).toBe(previewDb?.id as string);
+      expect(deployed).toContain("db@pr-21");
+      expect(deployed).not.toContain("web@pr-21");
+      expect(await h.repositories.previewSeeds.status(preview.id)).toBe("seeded");
+      // The app gets the preview database's own DATABASE_URL, on its preview host, at apply time.
+      const appSpec = h.agent.deployed.findLast(spec => spec.resource.id === app?.id);
+      expect(appSpec?.secrets.find(secret => secret.key === "DATABASE_URL")?.secretRef.key).toBe(
+        `resource/${previewDb?.id}/DATABASE_URL`
+      );
+      const url = h.agent.secrets.get(appDeployment?.id ?? "")?.DATABASE_URL ?? "";
+      expect(url).toMatch(/^postgres:\/\/postgres:[^@]+@db\.pr-21:5432\/postgres$/);
+      const clear = await h.repositories.variables.resolve({
+        environmentId: preview.id,
+        resourceId: previewDb?.id ?? "",
+      });
+      expect(clear.find(entry => entry.key === "DATABASE_URL")?.value).toBe(url);
+
+      // A new head redeploys the app without seeding again.
+      const next = await github.commit(repository.fullName, { branch: "seeded", files: { "s.txt": "2\n" } });
+      await deliver("pull_request", {
+        ...opened,
+        action: "synchronize",
+        pull_request: {
+          ...(opened.pull_request as object),
+          head: { ...(opened.pull_request as { head: object }).head, sha: next },
+        },
+      });
+      await h.processGitEvents();
+      const [second] = await deploymentsOf(app?.id ?? "");
+      await settled(second?.id ?? "");
+      expect(transfers).toHaveLength(1);
+
+      // Closing the pull request removes the preview database with its volumes (I33).
+      await deliver("pull_request", { ...opened, action: "closed" });
+      await h.processGitEvents();
+      await until(async () => (await h.api("GET", `/environments/${preview.id}`)).status === 404);
+      expect(h.removed.filter(entry => entry.ref.resourceId === previewDb?.id).map(entry => entry.volumes)).toEqual([
+        "delete-all",
+      ]);
+      expect((await h.api("GET", `/resources/${previewDb?.id}`)).status).toBe(404);
+      expect((await h.api("GET", `/resources/${db.body.id}`)).status).toBe(200);
+    } finally {
+      delete h.agent.transferBackup;
+    }
   });
 });

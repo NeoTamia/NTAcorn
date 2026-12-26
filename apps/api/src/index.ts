@@ -20,6 +20,8 @@ import { firstOf } from "./auth/compose";
 import { loadAuthSettings } from "./auth/config";
 import { createSmtpMailer } from "./auth/mailer";
 import { createStaticTokenAuthenticator } from "./auth/static-token";
+import { createBackupEngine, type BackupEngine } from "./backups/engine";
+import { createBackupScheduler } from "./backups/scheduler";
 import { bootstrap } from "./bootstrap";
 import { createControlPlane, createDeploymentContextPort } from "./control-plane";
 import { loadApiEnv } from "./env";
@@ -68,6 +70,7 @@ const instance = await repositories.instance.ensure({ baseDomain: env.baseDomain
 const store = createDeploymentStore(db);
 const context = createDeploymentContextPort(repositories);
 if (env.allowFileGitUrls) log("warn", "git.file_urls_allowed");
+let backupEngine: BackupEngine | undefined;
 const platform = bootstrap({
   instanceId: instance.instanceId,
   stateDir: env.stateDir,
@@ -95,7 +98,16 @@ const platform = bootstrap({
   secretsDir: env.secretsDir,
   observability,
   log,
+  // M5 (lot AD): one backup engine for the pipeline (seeds, pre-deployment backups) and the routes.
+  backups: ({ agents, bus }) =>
+    (backupEngine = createBackupEngine({ repositories, agents, bus, log, backupKey: env.backupKey })),
 });
+if (!backupEngine) throw new Error("The platform did not build the backup engine");
+const backups: BackupEngine = backupEngine;
+// Runs a stopped control plane left in flight will never end: they fail as interrupted.
+const interrupted = await repositories.backupRuns.failInterrupted();
+if (interrupted.length > 0) log("warn", "backup.interrupted", { count: interrupted.length });
+const backupScheduler = createBackupScheduler({ engine: backups, intervalMs: env.backupSchedulerMs, log });
 if (!env.localAgent) log("warn", "agent.local_disabled");
 await syncLocalServer(repositories.servers, env.localAgent);
 for (const server of await repositories.servers.list()) platform.agents.remember(server);
@@ -158,6 +170,7 @@ const controlPlane = createControlPlane({
   stateDir: env.stateDir,
   bus: platform.bus,
   log,
+  backups: { key: env.backupKey, engine: backups },
   git: {
     provider: platform.git.provider,
     reporter: platform.git.reporter,
@@ -254,6 +267,8 @@ try {
   }
   // Heartbeat, certificate probes and renewal: after the start-up reconcile, like the worker.
   if (!stopping) supervisor.start();
+  // M5-I: scheduled backups, once the agents are reconciled.
+  if (!stopping) backupScheduler.start();
   if (!stopping) edgeStats.start();
   if (!stopping) certificateExpiry.start();
 } catch (error) {
@@ -271,11 +286,13 @@ async function shutdown(): Promise<void> {
   try {
     await app.stop();
     await supervisor.stop();
+    await backupScheduler.stop();
     await edgeStats.stop();
     await certificateExpiry.stop();
     await gitWorker?.stop();
     await worker?.stop({ timeoutMs: 15_000 });
     await controlPlane.idle();
+    await backups.idle();
     controlPlane.close();
     await platform.logs.close();
     await notificationWorker?.stop();

@@ -1,10 +1,14 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import type { BackupTransferRunner } from "@neotamia/ntacorn-backup/transfer";
 import {
   AcornError,
+  withServerLabels,
   deliveredSecretResolver,
   type AgentBuildRequest,
   type Artifact,
+  type BackupEndpoint,
+  type BackupTransfer,
   type Builder,
   type FetchedSource,
   type GitSource,
@@ -30,6 +34,10 @@ export interface OperationRunnerDependencies {
   fetcherFor(credential: string | undefined): SourceFetcher;
   /** ACORN_AGENT_STATE_DIR: clones go to `<stateDir>/builds/<deploymentId>` and are removed after. */
   stateDir: string;
+  /** M5 (lot AD): backups, restores and seeds on this node. Absent: `backup` operations are refused. */
+  transferBackup?: BackupTransferRunner | undefined;
+  /** Server of the agent: a volume a restore creates carries its label (I25). */
+  serverId?: string | undefined;
   /** M5-E (lot AB): the node's file log of the build, written beside the journal. */
   buildLog?: ((request: AgentBuildRequest) => LogSink) | undefined;
 }
@@ -91,6 +99,16 @@ async function build(
   }
 }
 
+/** The transfer with the server label on its subjects' specs, as a deploy of this agent applies them. */
+function labelled(transfer: BackupTransfer, serverId: string | undefined): BackupTransfer {
+  if (!serverId) return transfer;
+  const endpoint = (side: BackupEndpoint): BackupEndpoint =>
+    side.kind === "source"
+      ? { kind: "source", subject: { ...side.subject, spec: withServerLabels(side.subject.spec, serverId) } }
+      : side;
+  return { ...transfer, from: endpoint(transfer.from), to: endpoint(transfer.to) };
+}
+
 export function createOperationRunner(dependencies: OperationRunnerDependencies): OperationRunner {
   const { runtime } = dependencies;
   return async (body, ctx) => {
@@ -115,6 +133,11 @@ export function createOperationRunner(dependencies: OperationRunnerDependencies)
         if (!body.reconcile)
           throw new AcornError("VALIDATION_ERROR", "A reconcile operation requires its reconcile payload");
         return runtime.reconcile(body.reconcile.desired, ctx);
+      }
+      case "backup": {
+        if (!body.backup) throw new AcornError("VALIDATION_ERROR", "A backup operation requires its backup payload");
+        if (!dependencies.transferBackup) throw new AcornError("UNSUPPORTED", "This agent does not run backups");
+        return dependencies.transferBackup(labelled(body.backup, dependencies.serverId), ctx);
       }
     }
   };

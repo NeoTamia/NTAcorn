@@ -5,6 +5,7 @@ import {
   NOTIFICATION_DEDUP_WINDOW_MS,
   isHostname,
 } from "@neotamia/ntacorn-contracts";
+import { parseBackupKey, sameKey } from "@neotamia/ntacorn-backup/encryption";
 import { parseSecretKey } from "@neotamia/ntacorn-database";
 
 export interface ApiEnv {
@@ -45,6 +46,13 @@ export interface ApiEnv {
   githubWebUrl: string | undefined;
   /** ACORN_PREVIEW_SWEEP_MS: period of the preview TTL sweeper. */
   previewSweepMs: number;
+  /**
+   * M5-I: ACORN_BACKUP_KEY_FILE, the client-side key of encrypted backups, distinct from the
+   * instance key. Absent: policies that encrypt are refused.
+   */
+  backupKey: Uint8Array | undefined;
+  /** ACORN_BACKUP_SCHEDULER_MS: how often the backup scheduler looks for due policies. */
+  backupSchedulerMs: number;
   /** ACORN_SECRETS_DIR (M5-A): tmpfs of the local server's secret files. Default /run/acorn/secrets. */
   secretsDir: string | undefined;
   /** NOTIFICATION_DEDUP_WINDOW_MS (M5-H): an identical notification at most once per channel in it; 0 is off. */
@@ -144,6 +152,18 @@ export async function loadApiEnv(): Promise<ApiEnv> {
   } catch {
     throw new Error("ACORN_SECRET_KEY must hold 32 bytes, as 64 hex characters or base64");
   }
+  // A file only: the backup key must never sit in the environment next to the backups' credentials.
+  const backupKeyFile = process.env.ACORN_BACKUP_KEY_FILE;
+  let backupKey: Uint8Array | undefined;
+  if (backupKeyFile) {
+    try {
+      backupKey = parseBackupKey(await Bun.file(backupKeyFile).text());
+    } catch {
+      throw new Error("ACORN_BACKUP_KEY_FILE must hold 32 bytes, as 64 hex characters or base64");
+    }
+    if (secretKey && sameKey(backupKey, secretKey))
+      throw new Error("ACORN_BACKUP_KEY_FILE must differ from the instance key (ACORN_SECRET_KEY)");
+  }
   const allowFileGitUrls = process.env.ACORN_GIT_ALLOW_FILE_URLS === "true";
   const localAgentText = process.env.ACORN_LOCAL_AGENT || "true";
   if (localAgentText !== "true" && localAgentText !== "false")
@@ -177,6 +197,8 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     githubApiUrl: baseUrl("ACORN_GITHUB_API_URL", ["https:", "http:"]),
     githubWebUrl: baseUrl("ACORN_GITHUB_WEB_URL", ["https:", "http:"]),
     previewSweepMs: milliseconds("ACORN_PREVIEW_SWEEP_MS", 60_000, 1_000, 3_600_000),
+    backupKey,
+    backupSchedulerMs: milliseconds("ACORN_BACKUP_SCHEDULER_MS", 30_000, 1_000, 3_600_000),
     secretsDir: process.env.ACORN_SECRETS_DIR || undefined,
     notificationDedupWindowMs: milliseconds(
       "NOTIFICATION_DEDUP_WINDOW_MS",

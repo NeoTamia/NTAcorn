@@ -50,6 +50,7 @@
     { value: "configuration", label: "Configuration" },
     { value: "variables", label: "Variables" },
     { value: "git", label: "Git" },
+    { value: "backups", label: "Backups" },
   ];
 
   function refreshAll() {
@@ -62,6 +63,7 @@
       `resource:${id}:variables`,
       `resource:${id}:repository`,
       `resource:${id}:triggers`,
+      `resource:${id}:backup-policies`,
     ]);
   }
 
@@ -177,6 +179,14 @@
           </TabsContent>
           <TabsContent value="git" class="mt-4 focus-visible:outline-none">
             <AppResourceGit :resource-id="resource.data.value.id" :resource-slug="resource.data.value.slug" />
+          </TabsContent>
+          <TabsContent value="backups" class="mt-4 focus-visible:outline-none">
+            <AppResourceBackups
+              :resource-id="resource.data.value.id"
+              :resource-slug="resource.data.value.slug"
+              :spec="resource.data.value.spec"
+              :subject="subject"
+            />
           </TabsContent>
         </AppTabs>
 

@@ -117,6 +117,17 @@ function secretsOf(config: DeriveInput["config"]): SecretMountSpec[] {
     .toSorted((a, b) => compareStrings(a.key, b.key));
 }
 
+/** Secrets of the bindings (M5-J): a database's connection URL, as environment variables. */
+function bindingSecretsOf(config: DeriveInput["config"]): SecretMountSpec[] {
+  return (config.bindings ?? []).flatMap(binding =>
+    (binding.secrets ?? []).map(secret => ({
+      key: secret.name,
+      secretRef: secret.secretRef,
+      target: { kind: "env" as const, name: secret.name },
+    }))
+  );
+}
+
 function platformVariables(input: DeriveInput, url: string | undefined): EnvEntry[] {
   const entries: EnvEntry[] = [
     { name: "ACORN_DEPLOYMENT_ID", value: input.deploymentId },
@@ -134,7 +145,8 @@ function platformVariables(input: DeriveInput, url: string | undefined): EnvEntr
  * The only producer of DeploymentSpec (I16). Deterministic (I17): the same inputs give the same
  * spec, keys sorted, so the same specHash. One service named after the resource, on the network of
  * its scope; platform variables (ACORN_*, PREVIEW_URL in previews) override user variables of the
- * same name; each binding adds `<PREFIX>_HOST` and `<PREFIX>_PORT` (NTA-83); edge present only
+ * same name; each binding adds `<PREFIX>_HOST` and `<PREFIX>_PORT` (NTA-83), a database binding its
+ * URL as a secret (M5-J); edge present only
  * for an exposed resource with domains (I10). Secret variables become `secrets` (M5-A), never env
  * values; a postgres database gets its engine port, data volume, PGDATA and health check (M5-J).
  */
@@ -158,7 +170,9 @@ export function deriveDeploymentSpec(input: DeriveInput): DeploymentSpec {
 
   const platform = platformVariables(input, primaryUrl(edge));
   const platformNames = new Set(platform.map(entry => entry.name));
-  const secrets = secretsOf(config).filter(secret => !platformNames.has(secret.key));
+  const secrets = [...secretsOf(config), ...bindingSecretsOf(config)]
+    .filter(secret => !platformNames.has(secret.key))
+    .toSorted((a, b) => compareStrings(a.key, b.key));
   const userNames = new Set(config.variables.map(entry => entry.name));
   // Binding variables never collide with user or platform ones: the resolve step refuses that.
   const env = [
