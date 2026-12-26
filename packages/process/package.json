@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-process",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Runs a command without a shell and streams its output line by line. No dependency.",
   "type": "module",

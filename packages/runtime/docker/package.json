@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-runtime-docker",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Docker RuntimeAdapter: Engine API client, managed networks, Compose emitter and CLI wrapper. Transport agnostic.",
   "type": "module",

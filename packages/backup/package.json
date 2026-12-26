@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-backup",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Backup sources (volume tar, pg_dump), destinations (local folder, S3) and the preview database seed.",
   "type": "module",

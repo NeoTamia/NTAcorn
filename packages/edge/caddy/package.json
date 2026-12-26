@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-edge-caddy",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Caddy (caddy-docker-proxy) label generator and EdgeProvider, and the manual certificates of acorn-caddy.",
   "type": "module",
