@@ -54,6 +54,12 @@ export const ERROR_CODES = [
   "PREVIEW_LIMIT_REACHED",
   "PREVIEW_FORK_NOT_APPROVED",
   "TRIGGER_PATTERN_INVALID",
+  // M4 (spec M4 3): authentication and authorization.
+  "UNAUTHENTICATED",
+  "REGISTRATION_DISABLED",
+  "INVITATION_INVALID",
+  "TWO_FACTOR_REQUIRED",
+  "TOKEN_EXPIRED",
 ] as const;
 export const ErrorCodeSchema = Type.Enum(ERROR_CODES);
 export type ErrorCode = Static<typeof ErrorCodeSchema>;
@@ -114,6 +120,15 @@ export const ERROR_DETAILS: Readonly<Record<ErrorCode, { title: string; status: 
   /** A pull request from a fork waits for `acorn preview approve` (I34). */
   PREVIEW_FORK_NOT_APPROVED: { title: "Preview of a fork not approved", status: 403 },
   TRIGGER_PATTERN_INVALID: { title: "Invalid trigger pattern", status: 422 },
+  /** No valid session, API token or administrator token. M4 code; UNAUTHORIZED stays for M1 clients. */
+  UNAUTHENTICATED: { title: "Authentication required", status: 401 },
+  REGISTRATION_DISABLED: { title: "Registration is disabled", status: 403 },
+  /** Unknown, expired, revoked or already accepted: the cases are not told apart. */
+  INVITATION_INVALID: { title: "Invalid invitation", status: 410 },
+  /** The password was right; the second factor (TOTP or passkey) is still due, or must be enabled. */
+  TWO_FACTOR_REQUIRED: { title: "Second factor required", status: 401 },
+  /** An expired session, API token or device code. */
+  TOKEN_EXPIRED: { title: "Token expired", status: 401 },
 };
 
 /** Error carrying a stable code, thrown by ports and caught by the pipeline. */

@@ -4,6 +4,7 @@ import "./formats";
 
 export * from "./agent";
 export * from "./api";
+export * from "./auth";
 export * from "./common";
 export * from "./config";
 export * from "./deployment-spec";

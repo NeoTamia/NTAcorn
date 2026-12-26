@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./agent": "./src/agent.ts",
     "./api": "./src/api.ts",
+    "./auth": "./src/auth.ts",
     "./common": "./src/common.ts",
     "./config": "./src/config.ts",
     "./deployment-spec": "./src/deployment-spec.ts",

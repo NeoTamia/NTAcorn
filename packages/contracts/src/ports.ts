@@ -16,6 +16,13 @@ import type { Artifact, DeploymentError, DeploymentSourceRef, DeploymentStatus, 
 import type { EdgeRouteSpec, ResolvedTlsContext } from "./edge";
 import type { CertificateCsrResponse, CertificateProbeResult, InstalledCertificate } from "./agent";
 import type { PaasBuild } from "./paas";
+import {
+  OrganizationRoleSchema,
+  PrincipalProjectRoleSchema,
+  type AuditEventInput,
+  type AuthzTarget,
+  type Capability,
+} from "./auth";
 
 // Ports (spec 3.5): pure TypeScript interfaces implemented by plugins. Data crossing a port is
 // declared as TypeBox schemas, so the M2 agent transport can validate it without new contracts.
@@ -166,12 +173,26 @@ export const AgentHealthSchema = Type.Object(
 );
 export type AgentHealth = Static<typeof AgentHealthSchema>;
 
+/**
+ * Who calls the API (spec 1.4). `admin` is the static administrator token (bootstrap, M4-C),
+ * `user` a Better Auth session or a personal API token, `service` an integration such as NTSites
+ * with explicit scopes (Q12). The authorization (packages/permissions) reads only this.
+ */
 export const PrincipalSchema = Type.Object(
   {
+    /** The user id for a user; `admin` for the static token; the service name otherwise. */
     subject: Type.String({ minLength: 1 }),
     kind: Type.Enum(["admin", "user", "service"]),
     orgId: Type.Optional(Type.String()),
+    /** `*`, or the capabilities an API token or a service is limited to. */
     scopes: Type.Array(Type.String()),
+    // M4 (spec M4 2): the user behind a session or an API token, and its roles in `orgId`.
+    userId: Type.Optional(IdSchema),
+    /** Organization roles (a Membership); inheritance is resolved by packages/permissions. */
+    roles: Type.Optional(Type.Array(OrganizationRoleSchema)),
+    projectRoles: Type.Optional(Type.Array(PrincipalProjectRoleSchema)),
+    /** The personal API token the request carried, for the audit log and `lastUsedAt`. */
+    tokenId: Type.Optional(IdSchema),
   },
   { additionalProperties: false }
 );
@@ -338,8 +359,28 @@ export interface CertificateAuthority {
   fingerprint(certificatePem: string): string;
 }
 
+/**
+ * Identifies the caller of a request. Null lets the next authenticator of a composition try (M4:
+ * `firstOf(session, apiToken, staticToken)`); throwing an AcornError (TOKEN_EXPIRED,
+ * TWO_FACTOR_REQUIRED) stops the request with that problem.
+ */
 export interface Authenticator {
   authenticate(request: Request): Promise<Principal | null>;
+}
+
+/**
+ * Authorization (spec M4 3, packages/permissions): CASL abilities from the principal's roles,
+ * their inheritance and ABAC conditions, narrowed by its scopes.
+ */
+export interface Authorizer {
+  can(principal: Principal, action: Capability, subject: AuthzTarget): boolean;
+  /** Throws AcornError FORBIDDEN when `can` is false. */
+  assert(principal: Principal, action: Capability, subject: AuthzTarget): void;
+}
+
+/** Audit log (spec M4 2): authentication and sensitive actions. Recording never throws to the caller's flow. */
+export interface AuditLog {
+  record(event: AuditEventInput): Promise<void>;
 }
 
 /** M5. */
