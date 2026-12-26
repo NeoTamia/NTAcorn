@@ -6,6 +6,8 @@ export interface ApiFailure {
   title: string;
   detail?: string | undefined;
   requestId?: string | undefined;
+  /** Where a 422 validation failed (`/name`), when the API says. */
+  property?: string | undefined;
 }
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -14,8 +16,8 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
 const text = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
 
 const FALLBACK_TITLES: Record<number, string> = {
-  401: "The API rejected the token",
-  403: "This token cannot read this",
+  401: "Sign in again",
+  403: "You are not allowed to do this",
   404: "Not found",
   501: "Not available yet",
 };
@@ -37,6 +39,7 @@ export function toApiFailure(error: unknown): ApiFailure {
       title: text(problem.title) ?? FALLBACK_TITLES[status] ?? `Request failed (${status})`,
       detail: text(problem.detail),
       requestId: text(problem.requestId),
+      property: text(problem.property),
     };
   }
   if (status !== undefined && status !== 503 && status >= 400) {

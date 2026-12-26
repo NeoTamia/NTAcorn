@@ -7,27 +7,38 @@ type Outcome<T> = { ok: true; data: T } | { ok: false; failure: ApiFailure };
 
 /**
  * Loads one API resource. Failures come back as an ApiFailure instead of a thrown error, so pages
- * render their own error state. A 401 means the stored token is wrong: it is dropped and the visitor
- * goes back to the token screen.
+ * render their own error state. A 401 means the session ended or the stored token is wrong: the
+ * token is dropped and the visitor goes back to the sign-in page.
  */
 export function useApiData<T>(key: MaybeRefOrGetter<string>, request: (api: ApiClient) => ApiResult<T>) {
   const { clearToken } = useToken();
   const route = useRoute();
 
-  const result = useAsyncData<Outcome<T>>(key, async () => {
-    try {
-      return { ok: true, data: await unwrap(request(useApi())) };
-    } catch (error) {
-      return { ok: false, failure: toApiFailure(error) };
+  const result = useAsyncData<Outcome<T>>(
+    key,
+    async () => {
+      try {
+        return { ok: true, data: await unwrap(request(useApi())) };
+      } catch (error) {
+        return { ok: false, failure: toApiFailure(error) };
+      }
+    },
+    {
+      // Pages share keys (a resource is read by its page and by its deployments' page). Nuxt 4 purges
+      // a key's data when the page that read it unmounts, after the next page took the same key,
+      // which leaves the next page blank and its refresh inert. A custom getCachedData turns that
+      // purge off; it caches nothing (client rendering only), so every page still fetches.
+      getCachedData: () => undefined,
     }
-  });
+  );
 
   watch(
     () => result.data.value,
     outcome => {
       if (outcome && !outcome.ok && outcome.failure.status === 401) {
         clearToken();
-        void navigateTo({ path: "/login", query: { reason: "rejected", next: route.fullPath } });
+        useState("session").value = { status: "signed-out" };
+        void navigateTo({ path: "/auth/login", query: { reason: "expired", next: route.fullPath } });
       }
     },
     { immediate: true }
