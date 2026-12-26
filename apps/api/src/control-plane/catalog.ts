@@ -219,6 +219,8 @@ export function createCatalogService(dependencies: ControlPlaneDependencies, fin
     },
     async attachDomain(resourceId: string, input: CreateDomain) {
       ensureActive(await find.resource(resourceId), "resource");
+      if (dependencies.reservedHosts?.includes(input.host.toLowerCase()))
+        throw new AcornError("DOMAIN_TAKEN", "This host is served by NTAcorn itself");
       const domain = await repositories.domains.attach(resourceId, { ...input, origin: "custom" });
       await domainEvent("domain.attached", domain);
       return domain;
