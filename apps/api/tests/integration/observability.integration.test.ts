@@ -7,6 +7,9 @@ import {
   type LogLine,
   type LogStream,
 } from "@neotamia/ntacorn-contracts";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { buildLogPath } from "@/control-plane/logs";
 import { createEdgeStatsCollector } from "@/observability/collector";
 import { TOKEN, createHarness, seed, until, type Harness } from "./harness";
 
@@ -82,6 +85,23 @@ describe("file logs of a past revision", () => {
     } finally {
       delete h.agent.readDeploymentLogs;
     }
+  });
+});
+
+describe("build logs and frozen secrets", () => {
+  test("a build log is served with the deployment's frozen secrets masked", async () => {
+    const { resource } = await seed(h);
+    const deploymentId = await deployed(resource.id);
+    const value = "frozen-build-secret-42";
+    await h.repositories.deploymentSecrets.write(deploymentId, [
+      { key: "TOKEN", ref: { provider: "acorn", key: "TOKEN" }, value },
+    ]);
+    const path = buildLogPath(h.stateDir, deploymentId);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, `token=${value}\nencoded=${encodeURIComponent(value)}\n`);
+    const build = await events(`/deployments/${deploymentId}/logs?stream=build`);
+    expect(build.lines).toEqual(["token=[redacted]", "encoded=[redacted]"]);
+    expect(build.body).not.toContain(value);
   });
 });
 
