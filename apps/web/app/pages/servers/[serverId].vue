@@ -1,8 +1,9 @@
 <script setup lang="ts">
-  import { Layers } from "@lucide/vue";
+  import { KeyRound, Layers, Pencil, Trash2 } from "@lucide/vue";
   import { unwrap } from "@neotamia/ntacorn-api-client";
-  import { LOCAL_SERVER_ID } from "@neotamia/ntacorn-contracts";
+  import { LOCAL_SERVER_ID, type RotateJoinTokenResult } from "@neotamia/ntacorn-contracts";
   import { shortHash } from "~/lib/format";
+  import { useAction } from "~/lib/ops/action";
 
   const route = useRoute();
   const serverId = computed(() => String(route.params.serverId));
@@ -40,6 +41,56 @@
   const title = computed(() => server.data.value?.name ?? "Server");
   useHead({ title });
 
+  // Operations (lot X): a new join token, the name and base domain, removal. The local server is
+  // created by the migration and has no token.
+  const canManage = useCan("manageServers", () => ({ type: "Server" as const, id: serverId.value }));
+  const remote = computed(() => server.data.value !== undefined && server.data.value.kind !== "local");
+  usePolling(() => server.data.value?.status === "pending", server.refresh, 3000);
+
+  const rotation = ref<RotateJoinTokenResult>();
+  const rotating = ref(false);
+  const rotate = useAction();
+  async function newToken() {
+    rotation.value = undefined;
+    rotating.value = true;
+    const result = await rotate.run(api => api.api.v1.servers({ serverId: serverId.value })["join-token"].post());
+    if (result) rotation.value = result;
+  }
+  watch(rotating, open => {
+    if (!open) rotation.value = undefined;
+  });
+
+  const editing = ref(false);
+  const editForm = reactive({ name: "", baseDomain: "" });
+  const edit = useAction();
+  function openEdit() {
+    editForm.name = server.data.value?.name ?? "";
+    editForm.baseDomain = server.data.value?.baseDomain ?? "";
+    edit.reset();
+    editing.value = true;
+  }
+  async function saveEdit() {
+    const baseDomain = editForm.baseDomain.trim().toLowerCase();
+    const result = await edit.run(api =>
+      api.api.v1.servers({ serverId: serverId.value }).patch({
+        name: editForm.name.trim(),
+        baseDomain: baseDomain === "" ? null : baseDomain,
+      })
+    );
+    if (!result) return;
+    editing.value = false;
+    void server.refresh();
+  }
+
+  const removing = ref(false);
+  const removal = useAction();
+  async function remove() {
+    const result = await removal.run(api => api.api.v1.servers({ serverId: serverId.value }).delete());
+    if (!result) return;
+    removing.value = false;
+    await navigateTo("/servers");
+  }
+
   function refreshAll() {
     void server.refresh();
     void environments.refresh();
@@ -71,18 +122,67 @@
           </span>
           <template #actions>
             <AppRefreshButton :pending="server.pending.value || environments.pending.value" @refresh="refreshAll" />
+            <template v-if="canManage && remote">
+              <UiButton variant="outline" size="sm" @click="newToken"><KeyRound /> New join token</UiButton>
+              <UiButton variant="outline" size="sm" @click="openEdit"><Pencil /> Edit</UiButton>
+              <UiButton variant="danger" size="sm" @click="removing = true"><Trash2 /> Remove</UiButton>
+            </template>
           </template>
         </AppPageHeader>
 
         <AppPanel v-if="server.data.value.status === 'pending'">
-          <AppEmptyState
-            title="Waiting for the agent to join"
-            :command="`acorn server token ${server.data.value.slug}`"
-          >
-            Run the join command that <code class="font-mono">acorn server add</code> printed on the node. A lost or
-            expired token is replaced with this command.
+          <AppEmptyState title="Waiting for the agent to join">
+            Run the join command shown when the server was added on the node. A lost or expired token is replaced with
+            "New join token"; this page follows the agent until it is online.
           </AppEmptyState>
         </AppPanel>
+
+        <UiDialog
+          v-model:open="rotating"
+          :title="`New join token for ${server.data.value.name}`"
+          description="The previous unused tokens of this server are revoked."
+        >
+          <div v-if="rotation" class="space-y-3">
+            <OpsOneTimeSecret label="Join command" :value="rotation.joinCommand" multiline />
+            <p class="text-xs text-slate-600">The token expires <AppTime :value="rotation.expiresAt" />.</p>
+          </div>
+          <OpsFormError v-else-if="rotate.failure.value" :failure="rotate.failure.value" />
+          <p v-else class="text-[0.8125rem] text-slate-600" role="status">Issuing a token...</p>
+          <template #footer><UiButton variant="outline" @click="rotating = false">Done</UiButton></template>
+        </UiDialog>
+
+        <UiDialog v-model:open="editing" :title="`Edit ${server.data.value.name}`">
+          <form id="edit-server" class="space-y-4" @submit.prevent="saveEdit">
+            <OpsField id="edit-server-name" label="Name">
+              <UiInput id="edit-server-name" v-model="editForm.name" required :maxlength="100" />
+            </OpsField>
+            <OpsField
+              id="edit-server-domain"
+              label="Base domain"
+              optional
+              hint="Empty: the instance base domain. Attached domains keep their names."
+            >
+              <UiInput id="edit-server-domain" v-model="editForm.baseDomain" />
+            </OpsField>
+            <OpsFormError :failure="edit.failure.value" />
+          </form>
+          <template #footer>
+            <UiButton variant="outline" @click="editing = false">Cancel</UiButton>
+            <UiButton type="submit" form="edit-server" :disabled="edit.pending.value">Save</UiButton>
+          </template>
+        </UiDialog>
+
+        <OpsConfirmDialog
+          v-model:open="removing"
+          :title="`Remove ${server.data.value.name}?`"
+          confirm-label="Remove server"
+          :pending="removal.pending.value"
+          :failure="removal.failure.value"
+          @confirm="remove"
+        >
+          The control plane forgets this node and its certificate. A server that still hosts environments cannot be
+          removed: move them first.
+        </OpsConfirmDialog>
 
         <dl
           class="grid grid-cols-2 gap-x-6 gap-y-3 rounded-lg border border-slate-200 bg-white px-4 py-3.5 md:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]"

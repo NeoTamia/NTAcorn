@@ -1,0 +1,4 @@
+export const SETTINGS_SECTIONS = [
+  { to: "/settings", label: "Instance" },
+  { to: "/settings/audit", label: "Audit log" },
+];

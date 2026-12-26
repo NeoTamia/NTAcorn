@@ -25,7 +25,9 @@ export default defineNitroPlugin(nitroApp => {
         `connect-src 'self' ${api}`,
         "object-src 'none'",
         "base-uri 'self'",
-        "form-action 'self'",
+        // The GitHub App manifest is posted to GitHub as a form (lot X, /git): GitHub Enterprise
+        // Server would need its own origin here.
+        "form-action 'self' https://github.com",
         "frame-ancestors 'none'",
       ].join("; ")
     );
