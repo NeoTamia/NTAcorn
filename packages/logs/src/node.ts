@@ -30,8 +30,10 @@ export interface NodeLogsOptions {
   retention?: Partial<LogRetention> | undefined;
   /** Forwarders of the runtime lines (ACORN_LOG_FORWARD_FILE). */
   forwarders?: readonly LogForwarderSettings[] | undefined;
-  /** Lot AA's redactor. Default no masking, until the composition roots plug it in. */
+  /** Lot AA's redactor (`createRedactor`), for the lines the runtime does not redact. Default none. */
   redactor?: RedactorFactory | undefined;
+  /** The runtime redacts its own output (the Docker runtime given lot AA's redactor). */
+  runtimeRedacts?: boolean | undefined;
   /** The edge whose stdout holds the JSON access log. Absent: no statistics. */
   edge?: { container: string; socketPath?: string | undefined } | undefined;
   log?: LogsLogger | undefined;
@@ -69,6 +71,7 @@ export function createNodeLogs(options: NodeLogsOptions): NodeLogs {
     runtime: options.runtime,
     forwarders,
     redactor: options.redactor,
+    runtimeRedacts: options.runtimeRedacts,
     retryMs: options.retryMs,
     log,
   });

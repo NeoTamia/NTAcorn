@@ -37,6 +37,13 @@ export interface LogCollectorOptions {
   forwarders?: readonly BatchingForwarder[] | undefined;
   /** Lot AA's redactor, by values. Default `noRedaction`. */
   redactor?: RedactorFactory | undefined;
+  /**
+   * The runtime redacts the lines it reads itself (the Docker runtime with lot AA's redactor, by
+   * the secrets of each container's deployment): runtime lines are then written as they come, and
+   * a deployment is captured even when this process does not know its secret values. The
+   * collector's redactor still covers the build lines.
+   */
+  runtimeRedacts?: boolean | undefined;
   /** First delay before following again once the containers stopped; doubles up to 30 s. Default 1 s. */
   retryMs?: number | undefined;
   log?: LogsLogger | undefined;
@@ -288,7 +295,7 @@ export function createLogCollector(options: LogCollectorOptions): LogCollector {
         log("warn", "logs.capture_skipped", { deploymentId: spec.deploymentId, reason: "secrets_unknown" });
         return;
       }
-      lastSecrets.set(resourceId, values);
+      if (values) lastSecrets.set(resourceId, values);
       await store.ensure({
         projectId: spec.project.id,
         environmentId: spec.environment.id,
@@ -303,7 +310,9 @@ export function createLogCollector(options: LogCollectorOptions): LogCollector {
           : { since: attachOptions.since };
       // Another attach of the resource started meanwhile: the latest one wins.
       if (generations.get(resourceId) !== generation) return;
-      captures.set(resourceId, startCapture(spec, redactorOf(values), start));
+      // A runtime that redacts its lines must not see them masked twice.
+      const redact = options.runtimeRedacts ? (line: string) => line : redactorOf(values ?? []);
+      captures.set(resourceId, startCapture(spec, redact, start));
     },
 
     async detach(resourceId) {
