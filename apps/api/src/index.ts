@@ -34,6 +34,7 @@ import { errorFields, log } from "./logger";
 import { createRedisNotificationTransport } from "./notifications/queue";
 import { createNotificationWorker, type NotificationWorker } from "./notifications/worker";
 import { createLocalCancellationChannel, createRedisCancellationChannel } from "./worker/cancellation";
+import { createBuildLogRetention } from "./worker/build-logs";
 import { createRedisDeploymentQueue } from "./worker/redis-queue";
 import { createSecretProviderRegistry } from "./secrets/registry";
 import { createDeploymentWorker, type DeploymentWorker } from "./worker/worker";
@@ -118,6 +119,14 @@ const supervisor = createServerSupervisor({
   certificateAuthority: platform.certificateAuthority,
   bus: platform.bus,
   heartbeatMs: env.heartbeatMs,
+  log,
+});
+// NTA-103: the control plane's build logs keep as many revisions as the node logs.
+const buildLogs = createBuildLogRetention({
+  bus: platform.bus,
+  repositories,
+  stateDir: env.stateDir,
+  keep: platform.logs.store.retention.revisions,
   log,
 });
 // M5-L (lot AE): daily certificate expiry alerts, as `certificate.expiring` on the bus for lot AC's notifications.
@@ -294,6 +303,8 @@ async function shutdown(): Promise<void> {
     await worker?.stop({ timeoutMs: 15_000 });
     await controlPlane.idle();
     await backups.idle();
+    buildLogs.stop();
+    await buildLogs.idle();
     controlPlane.close();
     await platform.logs.close();
     await notificationWorker?.stop();
