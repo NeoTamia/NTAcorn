@@ -4,6 +4,7 @@ import { createFakeAgentRegistry, createFakeCertificateAuthority } from "@neotam
 import { createApp } from "@/app";
 import { createAuditService } from "@/audit/service";
 import { createAuthService } from "@/auth/service";
+import { createAuthzService } from "@/authz/service";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import type { ControlPlane } from "@/control-plane";
 import { createServerService } from "@/control-plane/servers";
@@ -53,9 +54,13 @@ const controlPlane = {
         list: async () => {
           throw new AcornError("NOT_IMPLEMENTED", "auditEvents.list is not implemented yet");
         },
+        record: async () => undefined,
       },
     },
+    log: () => undefined,
   } as never),
+  // The administrator token is decided without loading any subject: no repository is reached.
+  authz: createAuthzService({ repositories: {}, store: {} } as never),
   catalog: {
     async createProject(input: { slug: string }) {
       if (input.slug === "taken") throw new AcornError("SLUG_TAKEN", 'The project slug "taken" is already used');
@@ -134,7 +139,7 @@ describe("API v1", () => {
     for (const headers of attempts)
       expect(await problemFor(new Request("http://localhost/api/v1/projects", { headers }))).toMatchObject({
         status: 401,
-        body: { code: "UNAUTHORIZED" },
+        body: { code: "UNAUTHENTICATED" },
       });
   });
 
@@ -249,7 +254,7 @@ describe("API v1", () => {
     for (const path of ["/users", "/users/me", "/invitations", "/tokens", "/audit"])
       expect(await problemFor(new Request(`http://localhost/api/v1${path}`))).toMatchObject({
         status: 401,
-        body: { code: "UNAUTHORIZED" },
+        body: { code: "UNAUTHENTICATED" },
       });
     for (const path of ["/users", "/invitations", "/tokens", "/audit?limit=10"])
       expect(await problemFor(new Request(`http://localhost/api/v1${path}`, { headers: authorized }))).toMatchObject({

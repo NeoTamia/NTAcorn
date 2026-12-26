@@ -1,0 +1,32 @@
+# Throwaway Docker host of the install test (deploy/install/tests/run.sh), in the Compose project
+# `ntacorn-loty` reserved to lot Y (spec M4 4.5). install.sh runs inside it as root, exactly as on a
+# fresh server: its engine is a separate daemon with its own images, containers, networks and
+# volumes, so the test shares nothing with the host engine.
+#
+# - privileged: dockerd needs it to manage cgroups, iptables and overlay mounts;
+# - the repository is mounted read-only at /src, where install.sh finds compose.production.yaml;
+# - the edge of the installed instance listens on 18670 and 18671 inside the host, published on the
+#   machine's loopback only;
+# - /var/lib/docker is an anonymous volume, removed with `down --volumes`.
+name: ntacorn-loty
+
+services:
+  host:
+    image: docker:29.10.1-dind@sha256:637dfe00c0d4978768f4037864ecf8cb35f7a7ca6125f588fda21846f324141f
+    hostname: acorn-host
+    privileged: true
+    environment:
+      # No TCP listener and no TLS material: the test reaches the engine with `docker exec` only.
+      DOCKER_TLS_CERTDIR: ""
+    command: ["dockerd", "--host=unix:///var/run/docker.sock"]
+    ports:
+      - "127.0.0.1:18670:18670"
+      - "127.0.0.1:18671:18671"
+    volumes:
+      - ../../..:/src:ro
+      - /var/lib/docker
+    healthcheck:
+      test: ["CMD", "docker", "info", "--format", "{{.ServerVersion}}"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

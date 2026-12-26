@@ -41,7 +41,7 @@ describe("status reporting (NTA-19)", () => {
       resourceId: ids.resourceId,
       trigger: "git_push",
       triggeredBy: "github",
-      sourceRef: { kind: "git", url: "https://github.com/neotamia/sample-app", ref: SHA, commitSha: SHA },
+      sourceRef: { kind: "git", url: "https://github.com/neotamia/sample-app", ref: "refs/heads/main", commitSha: SHA },
     });
     const repositories = {
       environments: {

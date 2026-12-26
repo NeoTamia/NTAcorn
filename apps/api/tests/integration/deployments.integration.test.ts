@@ -55,11 +55,13 @@ describe("deployments through the queue and the worker", () => {
       body: { status: "queued", revision: 1, trigger: "cli", triggeredBy: "admin" },
     });
     await settled(queued.body.id, "active");
+    // The pipeline activates the deployment, records its `active` event, then marks the resource
+    // running: a read in between sees the deployment active and the resource still deploying.
+    await until(async () => (await h.api("GET", `/resources/${resource.id}`)).body.status === "running");
     const detail = (await h.api("GET", `/deployments/${queued.body.id}`)).body;
     expect(detail).toMatchObject({ specHash: expect.any(String), effectiveConfig: { schemaVersion: 1 } });
     expect(detail.spec.services[0].image.ref).toBe("traefik/whoami");
     expect(detail).not.toHaveProperty("leaseOwner");
-    expect((await h.api("GET", `/resources/${resource.id}`)).body.status).toBe("running");
     const events = (await h.api("GET", `/deployments/${queued.body.id}/events`)).body.items;
     const statuses = events
       .filter((event: { type: string }) => event.type === "status_changed")

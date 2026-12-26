@@ -183,8 +183,12 @@ export const DeploymentSourceRefSchema = Type.Union([
     {
       kind: Type.Literal("git"),
       url: Type.String({ minLength: 1 }),
+      /**
+       * Branch, tag or commit to build. A Git trigger gives the full ref it matched
+       * (`refs/heads/main`, `refs/tags/v1.0.0`, `refs/pull/3/head`).
+       */
       ref: Type.Optional(Type.String({ minLength: 1 })),
-      /** Resolved by the fetch step. */
+      /** The exact commit a Git trigger decided on (I35): fetched instead of `ref` when set. */
       commitSha: Type.Optional(Type.String({ minLength: 7 })),
     },
     { additionalProperties: false }

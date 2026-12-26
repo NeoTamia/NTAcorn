@@ -1,8 +1,10 @@
 name: ntacorn-production
 
-# NTAcorn control plane (M1, NTA-35 preview, M2): the API with its deployment worker, PostgreSQL and
-# Redis, behind acorn-caddy. Remote nodes run deploy/agent/compose.yaml (docs/multi-node.md). Start the edge first: it creates the acorn-platform network this file
-# joins (docker compose -f deploy/edge/compose.yaml up -d). See deploy/README.md and docs/poc.md.
+# A single-host NTAcorn instance (NTA-35): the API with its deployment worker and the in-process
+# LocalAgent, the web app, PostgreSQL, Redis and the acorn-caddy edge, which creates the
+# acorn-platform network. install.sh copies this file to its install directory (/opt/acorn) and
+# writes the .env it reads; see docs/install.md. Remote nodes run deploy/agent/compose.yaml
+# (docs/multi-node.md). Image references are pinned: a tag or a digest, never `latest`.
 
 x-runtime: &runtime
   init: true
@@ -58,17 +60,25 @@ services:
 
   api:
     <<: *runtime
-    image: ${IMAGE_REGISTRY:-ghcr.io/neotamia}/ntacorn-api@${API_IMAGE_DIGEST:?set API_IMAGE_DIGEST}
+    image: ${ACORN_API_IMAGE:?set ACORN_API_IMAGE}
     environment:
       API_HOST: 0.0.0.0
       API_PORT: 8080
-      CORS_ORIGINS: ${CORS_ORIGINS:?set CORS_ORIGINS}
+      CORS_ORIGINS: ${ACORN_URL:?set ACORN_URL}
       DATABASE_URL_FILE: /run/secrets/database_url
       REDIS_URL: redis://redis:6379
+      # Static administrator token of M1, kept as a bootstrap means (M4-C).
       ACORN_ADMIN_TOKEN_FILE: /run/secrets/admin_token
       ACORN_SECRET_KEY_FILE: /run/secrets/secret_key
+      # Sign-in (M4, lot U): the one-time token of the owner bootstrap link that install.sh prints,
+      # the Better Auth secret, the API's own public URL (Better Auth base URL) and the web app's,
+      # which bootstrap and invitation links point to.
+      ACORN_BOOTSTRAP_TOKEN_FILE: /run/secrets/bootstrap_token
+      BETTER_AUTH_SECRET_FILE: /run/secrets/better_auth_secret
+      BETTER_AUTH_URL: ${ACORN_API_URL:?set ACORN_API_URL}
+      ACORN_WEB_URL: ${ACORN_URL:?set ACORN_URL}
       ACORN_BASE_DOMAIN: ${ACORN_BASE_DOMAIN:?set ACORN_BASE_DOMAIN}
-      ACORN_EDGE_CONTAINER: ${ACORN_EDGE_CONTAINER:-acorn-caddy}
+      ACORN_EDGE_CONTAINER: acorn-caddy
       ACORN_DEPLOY_CONCURRENCY: ${ACORN_DEPLOY_CONCURRENCY:-2}
       ACORN_STATE_DIR: /var/lib/acorn
       # Multi-node (M2, docs/multi-node.md). The instance CA signs the agents: it lives on the state
@@ -76,11 +86,11 @@ services:
       # public URL behind acorn-caddy, and the API then calls them over mTLS.
       ACORN_LOCAL_AGENT: ${ACORN_LOCAL_AGENT:-true}
       ACORN_CA_DIR: /var/lib/acorn/ca
-      ACORN_PUBLIC_URL: ${ACORN_PUBLIC_URL:?set ACORN_PUBLIC_URL}
+      ACORN_PUBLIC_URL: ${ACORN_API_URL:?set ACORN_API_URL}
       ACORN_AGENT_HEARTBEAT_MS: ${ACORN_AGENT_HEARTBEAT_MS:-15000}
       ACORN_AGENT_REATTACH_TIMEOUT: ${ACORN_AGENT_REATTACH_TIMEOUT:-120000}
       # Certificate probes of the local edge (M2-G), over the acorn-platform network.
-      ACORN_EDGE_PROBE_ADDRESS: ${ACORN_EDGE_CONTAINER:-acorn-caddy}:443
+      ACORN_EDGE_PROBE_ADDRESS: acorn-caddy:443
       # The Docker CLI (compose, buildx) keeps its configuration under the writable state volume.
       DOCKER_CONFIG: /var/lib/acorn/docker
       NODE_ENV: production
@@ -88,6 +98,8 @@ services:
       - database_url
       - admin_token
       - secret_key
+      - bootstrap_token
+      - better_auth_secret
     # The LocalAgent drives the host's Docker engine (server `local`): the socket is root-equivalent
     # access. A control plane that runs no workload sets ACORN_LOCAL_AGENT=false; the socket is then
     # unused. The bun user joins the group that owns the socket on the host (stat -c %g /var/run/docker.sock).
@@ -121,12 +133,12 @@ services:
 
   web:
     <<: *runtime
-    image: ${IMAGE_REGISTRY:-ghcr.io/neotamia}/ntacorn-web@${WEB_IMAGE_DIGEST:?set WEB_IMAGE_DIGEST}
+    image: ${ACORN_WEB_IMAGE:?set ACORN_WEB_IMAGE}
     environment:
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: 3000
       NUXT_API_BASE_URL: http://api:8080
-      NUXT_PUBLIC_API_BASE_URL: ${NUXT_PUBLIC_API_BASE_URL:?set NUXT_PUBLIC_API_BASE_URL}
+      NUXT_PUBLIC_API_BASE_URL: ${ACORN_API_URL:?set ACORN_API_URL}
     labels:
       caddy: ${ACORN_WEB_HOST:?set ACORN_WEB_HOST}
       caddy.reverse_proxy: "{{upstreams 3000}}"
@@ -146,25 +158,68 @@ services:
     mem_limit: 384m
     cpus: 0.75
 
+  # The edge (NTA-4, built from deploy/caddy): Caddy with caddy-docker-proxy. The runtime connects it
+  # to the networks of exposed resources and never recreates it; its name is fixed because the API
+  # finds it by name. Public hosts get ACME certificates for the email below; *.localhost hosts get
+  # certificates from Caddy's own CA (tls internal).
+  acorn-caddy:
+    image: ${ACORN_CADDY_IMAGE:?set ACORN_CADDY_IMAGE}
+    container_name: acorn-caddy
+    restart: unless-stopped
+    # Loopback unless the installer is told otherwise: a public host binds 0.0.0.0 on 80 and 443.
+    ports:
+      - "${ACORN_EDGE_BIND_ADDRESS:-127.0.0.1}:${ACORN_EDGE_HTTP_PORT:-80}:80"
+      - "${ACORN_EDGE_BIND_ADDRESS:-127.0.0.1}:${ACORN_EDGE_HTTPS_PORT:-443}:443"
+      - "${ACORN_EDGE_BIND_ADDRESS:-127.0.0.1}:${ACORN_EDGE_HTTPS_PORT:-443}:443/udp"
+    environment:
+      # CADDY_INGRESS_NETWORKS stays unset on purpose (NTA-80): caddy-docker-proxy then proxies over
+      # the networks this container is attached to, which the runtime manages.
+      CADDY_DOCKER_POLLING_INTERVAL: 30s
+    labels:
+      re.neotamia.acorn.kind: edge
+      # Global option: the ACME account email.
+      caddy.email: ${ACORN_ACME_EMAIL:?set ACORN_ACME_EMAIL}
+    networks:
+      - acorn-platform
+    volumes:
+      # Read-only mount: caddy-docker-proxy only reads containers and their labels. Docker still
+      # grants full API access through the socket, so this container is as trusted as the API.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
 networks:
   data:
     internal: true
-  # Created by deploy/edge/compose.yaml with acorn-caddy.
+  # The platform network of the instance: the edge, the API, the web app and every exposed resource.
   acorn-platform:
     name: acorn-platform
-    external: true
 
 volumes:
   postgres-data:
   # Clones, build logs and Compose working directories of the worker, and the instance CA (M2).
   acorn-state:
+  # Certificates and ACME account of the edge.
+  caddy-data:
+  caddy-config:
 
+# Files readable by uid 1000 (the images' bun user) only; install.sh creates them in mode 0600.
 secrets:
   database_url:
-    file: ./deploy/secrets/database_url
+    file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/database_url
   postgres_password:
-    file: ./deploy/secrets/postgres_password
+    file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/postgres_password
   admin_token:
-    file: ./deploy/secrets/admin_token
+    file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/admin_token
   secret_key:
-    file: ./deploy/secrets/secret_key
+    file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/secret_key
+  bootstrap_token:
+    file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/bootstrap_token
+  better_auth_secret:
+    file: ${ACORN_SECRETS_DIR:-./deploy/secrets}/better_auth_secret

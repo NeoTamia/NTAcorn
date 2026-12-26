@@ -1,5 +1,10 @@
 import { unwrap } from "@neotamia/ntacorn-api-client";
-import type { Deployment, DeploymentStatus } from "@neotamia/ntacorn-contracts";
+import {
+  shortRefName,
+  type Deployment,
+  type DeploymentSourceRef,
+  type DeploymentStatus,
+} from "@neotamia/ntacorn-contracts";
 import { booleanOption, integerOption, stringOption } from "../args";
 import type { Command, Context } from "../context";
 import { CliError, usageError } from "../errors";
@@ -14,6 +19,15 @@ const SUCCESS: ReadonlySet<DeploymentStatus> = new Set(["active", "superseded", 
 const FAILURE: ReadonlySet<DeploymentStatus> = new Set(["failed", "cancelled"]);
 
 const waitOptions = { wait: { type: "boolean" }, timeout: { type: "string" } } as const;
+
+/** `v1.0.0@0123456`: the branch or tag a Git deployment came from, then its commit (NTA-92). */
+export function describeSource(source: DeploymentSourceRef): string {
+  if (source.kind === "image") return source.image;
+  const pullRequest = source.ref && /^refs\/pull\/([0-9]+)\/head$/.exec(source.ref);
+  const ref = source.ref && (pullRequest ? `pr-${pullRequest[1]}` : (shortRefName(source.ref)?.name ?? source.ref));
+  const commit = source.commitSha?.slice(0, 7);
+  return [ref, commit].filter(Boolean).join("@") || "-";
+}
 
 function describeDeployment(deployment: Pick<Deployment, "revision" | "status" | "id">): string {
   return `revision ${deployment.revision} (${deployment.id}) is ${deployment.status}`;
@@ -126,8 +140,15 @@ export const status: Command = {
       () =>
         `Resource ${resource.slug} (${resource.type}) is ${resource.status}\n\n` +
         renderTable(
-          ["REVISION", "STATUS", "TRIGGER", "QUEUED", "ID"],
-          recent.map(item => [String(item.revision), item.status, item.trigger, formatDate(item.queuedAt), item.id]),
+          ["REVISION", "STATUS", "TRIGGER", "SOURCE", "QUEUED", "ID"],
+          recent.map(item => [
+            String(item.revision),
+            item.status,
+            item.trigger,
+            describeSource(item.sourceRef),
+            formatDate(item.queuedAt),
+            item.id,
+          ]),
           "No deployment yet."
         )
     );

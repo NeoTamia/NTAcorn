@@ -140,6 +140,19 @@ jobs:
           path: acceptance-m3-report.md
           if-no-files-found: ignore
 
+  # Install test (lot Y, NTA-35): install.sh on a throwaway Docker-in-Docker host, from images built
+  # in the job since they are not published, then status, edge, idempotence, upgrade and uninstall.
+  # Docker-in-Docker needs a privileged container, as in the M2 acceptance.
+  install:
+    name: Install
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the installer with ShellCheck
+        run: shellcheck --shell=sh install.sh deploy/install/tests/run.sh
+      - run: sh deploy/install/tests/run.sh
+
   e2e:
     name: Browser E2E
     runs-on: ubuntu-26.04

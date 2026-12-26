@@ -34,6 +34,14 @@ describe("formatting", () => {
     expect(describeDeploymentSource({ kind: "git", url: "https://git.test/a", commitSha: "0123456789abcdef" })).toBe(
       "https://git.test/a@0123456"
     );
+    expect(
+      describeDeploymentSource({
+        kind: "git",
+        url: "https://git.test/a",
+        ref: "refs/tags/v1.0.0",
+        commitSha: "0123456789abcdef",
+      })
+    ).toBe("https://git.test/a@v1.0.0 (0123456)");
     expect(shortHash("sha256:abcdef0123456789abcdef")).toBe("abcdef012345");
   });
 

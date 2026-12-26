@@ -27,6 +27,23 @@ const responses: string[] = [];
 // Clones, builds and the fake GitHub's REST calls take longer than the default 5 s.
 setDefaultTimeout(60_000);
 
+const builder = createFakeBuilder("dockerfile", BUILT);
+/** Holds the next build until the test releases it. */
+function holdBuild() {
+  const waiting: (() => void)[] = [];
+  builder.behaviour = async () => {
+    await new Promise<void>(resolve => waiting.push(resolve));
+    return BUILT;
+  };
+  return {
+    waiting,
+    release() {
+      builder.behaviour = BUILT;
+      for (const resolve of waiting.splice(0)) resolve();
+    },
+  };
+}
+
 beforeAll(async () => {
   github = await createFakeGitHub({ port: FAKE_GITHUB_PORT, hostname: "127.0.0.1" });
   for (const method of ["info", "warn", "error"] as const)
@@ -36,7 +53,7 @@ beforeAll(async () => {
       })
     );
   h = await createHarness({
-    builder: createFakeBuilder("dockerfile", BUILT),
+    builder,
     config: projectConfigEngine,
     fetcher: createGitCliFetcher({ allowFileUrls: true }),
     workspace: createFileWorkspace,
@@ -147,7 +164,7 @@ const deploymentsOf = async (resourceId: string) =>
     revision: number;
     status: string;
     trigger: string;
-    sourceRef: { commitSha?: string };
+    sourceRef: { ref?: string; commitSha?: string };
   }[];
 const settled = (deploymentId: string, status = "active") =>
   until(async () => (await h.api("GET", `/deployments/${deploymentId}`)).body.status === status);
@@ -296,7 +313,11 @@ describe("push and tag triggers behind the CI gate (M3-H, I35)", () => {
     await h.processGitEvents();
 
     const [deployment] = await deploymentsOf(resource.id);
-    expect(deployment).toMatchObject({ revision: 1, trigger: "git_push", sourceRef: { commitSha: sha } });
+    expect(deployment).toMatchObject({
+      revision: 1,
+      trigger: "git_push",
+      sourceRef: { ref: "refs/heads/main", commitSha: sha },
+    });
     await settled(deployment?.id ?? "");
     await h.controlPlane.idle();
     // The commit that ran is the exact head SHA of the push (I35), cloned with the installation token.
@@ -324,7 +345,11 @@ describe("push and tag triggers behind the CI gate (M3-H, I35)", () => {
     await h.processGitEvents();
     const deployments = await deploymentsOf(resource.id);
     expect(deployments.map(entry => entry.trigger)).toEqual(["git_tag"]);
+    // NTA-92: the deployment names the tag, GitHub still deploys the exact commit.
+    expect(deployments[0]?.sourceRef).toMatchObject({ ref: "refs/tags/v1.0.0", commitSha: sha });
     await settled(deployments[0]?.id ?? "");
+    await h.controlPlane.idle();
+    expect(github.deployments(repository.fullName).map(entry => entry.ref)).toEqual([sha]);
   });
 
   test("a failed CI drops the trigger; a new push of the ref replaces the pending one", async () => {
@@ -411,6 +436,7 @@ describe("previews (NTA-15, M3-F, M3-G, I32, I33)", () => {
     expect(JSON.stringify(policy.body)).not.toContain(BASIC_AUTH_PASSWORD);
 
     const head = await github.commit(repository.fullName, { branch: "feature", files: { "f.txt": "1\n" } });
+    const held = holdBuild();
     const opened = github.payloads.pullRequest(repository.fullName, {
       action: "opened",
       number: 7,
@@ -433,7 +459,13 @@ describe("previews (NTA-15, M3-F, M3-G, I32, I33)", () => {
     expect(copy.spec.exposure.http.basicAuth.passwordHash).toStartWith("$2");
     expect((await h.api("GET", `/resources/${copy.id}/repository`)).body.repoId).toBe(repository.id);
     const [first] = await deploymentsOf(copy.id);
-    expect(first).toMatchObject({ trigger: "pull_request", sourceRef: { commitSha: head } });
+    expect(first).toMatchObject({ trigger: "pull_request", sourceRef: { ref: "refs/pull/7/head", commitSha: head } });
+    // NTA-93: deploying, without a URL, until its first deployment is activated.
+    await until(() => held.waiting.length === 1);
+    const [deploying] = (await h.api("GET", `/projects/${project.id}/previews`)).body.items;
+    expect(deploying).toMatchObject({ pullRequest: 7, state: "deploying", environmentId: previewEnv.id });
+    expect(deploying).not.toHaveProperty("url");
+    held.release();
     await settled(first?.id ?? "");
     await h.controlPlane.idle();
 
@@ -560,6 +592,10 @@ describe("previews (NTA-15, M3-F, M3-G, I32, I33)", () => {
       await h.processGitEvents();
     };
     await open(1);
+    // pr-1 is active once its first deployment is (NTA-93).
+    const [first] = await h.repositories.environments.listPreviews(project.id);
+    for (const resource of await h.repositories.resources.listByEnvironment(first?.id ?? ""))
+      for (const deployment of await deploymentsOf(resource.id)) await settled(deployment.id);
     await open(2);
     const previews = (await h.api("GET", `/projects/${project.id}/previews`)).body.items;
     expect(previews.map((entry: { pullRequest: number; state: string }) => [entry.pullRequest, entry.state])).toEqual([
