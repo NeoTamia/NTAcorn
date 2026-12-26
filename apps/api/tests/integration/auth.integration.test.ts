@@ -258,6 +258,33 @@ describe("second factor required for admins", () => {
     expect((await admin.request("GET", "/api/v1/projects")).status).toBe(200);
     await owner.request("PATCH", "/api/v1/instance/settings", { body: { auth: { requireTwoFactorForAdmins: false } } });
   });
+
+  test("the API token of an admin without a second factor gets TWO_FACTOR_REQUIRED too", async () => {
+    await owner.request("PATCH", "/api/v1/instance/settings", { body: { auth: { registrationEnabled: true } } });
+    const holder = h.browser();
+    const signUp = await holder.request("POST", "/api/v1/auth/sign-up/email", {
+      body: { email: "token-holder@example.com", password: "holder-password-123", name: "Holder" },
+    });
+    expect(signUp.status).toBe(200);
+    await owner.request("PATCH", "/api/v1/instance/settings", { body: { auth: { registrationEnabled: false } } });
+    // A member creates a token, is promoted, then the owner turns the requirement on.
+    const created = await holder.request("POST", "/api/v1/tokens", { body: { name: "cli", scopes: ["*"] } });
+    expect(created.status).toBe(201);
+    const headers = { authorization: `Bearer ${created.body.secret}` };
+    expect((await h.send("GET", "/api/v1/users/me", { headers })).status).toBe(200);
+    await owner.request("PATCH", `/api/v1/users/${signUp.body.user.id}`, { body: { role: "admin" } });
+    await owner.request("PATCH", "/api/v1/instance/settings", { body: { auth: { requireTwoFactorForAdmins: true } } });
+    try {
+      const blocked = await h.send("GET", "/api/v1/users/me", { headers });
+      expect(blocked.status).toBe(401);
+      expect(blocked.body.code).toBe("TWO_FACTOR_REQUIRED");
+    } finally {
+      await owner.request("PATCH", "/api/v1/instance/settings", {
+        body: { auth: { requireTwoFactorForAdmins: false } },
+      });
+    }
+    expect((await h.send("GET", "/api/v1/users/me", { headers })).status).toBe(200);
+  });
 });
 
 describe("passkeys (M4-B)", () => {
@@ -409,6 +436,7 @@ describe("secrets", () => {
       "admin@example.com",
       "owner@example.com",
       "passkey-admin@example.com",
+      "token-holder@example.com",
       "visitor@example.com",
     ]);
   });

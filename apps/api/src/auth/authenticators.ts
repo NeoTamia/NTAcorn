@@ -65,6 +65,24 @@ async function userPrincipal(
 }
 
 /**
+ * With `requireTwoFactorForAdmins`, an owner or admin without TOTP or passkey gets
+ * TWO_FACTOR_REQUIRED. Roles are the current ones, so a token minted before a promotion, or before
+ * the owner turned the setting on, is held to it as well.
+ */
+async function ensureSecondFactor(repositories: Repositories, principal: Principal): Promise<void> {
+  const elevated = principal.roles?.some(role => role === "owner" || role === "admin") ?? false;
+  if (!elevated || !principal.userId) return;
+  const settings = (await repositories.instance.get())?.auth ?? DEFAULT_INSTANCE_AUTH_SETTINGS;
+  if (!settings.requireTwoFactorForAdmins) return;
+  const identity = await repositories.users.identity(principal.userId);
+  if (!identity?.twoFactorEnabled && !identity?.hasPasskey)
+    throw new AcornError(
+      "TWO_FACTOR_REQUIRED",
+      "Owners and admins must enable a second factor (TOTP or passkey) on this instance"
+    );
+}
+
+/**
  * The Better Auth session of the cookie. With `requireTwoFactorForAdmins`, an owner or admin
  * without TOTP or passkey gets TWO_FACTOR_REQUIRED until it enables one (Better Auth's own routes
  * stay reachable for that).
@@ -86,18 +104,7 @@ export function createSessionAuthenticator(dependencies: {
       if (!SAFE_METHODS.has(request.method) && !fromTrustedOrigin(request, trusted))
         throw new AcornError("FORBIDDEN", "Requests signed in with a session must come from the NTAcorn UI");
       const principal = await userPrincipal(repositories, session.user.id);
-      const elevated = principal.roles?.some(role => role === "owner" || role === "admin") ?? false;
-      if (elevated) {
-        const settings = (await repositories.instance.get())?.auth ?? DEFAULT_INSTANCE_AUTH_SETTINGS;
-        if (settings.requireTwoFactorForAdmins) {
-          const identity = await repositories.users.identity(session.user.id);
-          if (!identity?.twoFactorEnabled && !identity?.hasPasskey)
-            throw new AcornError(
-              "TWO_FACTOR_REQUIRED",
-              "Owners and admins must enable a second factor (TOTP or passkey) on this instance"
-            );
-        }
-      }
+      await ensureSecondFactor(repositories, principal);
       return principal;
     },
   };
@@ -105,7 +112,8 @@ export function createSessionAuthenticator(dependencies: {
 
 /**
  * A personal API token (`Authorization: Bearer acorn_pat_...`, M4-C). An expired token stops the
- * request with TOKEN_EXPIRED; an unknown or revoked one is not recognised (401).
+ * request with TOKEN_EXPIRED; an unknown or revoked one is not recognised (401). The second factor
+ * requirement of admins applies as for a session.
  */
 export function createApiTokenAuthenticator(dependencies: { repositories: Repositories; log: Logger }): Authenticator {
   const { repositories, log } = dependencies;
@@ -119,7 +127,9 @@ export function createApiTokenAuthenticator(dependencies: { repositories: Reposi
       if (check.status === "expired") throw new AcornError("TOKEN_EXPIRED", "The API token expired");
       const { token } = check;
       repositories.apiTokens.touch(token.id).catch(() => log("warn", "auth.token_touch_failed", { tokenId: token.id }));
-      return userPrincipal(repositories, token.userId, { scopes: token.scopes, tokenId: token.id });
+      const principal = await userPrincipal(repositories, token.userId, { scopes: token.scopes, tokenId: token.id });
+      await ensureSecondFactor(repositories, principal);
+      return principal;
     },
   };
 }
