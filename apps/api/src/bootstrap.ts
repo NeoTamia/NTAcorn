@@ -36,7 +36,7 @@ import {
 import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge-caddy";
 import { createManualCertificateInstaller } from "@neotamia/ntacorn-edge-caddy/certificates";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
-import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
+import { createComposeEmitter, createDockerRuntime, createDockerTerminals } from "@neotamia/ntacorn-runtime-docker";
 import type { NodeLogs } from "@neotamia/ntacorn-logs";
 import { createRedactor } from "@neotamia/ntacorn-secrets/redact";
 import { createSecretFileStore } from "@neotamia/ntacorn-secrets/tmpfs";
@@ -47,7 +47,6 @@ import { createControlPlaneIdentity, createRemoteAgentFactory, lazyCertificateAu
 import { createGitCredentialPort, createGitHubIntegration, type GitHubIntegration } from "./git/github";
 import type { Logger } from "./logger";
 import { createLocalNodeLogs, localAgentLogs, type ObservabilitySettings } from "./observability/node";
-import { createDockerTerminals } from "./terminal/docker";
 import { createFileWorkspace } from "./worker/workspace";
 
 // Composition root of the control plane (NTA-9). This is the only place that knows the concrete

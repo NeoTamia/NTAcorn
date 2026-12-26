@@ -1,4 +1,4 @@
-export { createDockerTerminals, type DockerTerminalOptions, type OpenTerminal } from "./docker";
+export { createDockerTerminals, type DockerTerminalOptions, type OpenTerminal } from "@neotamia/ntacorn-runtime-docker";
 export { terminalSessionRoutes, terminalSocketRoutes } from "./routes";
 export {
   createTerminalService,

@@ -7,9 +7,9 @@ import {
   type TerminalChannel,
   type TerminalSize,
 } from "@neotamia/ntacorn-contracts";
+import type { OpenTerminal } from "@neotamia/ntacorn-runtime-docker";
 import type { Logger } from "../logger";
 import { sseResponse, type SseMessage } from "../sse";
-import type { OpenTerminal } from "./docker";
 
 // Terminal sessions of the agent (M4-E): an exec opened by the control plane, read through one
 // server-sent event stream and written by short calls. The control plane closes a session after
