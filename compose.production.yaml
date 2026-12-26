@@ -77,6 +77,23 @@ services:
       BETTER_AUTH_SECRET_FILE: /run/secrets/better_auth_secret
       BETTER_AUTH_URL: ${ACORN_API_URL:?set ACORN_API_URL}
       ACORN_WEB_URL: ${ACORN_URL:?set ACORN_URL}
+      # Rate limits and the audit read the client address from X-Forwarded-For only behind these
+      # proxies: acorn-caddy, on the fixed subnet of acorn-platform below.
+      ACORN_TRUSTED_PROXIES: ${ACORN_PLATFORM_SUBNET:-172.30.250.0/24}
+      ACORN_ADMIN_TOKEN_DISABLED: ${ACORN_ADMIN_TOKEN_DISABLED:-false}
+      # Sign-in providers and invitation mail (docs/install.md): empty means disabled.
+      ACORN_AUTH_GITHUB_CLIENT_ID: ${ACORN_AUTH_GITHUB_CLIENT_ID:-}
+      ACORN_AUTH_GOOGLE_CLIENT_ID: ${ACORN_AUTH_GOOGLE_CLIENT_ID:-}
+      ACORN_AUTH_MICROSOFT_CLIENT_ID: ${ACORN_AUTH_MICROSOFT_CLIENT_ID:-}
+      ACORN_AUTH_MICROSOFT_TENANT_ID: ${ACORN_AUTH_MICROSOFT_TENANT_ID:-}
+      ACORN_AUTH_OIDC_ISSUER: ${ACORN_AUTH_OIDC_ISSUER:-}
+      ACORN_AUTH_OIDC_CLIENT_ID: ${ACORN_AUTH_OIDC_CLIENT_ID:-}
+      ACORN_AUTH_OIDC_NAME: ${ACORN_AUTH_OIDC_NAME:-}
+      ACORN_SMTP_HOST: ${ACORN_SMTP_HOST:-}
+      ACORN_SMTP_PORT: ${ACORN_SMTP_PORT:-587}
+      ACORN_SMTP_SECURITY: ${ACORN_SMTP_SECURITY:-starttls}
+      ACORN_SMTP_FROM: ${ACORN_SMTP_FROM:-}
+      ACORN_SMTP_USER: ${ACORN_SMTP_USER:-}
       ACORN_BASE_DOMAIN: ${ACORN_BASE_DOMAIN:?set ACORN_BASE_DOMAIN}
       ACORN_EDGE_CONTAINER: acorn-caddy
       ACORN_DEPLOY_CONCURRENCY: ${ACORN_DEPLOY_CONCURRENCY:-2}
@@ -200,6 +217,9 @@ networks:
   # The platform network of the instance: the edge, the API, the web app and every exposed resource.
   acorn-platform:
     name: acorn-platform
+    ipam:
+      config:
+        - subnet: ${ACORN_PLATFORM_SUBNET:-172.30.250.0/24}
 
 volumes:
   postgres-data:

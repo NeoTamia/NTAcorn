@@ -34,6 +34,7 @@ import { createAuditEventRepository, type AuditEventRepository } from "./audit";
 import {
   createAuthRepositories,
   type ApiTokenRepository,
+  type DeviceLoginRepository,
   type InvitationRepository,
   type MembershipRepository,
   type OrganizationRepository,
@@ -338,6 +339,8 @@ export interface Repositories {
   users: UserRepository;
   invitations: InvitationRepository;
   apiTokens: ApiTokenRepository;
+  /** Pending device codes of `acorn login` (in auth_verification). */
+  deviceLogins: DeviceLoginRepository;
   auditEvents: AuditEventRepository;
 }
 
