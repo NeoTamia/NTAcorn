@@ -1047,9 +1047,10 @@ const seedCriterion: Criterion = {
     const webDeployment = await deployActive(world, "web", seededScope);
     const productionView = await eventually("web in production", async () => {
       const response = await httpsVia(world.edge, `web-production-${SEEDED}.${world.baseDomain}`, "/database");
-      return response.status === 200 ? (JSON.parse(response.body) as { rows?: number }) : undefined;
+      return response.status === 200 ? (JSON.parse(response.body) as { rows?: number; host?: string }) : undefined;
     });
     check(productionView.rows === 3, `web in production counted ${JSON.stringify(productionView)}`);
+    check(productionView.host === "db.production", `web in production uses ${productionView.host}`);
     evidence.push(
       `web (${gh.repository.fullName}@main ${main.slice(0, 7)}, revision ${webDeployment.revision}) bound to db: GET /database -> ${JSON.stringify(productionView)}`
     );
@@ -1089,16 +1090,19 @@ const seedCriterion: Criterion = {
     );
     const atStart = await eventually("web in pr-1", async () => {
       const response = await httpsVia(world.edge, `web-pr-1-${SEEDED}.${world.baseDomain}`, "/database");
-      return response.status === 200 ? (JSON.parse(response.body) as { rows?: number; at?: string }) : undefined;
+      return response.status === 200
+        ? (JSON.parse(response.body) as { rows?: number; at?: string; host?: string })
+        : undefined;
     });
     check(atStart.rows === 3, `web in pr-1 counted ${JSON.stringify(atStart)} when it started`);
+    check(atStart.host === "db.pr-1", `web in pr-1 uses the database ${atStart.host}`);
     const previewDb = (await world.acornJson<ResourceStatus>(...previewScope, "status", "db")).resource;
     check(previewDb.id !== db.id, "pr-1 uses the production database");
     const previewDbContainer = await containerOf(world, previewDb.id);
     const labels = (await psql(world, previewDbContainer, "SELECT label FROM m5_seed ORDER BY id")).trim().split("\n");
     check(labels.includes(marker), `the preview database holds ${labels.join(", ")}`);
     evidence.push(
-      `PR 1 opened: environment pr-1 (${preview.kind}) with its own db (${previewDb.id.slice(0, 8)}) and web revision ${previewWeb.deployment.revision}; web counted ${atStart.rows} rows before listening (${atStart.at}); psql in the preview database: ${labels.join(", ")}`
+      `PR 1 opened: environment pr-1 (${preview.kind}) with its own db (${previewDb.id.slice(0, 8)}) and web revision ${previewWeb.deployment.revision}; web, given ${atStart.host}, counted ${atStart.rows} rows before listening (${atStart.at}); psql in the preview database: ${labels.join(", ")}`
     );
     const events = await world.api<{ items: { createdAt: string; type: string; data?: { step?: string } }[] }>(
       "GET",

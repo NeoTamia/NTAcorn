@@ -72,14 +72,15 @@ if (env.M5_VOLUME_SEED === "1" && existsSync(volume) && readdirSync(volume).leng
   console.info(`m5-app: seeded ${volume}`);
 }
 
-let databaseAtStart: { rows: number; at: string } | { error: string } | undefined;
+/** The database's host (never its credentials) tells which database the app was given. */
+let databaseAtStart: { rows: number; at: string; host: string } | { error: string } | undefined;
 if (env.DATABASE_URL && env.M5_DATABASE_TABLE) {
   const table = env.M5_DATABASE_TABLE;
   if (!/^[a-z_][a-z0-9_]*$/.test(table)) throw new Error("M5_DATABASE_TABLE must be a plain table name");
   const sql = new Bun.SQL(env.DATABASE_URL);
   try {
     const [row] = (await sql.unsafe(`SELECT count(*)::int AS rows FROM ${table}`)) as { rows: number }[];
-    databaseAtStart = { rows: row?.rows ?? 0, at: new Date().toISOString() };
+    databaseAtStart = { rows: row?.rows ?? 0, at: new Date().toISOString(), host: new URL(env.DATABASE_URL).hostname };
   } catch (error) {
     databaseAtStart = { error: error instanceof Error ? error.message : String(error) };
   } finally {
