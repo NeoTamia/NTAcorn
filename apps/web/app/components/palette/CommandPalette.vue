@@ -50,8 +50,9 @@
     input.value?.focus();
   }
 
-  // useCan per subject, while the commands are built; V's implementation keeps the same signature.
-  const can: Can = (capability, subject) => useCan(capability, subject).value;
+  // The ability of lot V, read while the commands are built: they follow it as it loads.
+  const ability = useAbility();
+  const can: Can = (capability, subject) => ability.can(capability, subject);
   const commands = computed(() => buildCommands({ catalog: catalog.value, servers: servers.value, can }));
   const matches = computed(() => filterCommands(commands.value, query.value));
   const sections = computed(() => groupCommands(matches.value));
