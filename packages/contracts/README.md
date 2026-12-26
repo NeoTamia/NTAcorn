@@ -49,6 +49,12 @@ Instance (singleton: instanceId, baseDomain, defaults)
 | `agent.ts`           | M2 control plane to agent protocol: join, operations and their SSE journal, resource commands, certificate probes and renewal                                                                 |
 | `git.ts`             | M3 Git integration: App, installations, repository links, triggers and their globs, previews, normalized webhook events, `GitProvider`, M3 API bodies                                         |
 | `auth.ts`            | M4 users, organizations, roles, capabilities and subjects, invitations, API tokens and the device flow, audit events, M4 API bodies                                                           |
+| `terminal.ts`        | M4-E browser terminal: sessions and frames                                                                                                                                                    |
+| `secrets.ts`         | M5 secret providers, their settings and bindings, `SecretProvider`, `DeploymentSecretStore`, frozen secret versions, `secretRefsOf`, M5 secret API bodies                                     |
+| `observability.ts`   | M5 file logs (`LogStore`, retention), forwarders (`LogForwarder`), edge statistics per minute and per hour                                                                                    |
+| `notifications.ts`   | M5 notification channels, rules and filters, `Notification`, `Notifier`, the NTA-71 events                                                                                                    |
+| `backups.ts`         | M5 backup sources, destinations, policies, runs, seeds, `BackupSource`, `BackupDestination`, `PreviewSeeder`, `validateCronExpression`                                                        |
+| `certificates.ts`    | M5 manual certificates, their upload and agent bodies, expiry alert days, edge paths                                                                                                          |
 
 ## Rules
 

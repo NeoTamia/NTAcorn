@@ -8,6 +8,7 @@ COPY apps/cli/package.json ./apps/cli/
 COPY apps/web/package.json ./apps/web/
 COPY packages/agent-client/package.json ./packages/agent-client/
 COPY packages/api-client/package.json ./packages/api-client/
+COPY packages/backup/package.json ./packages/backup/
 COPY packages/build/dockerfile/package.json ./packages/build/dockerfile/
 COPY packages/build/image/package.json ./packages/build/image/
 COPY packages/config/package.json ./packages/config/
@@ -17,10 +18,13 @@ COPY packages/database/package.json ./packages/database/
 COPY packages/edge/caddy/package.json ./packages/edge/caddy/
 COPY packages/git/cli/package.json ./packages/git/cli/
 COPY packages/git/github/package.json ./packages/git/github/
+COPY packages/logs/package.json ./packages/logs/
+COPY packages/notify/package.json ./packages/notify/
 COPY packages/permissions/package.json ./packages/permissions/
 COPY packages/process/package.json ./packages/process/
 COPY packages/project-config/package.json ./packages/project-config/
 COPY packages/runtime/docker/package.json ./packages/runtime/docker/
+COPY packages/secrets/package.json ./packages/secrets/
 COPY packages/test-utils/package.json ./packages/test-utils/
 COPY packages/transport/mtls/package.json ./packages/transport/mtls/
 RUN bun install --frozen-lockfile --ignore-scripts

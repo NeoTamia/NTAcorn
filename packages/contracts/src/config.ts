@@ -1,8 +1,15 @@
 import { Type, type Static } from "typebox";
-import { DeploymentStrategySchema, EnvKeySchema, IdSchema, NetworkScopeSchema, type Issue } from "./common";
+import {
+  DeploymentStrategySchema,
+  EnvKeySchema,
+  IdSchema,
+  NetworkScopeSchema,
+  type Issue,
+  type SecretRef,
+} from "./common";
 import type { Artifact, EnvironmentDefaults, EnvironmentKind, InstanceSettings, ProjectDefaults } from "./domain";
 import type { PaasConfigV1 } from "./paas";
-import { EnvEntrySchema, ResourceLimitsSpecSchema } from "./deployment-spec";
+import { EnvEntrySchema, ResourceLimitsSpecSchema, SecretMountPathSchema } from "./deployment-spec";
 import { DomainAttachmentSchema, TlsDefaultsSchema, type DomainAttachment } from "./edge";
 import { ResourceSpecSchema, type ResourceSpec } from "./resources";
 
@@ -81,6 +88,13 @@ export const EffectiveConfigSchema = Type.Object(
     domains: Type.Array(DomainAttachmentSchema),
     /** User variables, environment then resource level, sorted by name. ACORN_* are added later. */
     variables: Type.Array(EnvEntrySchema),
+    /**
+     * M5-A: secret variables mounted as files, by variable name, sorted. The others are given as
+     * environment variables. Absent when there is none.
+     */
+    secretMounts: Type.Optional(
+      Type.Array(Type.Object({ name: EnvKeySchema, path: SecretMountPathSchema }, { additionalProperties: false }))
+    ),
     /** Bindings to other resources, sorted by prefix. Absent when the resource has none. */
     bindings: Type.Optional(Type.Array(ResolvedBindingSchema)),
     /** JSON pointer of each leaf field to its source. */
@@ -97,9 +111,14 @@ export type EffectiveConfig = Static<typeof EffectiveConfigSchema>;
 /** A user variable as stored, with the level it was defined at. Secret values stay out of logs. */
 export interface ConfigVariable {
   key: string;
+  /** Empty for a variable with a `secretRef`. */
   value: string;
   isSecret: boolean;
   level: "environment" | "resource";
+  /** M5: a secret held by a secret provider; the variable then has no value of its own. */
+  secretRef?: SecretRef | undefined;
+  /** M5-A: the secret is mounted as a file there instead of an environment variable. */
+  mountPath?: string | undefined;
 }
 
 /** Everything the resolve step reads about a resource, loaded by the API from the database. */

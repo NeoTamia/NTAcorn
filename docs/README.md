@@ -375,6 +375,90 @@ terminal line only. Lot Z (M4 acceptance) starts once U to Y are merged.
   adds 410.
 - **Timestamps.** `lastUsedAt` and `acceptedAt` join `API_TIMESTAMP_KEYS`.
 
+## M5: production (foundation S7)
+
+The M5 spec (`ntacorn-m5-spec.md`, kept outside the repository) makes NTAcorn ready for production:
+secret providers (builtin, Infisical, Doppler, Vault) with secrets frozen per revision, file logs of
+the last ten revisions and their forwarding, edge statistics per domain, Apprise and Pushover
+notifications, backups of volumes and PostgreSQL to a folder or S3 with preview seeds, `database`
+resources (postgres) and manual TLS certificates with expiry alerts. The foundation S7
+(`lot/s7-m5-foundation`) froze its contracts and set up every file the parallel lots AA, AB, AC, AD
+and AE would otherwise all touch.
+
+| Area             | What S7 provides                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Contracts        | `secrets.ts` (providers, settings, bindings, `SecretProvider`, `SecretProviderRegistry`, `DeploymentSecretStore`, `secretRefsOf`), `observability.ts` (`LogStore`, `LogForwarder`, edge statistics), `notifications.ts` (channels, rules, `Notification`, `Notifier`), `backups.ts` (`BackupSource`, `BackupDestination`, policies, runs, `SeedPolicy`, `PreviewSeeder`, `validateCronExpression`), `certificates.ts` (`ManualCertificate`), their API bodies, the six M5 error codes, the `secrets` and `seed` steps, the M5 bus events and audit actions, `secretRef` and `mountPath` on variables, `deploy.secrets` of the agent, `database` executable for postgres. |
+| Database         | Migration `20261226163505_production`: `secret_providers`, `secret_provider_bindings`, `deployment_secret_snapshots` (write-once, a trigger refuses UPDATE), `notification_channels`, `notification_rules`, `backup_destinations`, `backup_policies`, `backup_runs`, `seed_policies`, `manual_certificates`, `edge_stats_hourly`, `variables.secret_ref` and `mount_path`. One repository file per lot; `deploymentSecrets` (M5-B) and the variables with a `secretRef` are implemented, the others answer `NOT_IMPLEMENTED`.                                                                                                                                            |
+| Core             | The `secrets` step after the snapshot: resolution per provider, write-once snapshot, a rollback reusing the frozen values, the agent receiving a resolver over the snapshot (`RuntimeContext.resolveSecret`). The `seed` step before the apply of a preview. `database` resources (postgres) build from `postgres:<version>`. Both steps run only when their dependency (`secrets`, `seeder`) is given.                                                                                                                                                                                                                                                                  |
+| project-config   | Secret variables derive into `DeploymentSpec.secrets` (an environment variable, or a file with `mountPath`); a variable's `secretRef` replaces the builtin reference. A postgres database gets port 5432, a retained `data` volume, `PGDATA` and a `pg_isready` health check.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `apps/api`       | 501 routes of the five lots, each in its own module and service (`secrets/`, `observability/`, `notifications/`, `backups/`, `certificates/`), wired in the control plane and `routes/v1.ts`, with their rules in `authz/routes.ts`.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `apps/agent`     | 501 routes for `AGENT_PATHS.deploymentLogs`, `edgeStats` and `edgeCertificate`, on optional `AgentService` methods.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Workspaces       | `packages/secrets` (`@neotamia/ntacorn-secrets`: `./infisical`, `./doppler`, `./vault`, `./redact`), `packages/logs` (`./file`, `./forward`, `./access`), `packages/notify` (`./apprise`, `./pushover`), `packages/backup` (`./volume`, `./postgres`, `./destination/local`, `./destination/s3`, `./seed`, `./encryption`): typed stubs, one subfolder per implementation.                                                                                                                                                                                                                                                                                               |
+| `test-utils`     | In-memory fakes: `createFakeSecretProvider` (`rotate`, `unavailable`), `createFakeSecretProviderRegistry`, `createMemorySecretStore`, `createFakeNotifier`, `createMemoryLogStore`, `createFakeLogForwarder`, `createMemoryBackupDestination`, `createFakeBackupSource`, `createFakePreviewSeeder`; the fake agent records the secrets it resolved. HTTP fakes on `./services`: `createFakeApprise`, `createFakePushover`, `createFakeLoki`, `createFakeOtlp`, `createFakeInfisical`, `createFakeDoppler`. `./minio`: `startMinio` (image pinned by digest, buckets created, container removed by `stop`) and `dockerAvailable`.                                         |
+| Integrator files | Manifests of the four workspaces in both Dockerfiles, their `node_modules` volumes in `compose.yaml`, their Release Please components (`backup`, `logs`, `notify`, `secrets`), and the API and the agent depending on them. No new image.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+### M5 lots and file ownership
+
+The root and integrator files stay the integrator's, and `packages/contracts` is frozen again:
+additions go through a small `contracts:` change. S7 wrote the M5 schema; a lot that needs a change
+adds its own migration on top of `dev` (never editing `20261226163505_production`), and the pilot
+regenerates the later one if two lots collide. Ports and Compose projects follow spec M5 3.4 (AA:
+`ntacorn-lotaa`, PostgreSQL 55590, Redis 56510, Vault 18710, Infisical 18711, fake Doppler 18712;
+AB: `ntacorn-lotab`, 55600, 56520, fake Loki 18720, fake OTLP 18721, edge 18722 and 18723; AC:
+`ntacorn-lotac`, 55610, 56530, fake Apprise 18730, fake Pushover 18731; AD: `ntacorn-lotad`, 55620,
+56540, MinIO 18740 and 18741; AE: `ntacorn-lotae`, 55630, 56550, edge 18750 and 18751).
+
+| Lot                       | Owns                                                                                                                                                                                                                                                                                                           | Provides                                                                                                                                                                                                          | Ready                                                                                                           | First step                                                                                                                                                                                                         |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AA secrets                | `packages/secrets/**`, `apps/api/src/secrets/**`, `packages/database/src/repositories/secrets.ts`, `apps/agent/src/secrets/**` (tmpfs), the secret parts of `packages/runtime/docker` (emitter `secrets:`, adapter check) and of `packages/project-config/src/resolve.ts`, its CLI command and web pages       | `createInfisicalProvider`, `createDopplerProvider`, `createVaultProvider`, `createRedactor`, the builtin provider and the `SecretProviderRegistry` of the API, the tmpfs of M5-A, routes, CLI and UI              | Yes: the pipeline step, the snapshot store and the fakes exist                                                  | The builtin provider on `repositories.variables` behind a `SecretProviderRegistry`, given to `createDeploymentPipeline` as `secrets` with `repositories.deploymentSecrets` (`bootstrap.ts`), then `createRedactor` |
+| AB logs and observability | `packages/logs/**`, `apps/api/src/observability/**`, `apps/api/src/control-plane/logs.ts`, `packages/database/src/repositories/observability.ts`, `apps/agent/src/logs/**`, `deploy/caddy/**` (JSON access log), `acorn logs --revision` and the stats page                                                    | `createFileLogStore`, `createLokiForwarder`, `createOtlpForwarder`, `createBatchingForwarder`, `createAccessLogAggregator`, the agent's `deploymentLogs` and `edgeStats`, hourly aggregates, the per-domain stats | Yes, with `createMemoryLogStore`, `createFakeLogForwarder`, `createFakeLoki` and `createFakeOtlp`               | `createFileLogStore` with rotation and `prune` on a temporary state directory, then `AgentService.deploymentLogs` and `LocalAgent.readDeploymentLogs` behind `GET /deployments/:deploymentId/logs`                 |
+| AC notifications          | `packages/notify/**`, `apps/api/src/notifications/**`, `packages/database/src/repositories/notifications.ts`, the bus subscriber and its Redis queue, the `apprise-api` service of `compose.production.yaml` (proposed to the pilot), its CLI command and web pages                                            | `createAppriseNotifier`, `createPushoverNotifier`, `createNotifier`, rules and channels, retries and the burst guard (`NOTIFICATION_DEDUP_WINDOW_MS`)                                                             | Yes, with `createFakeNotifier`, `createFakeApprise` and `createFakePushover`                                    | `createAppriseNotifier` and `createPushoverNotifier` against `createFakeApprise({ port: 18730 })` and `createFakePushover({ port: 18731 })`, then the channel repository                                           |
+| AD backups and seed       | `packages/backup/**`, `apps/api/src/backups/**`, `packages/database/src/repositories/backups.ts`, the database parts of `packages/project-config/src/{derive,bindings}.ts` (password, `DATABASE_URL`), the scheduler, the seeder wiring in `bootstrap.ts`, its CLI command and web pages                       | Sources, destinations, encryption, `createPreviewSeeder`, scheduling, retention, restore, the pre-deployment backup, postgres resources that start                                                                | Yes, with `startMinio`, `createMemoryBackupDestination`, `createFakeBackupSource` and `createFakePreviewSeeder` | `createS3Destination` on `Bun.S3Client` against `startMinio({ port: 18740, consolePort: 18741 })`, then `createVolumeSource` on the pinned busybox                                                                 |
+| AE TLS                    | `apps/api/src/certificates/**`, `packages/database/src/repositories/certificates.ts`, `packages/edge/caddy/**` (`tls <cert> <key>` labels), `deploy/edge/**` (the certificate volume), `apps/agent/src/edge-certificates/**`, the daily expiry job, `acorn domain certificate` and the domain status in the UI | Upload and validation (`CERTIFICATE_INVALID`), delivery to the agent (`installManualCertificate`), Caddy labels, alerts at `CERTIFICATE_EXPIRY_ALERT_DAYS` through the notifications                              | Yes; alerts go through `createFakeNotifier` until AC merges                                                     | Validation of the PEMs with `node:crypto` (`X509Certificate`, `createPrivateKey`: key match, host coverage, dates) on a test CA made with openssl, then `manualCertificates.save`                                  |
+
+Shared files: `apps/api/src/bootstrap.ts` gets one block per lot (AA the pipeline `secrets`, AD the
+`seeder`, AB and AE the LocalAgent methods); `apps/api/src/authz/routes.ts` already holds every M5
+rule, and a lot changes only its own; `apps/agent/src/service.ts` and `bootstrap.ts` get one line per
+optional method, its code living in the lot's folder; the CLI command list and the web navigation
+one line each. Lot AF (M5 acceptance) starts once AA to AE are merged.
+
+### M5 contracts worth knowing
+
+- **Secret references.** `SecretRef.provider` is `acorn` (`BUILTIN_SECRET_PROVIDER`, the encrypted
+  variables, as in M1) or the id of a `SecretProviderConfig`; its `key` is relative to the provider's
+  binding of the environment (its own, else its project's). A variable takes a `secretRef` instead of
+  a value (`validateVariableInputs`), and `mountPath` mounts any secret as a file.
+- **Spec secrets (M5-A).** `deriveDeploymentSpec` turns every secret variable into a
+  `SecretMountSpec` keyed by its name, `target` `env` or `file`; `ServiceSpec.secrets` lists the keys
+  and the service env holds clear values only. `secretRefsOf(spec)` also reads the env secrets of M1
+  specs. The Docker emitter answers `UNSUPPORTED` for them until AA.
+- **Frozen secrets (M5-B).** The `secrets` step resolves the refs, one `provider.resolve` call per
+  provider, and writes them once with `DeploymentSecretStore.write` (values encrypted per deployment
+  and key, version from the provider or `hmac:<16 hex>` from `SecretCipher.fingerprint`). A rollback
+  reuses the frozen value of each key whose ref is unchanged. The agent gets
+  `RuntimeContext.resolveSecret`, built on the snapshot; a RemoteAgent sends the values in
+  `deploy.secrets` of the operation, never journaled. `GET /deployments/:deploymentId/secrets` shows
+  the versions.
+- **Seeds (M5-K).** The `seed` step calls `PreviewSeeder.ensureSeeded` before the apply of every
+  preview deployment; the seeder answers `skipped` without a policy, for the database itself and once
+  seeded. `seed_policies` hangs off the preview policy, the database named by its slug.
+- **Database resources (M5-J).** `RESOURCE_TYPES_EXECUTABLE` adds `database`, for the engines of
+  `DATABASE_ENGINES_EXECUTABLE` (`postgres`); the image is `databaseImage(spec)`.
+- **Logs (M5-E, M5-F).** `deploymentLogPath` places the files; `LogStore.append` takes the
+  `LogTarget` the forwarders label with (`ForwardedLogLine`). `LOG_RETENTION_DEFAULTS` and
+  `LOG_FORWARD_DEFAULTS` hold the numbers of the spec.
+- **Edge statistics (M5-G).** The agent reports `EdgeStatsMinute`; the control plane keeps
+  `EdgeStatsHourly` per server, host and hour (aligned, checked by the database).
+- **Notifications (M5-H).** Rules follow `NOTIFICATION_EVENTS`; `deployment.started` is the
+  `deployment.status_changed` to `starting`, `agent.disconnected` a `server.status_changed` to
+  `offline`, `preview.ready` its own bus event. `Notification.dedupKey` drives the burst guard.
+- **Backups (M5-I).** `backupObjectKey` names the objects, `validateCronExpression` checks schedules
+  (five fields or a macro, UTC), `backup_runs` allows one queued or running run per policy.
+- **Manual certificates (M5-L).** `DomainAttachment.manualCertificateRef` is
+  `manualCertificateRef(certificateId)`; the agent writes `manualCertificatePaths(id)` in the edge's
+  volume (`MANUAL_CERTIFICATE_DIR`).
+- **Timestamps.** `lastRunAt`, `nextRunAt`, `hour` and `lastSentAt` join `API_TIMESTAMP_KEYS`.
+
 ## Deviations from the spec (Écarts avec la spec)
 
 1. **Queue on Redis (owner decision Q2)**: the spec body describes a PostgreSQL queue. Redis only
@@ -797,3 +881,87 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 136. **Terminal sessions are in memory** with a per-process signing key (several API replicas would need session affinity); idleness counts input only (keystrokes, resizes), so an untouched `top` still closes after 15 min.
 137. **GitHub manifest from the UI**: the web rewrites `redirect_url` to `/git/callback`, which forwards `code` and `state` to the API; the CSP `form-action` allows `https://github.com` (a GitHub Enterprise origin must be added).
 138. **Lot X keeps its own `useAction` and `OpsConfirmDialog`** next to W's `useMutation` and `AppConfirm`: a duplication to remove.
+
+### Found during the M5 foundation (S7)
+
+139. **Four workspaces instead of thirteen**: `packages/secrets`, `packages/logs`, `packages/notify`
+     and `packages/backup`, one per lot, each implementation in its own subfolder with its own export
+     entry (`@neotamia/ntacorn-secrets/vault`, `@neotamia/ntacorn-backup/destination/s3`...). The
+     `db-seed` of the spec is `@neotamia/ntacorn-backup/seed`: it is a restore of a postgres backup,
+     owned by the same lot. Thirteen manifests would have meant thirteen copies in each Dockerfile,
+     Compose volumes and Release Please components for stubs sharing one owner and one support file.
+140. **Contracts in their own files** (`secrets.ts`, `observability.ts`, `notifications.ts`,
+     `backups.ts`, `certificates.ts`), ports included, as `git.ts` and `auth.ts` did; `ports.ts` only
+     gains the optional M5 methods of `AgentClient` (`readDeploymentLogs`, `edgeStats`,
+     `installManualCertificate`, `removeManualCertificate`).
+141. **Contract additions beyond spec M5 2**: `BUILTIN_SECRET_PROVIDER`, the settings of each kind,
+     `SecretProviderScope` and `SecretProviderBinding`, `SecretProviderRegistry`, `FrozenSecret`,
+     `DeploymentSecretStore`, `DeploymentSecretVersion`, `DeliveredSecret` and `deploy.secrets` of the
+     agent, `secretRefsOf`, `secretsDirectory` and the redaction constants; `LogTarget`, `LogRange`,
+     `ForwardedLogLine`, `LogForwarderSettings`, the agent's log and statistics queries,
+     `EdgeStatsMinute`; `NotificationFilter`, `Notification`, `NOTIFICATION_EVENTS` and the burst
+     window; `BackupTarget`, `BackupRetention`, `SeedSource`, `BackupContext`, `BackupObject`,
+     `PreviewSeeder`, `BACKUP_SIDECAR_IMAGES`, `backupObjectKey`, `validateCronExpression`;
+     `MANUAL_CERTIFICATE_PROVIDER`, `manualCertificateRef`, `manualCertificatePaths`,
+     `CERTIFICATE_EXPIRY_ALERT_DAYS`; the `secrets` and `seed` steps; `RESOURCE_TYPES_EXECUTABLE`,
+     `DATABASE_ENGINES_EXECUTABLE`, `isExecutableDatabase`, `databaseImage` and the `POSTGRES_*`
+     constants; the events `preview.ready`, `server.status_changed`, `backup.succeeded`,
+     `backup.failed`, `restore.succeeded`, `restore.failed` and `certificate.expiring`; the M5 audit
+     actions; `secretRef` and `mountPath` on variables with `validateVariableInputs` and
+     `SecretMountPathSchema`; `EffectiveConfig.secretMounts` and `ConfigVariable.secretRef` and
+     `mountPath`; the agent paths `deploymentLogs`, `edgeStats` and `edgeCertificate`.
+142. **`LogForwarder.push` takes `ForwardedLogLine[]`**, a LogLine with its `LogTarget`, not
+     `LogLine[]`: Loki labels and OTLP attributes need the project, environment, resource and revision.
+     `LogStore.append` takes the target for the same reason.
+143. **`SecretRef.provider` is `acorn` or a provider id**, not its name: renaming a provider keeps
+     every reference and snapshot valid. The builtin provider (`kind: "builtin"`) keeps the `acorn`
+     provider that M1 secret variables already carry, so their references do not change.
+144. **Secret variables moved from the service env to `DeploymentSpec.secrets`**: a secret is a
+     `SecretMountSpec` keyed by its variable name, `env` by default, `file` with `mountPath`; the env
+     keeps clear values. Only the specs of resources with secret variables change hash (the
+     `git-preview` golden spec); none of them ever ran, since the Docker emitter refused them. "secretRef
+     accepted in variables" is the API and the database accepting it: the emitter still answers
+     `UNSUPPORTED` until AA emits Compose `secrets:` (M5-A).
+145. **The `secrets` step runs only when the pipeline gets `secrets`** and the spec has secrets; S7
+     does not wire it in `bootstrap.ts` (AA does, with the builtin provider), so M1 to M4 behave as
+     before. A provider that gives no version gets `hmac:<16 hex>`: HMAC-SHA256 of the value under a
+     key derived from the instance key (`SecretCipher.fingerprint`), per reference, so equal values
+     compare across deployments; a rollback never reads a fingerprint back as a version. Providers are
+     called one after the other, one call each.
+146. **The `seed` step runs before the apply of every preview deployment** when the pipeline gets a
+     `seeder`, which decides (`skipped` for the database itself, without a policy or once seeded): the
+     spec seeds "before the first apply of its applications", which a step after the database's own
+     verify could not guarantee. Not wired (AD).
+147. **No new authorization subject**: the organization-wide settings that hold credentials (secret
+     providers and their bindings, notification channels and organization rules, backup destinations)
+     map to `InstanceSettings`, read by every signed-in user without their settings and changed by
+     owners (`manageInstance`); the others to `Project`, `Resource`, `Domain` and `Deployment`. Restore
+     is `manage Resource`, a manual backup `deploy Resource`. The subject loader knows none of the new
+     id parameters (`:providerId`, `:ruleId`, `:policyId`, `:runId`...): organization roles decide
+     there until a lot adds the lookup to `authz/subjects.ts`. Subjects of their own would be a
+     contracts and permissions change.
+148. **`database` resources are a stub at runtime**: the pipeline accepts postgres and derives its
+     port, `data` volume (retained) on `/var/lib/postgresql/data`, `PGDATA` below it and a
+     `pg_isready` health check, on `postgres:<version>` (not pinned by digest). Without
+     `POSTGRES_PASSWORD` the official image refuses to start: AD generates it as a builtin secret and
+     the binding's `DATABASE_URL`.
+149. **Schema choices**: a variable with a `secretRef` stores `''` as its value (checks tie
+     `secret_ref` and `mount_path` to `is_secret`); `seed_policies` is keyed by the preview policy's
+     project; one queued or running backup per policy (partial unique index); `edge_stats_hourly`
+     checks the hour with `extract(epoch) % 3600`, immutable unlike `date_trunc` on a `timestamptz`;
+     one manual certificate per domain; `deployment_secret_snapshots` refuses UPDATE through a trigger.
+     No table yet for sent expiry alerts nor for seeded previews (AE, AD). The repositories live in
+     one file per lot; only `deploymentSecrets` and the variables' references are implemented.
+150. **Agent routes in S7**: `GET /v1/deployments/:deploymentId/logs`, `GET /v1/edge/stats`, `PUT`
+     and `DELETE /v1/edge/certificates/:certificateId` answer 501 on optional `AgentService` methods,
+     so that AB and AE never edit the same routes. `createRemoteAgent` (agent-client) does not call
+     them yet: the lot adds its client call.
+151. **MinIO**: MinIO no longer publishes community images; the helper pins the last one
+     (`RELEASE.2025-09-07T16-13-09Z`) by digest and creates buckets with the `mc` it ships.
+     `TEST_MINIO_PORT` and `TEST_MINIO_CONSOLE_PORT` fix its ports (S7: 18700, 18701); otherwise
+     Docker picks free ones.
+152. **HTTP fakes of Infisical and Doppler** join those the spec lists, for AA (fake Doppler on
+     18712, Infisical if its image needs external services). Vault has no fake: AA runs
+     `hashicorp/vault` in dev mode.
+153. **Ports of S7**: Compose project `ntacorn-s7`, PostgreSQL 55580, Redis 56500, MinIO 18700 and 18701. S7 starts no API listener; the `api` and `agent` images were built under `ntacorn-s7/*`
+     and removed.

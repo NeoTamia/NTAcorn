@@ -63,6 +63,13 @@ export const ERROR_CODES = [
   "RATE_LIMITED",
   // M4-E: browser terminal.
   "RESOURCE_NOT_RUNNING",
+  // M5 (spec M5 2): secrets, backups, certificates and notifications.
+  "SECRET_PROVIDER_UNAVAILABLE",
+  "SECRET_NOT_FOUND",
+  "BACKUP_FAILED",
+  "RESTORE_FAILED",
+  "CERTIFICATE_INVALID",
+  "NOTIFICATION_FAILED",
 ] as const;
 export const ErrorCodeSchema = Type.Enum(ERROR_CODES);
 export type ErrorCode = Static<typeof ErrorCodeSchema>;
@@ -136,6 +143,16 @@ export const ERROR_DETAILS: Readonly<Record<ErrorCode, { title: string; status: 
   RATE_LIMITED: { title: "Too many requests", status: 429 },
   /** No running container of the resource to open a terminal in. */
   RESOURCE_NOT_RUNNING: { title: "Resource not running", status: 409 },
+  /** The provider did not answer, refused the credentials or timed out. Retryable. */
+  SECRET_PROVIDER_UNAVAILABLE: { title: "Secret provider unavailable", status: 503 },
+  /** The provider answered but holds no secret for the reference (or no such version). */
+  SECRET_NOT_FOUND: { title: "Secret not found", status: 422 },
+  BACKUP_FAILED: { title: "Backup failed", status: 500 },
+  RESTORE_FAILED: { title: "Restore failed", status: 500 },
+  /** A PEM that does not parse, a key that does not match, a host not covered or a date out of range. */
+  CERTIFICATE_INVALID: { title: "Invalid certificate", status: 422 },
+  /** The channel (Apprise, Pushover) refused or did not answer. */
+  NOTIFICATION_FAILED: { title: "Notification failed", status: 502 },
 };
 
 /** Error carrying a stable code, thrown by ports and caught by the pipeline. */

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { AcornError } from "@neotamia/ntacorn-contracts";
 
 // Secret variable values at rest (owner decision Q8): AES-256-GCM with the instance key, a random
@@ -12,6 +12,12 @@ const TAG_BYTES = 16;
 export interface SecretCipher {
   encrypt(plaintext: string, context: string): string;
   decrypt(stored: string, context: string): string;
+  /**
+   * M5-B: `hmac:` and 16 hex characters of an HMAC-SHA256 of the value, under a key derived from the
+   * instance key, for the version of a secret its provider does not version. Equal values give equal
+   * fingerprints within a context; the value cannot be recovered from it.
+   */
+  fingerprint?(plaintext: string, context: string): string;
 }
 
 /** Accepts 32 bytes as 64 hexadecimal characters or as base64. */
@@ -25,7 +31,13 @@ export function parseSecretKey(text: string): Uint8Array {
 export function createSecretCipher(key: Uint8Array): SecretCipher {
   if (key.length !== 32) throw new Error("AES-256-GCM needs a 32-byte key");
   const secret = Buffer.from(key);
+  // A key of its own for fingerprints: the encryption key never serves two purposes.
+  const macKey = createHmac("sha256", secret).update("acorn/secret-fingerprint/v1").digest();
   return {
+    fingerprint(plaintext, context) {
+      const mac = createHmac("sha256", macKey).update(context).update("\u0000").update(plaintext).digest("hex");
+      return `hmac:${mac.slice(0, 16)}`;
+    },
     encrypt(plaintext, context) {
       const nonce = randomBytes(NONCE_BYTES);
       const cipher = createCipheriv("aes-256-gcm", secret, nonce, { authTagLength: TAG_BYTES });
@@ -53,3 +65,15 @@ export function createSecretCipher(key: Uint8Array): SecretCipher {
     },
   };
 }
+
+/** Associated data of an encrypted column of the M5 tables, for SecretCipher.encrypt and decrypt. */
+export const productionSecretContext = (
+  table:
+    | "secret_providers"
+    | "deployment_secret_snapshots"
+    | "notification_channels"
+    | "backup_destinations"
+    | "manual_certificates",
+  id: string,
+  column: "settings" | "value" | "key_pem"
+): string => `${table}/${id}/${column}`;

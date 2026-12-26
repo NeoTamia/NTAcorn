@@ -71,6 +71,11 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { Elysia } from "elysia";
 import { auditRoutes } from "../audit/routes";
+import { backupRoutes } from "../backups/routes";
+import { certificateRoutes } from "../certificates/routes";
+import { notificationRoutes } from "../notifications/routes";
+import { observabilityRoutes } from "../observability/routes";
+import { secretRoutes } from "../secrets/routes";
 import { principalPlugin } from "../auth/principal";
 import { authenticateOnce, createAuthzGuard } from "../authz/guard";
 import { authRoutes } from "../auth/routes";
@@ -159,6 +164,12 @@ export function v1Routes({
       .use(auditRoutes({ authenticator, audit }))
       // M4-E (lot X): the terminal session, behind the `terminal` capability.
       .use(terminalSessionRoutes({ authenticator, terminal: controlPlane.terminal }))
+      // M5 (spec M5 3.2): one module per lot, each owning its routes file.
+      .use(secretRoutes({ authenticator, secrets: controlPlane.secrets }))
+      .use(observabilityRoutes({ authenticator, observability: controlPlane.observability }))
+      .use(notificationRoutes({ authenticator, notifications: controlPlane.notifications }))
+      .use(backupRoutes({ authenticator, backups: controlPlane.backups }))
+      .use(certificateRoutes({ authenticator, certificates: controlPlane.certificates }))
 
       // Instance
       .get("/instance/settings", { response: responses({ 200: InstanceSettingsViewSchema }) }, async () =>

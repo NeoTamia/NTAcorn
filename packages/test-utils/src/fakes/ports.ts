@@ -1,6 +1,7 @@
 import {
   AcornError,
   LOCAL_SERVER_ID,
+  secretRefsOf,
   type AgentBuildContext,
   type AgentClient,
   type AgentRegistry,
@@ -94,6 +95,11 @@ export interface FakeAgent extends AgentClient {
   probed: string[][];
   /** Answers of probeCertificates by host. A host without an entry is `pending`. */
   certificates: Map<string, Omit<CertificateProbeResult, "host" | "checkedAt">>;
+  /**
+   * M5: the secret values each deploy received through `ctx.resolveSecret`, by deployment id then
+   * mount key (tests only: a real agent never keeps them past the tmpfs).
+   */
+  secrets: Map<string, Record<string, string>>;
 }
 
 export function createFakeAgent(
@@ -105,6 +111,11 @@ export function createFakeAgent(
     behaviour,
     async deploy(spec: DeploymentSpec, ctx: RuntimeContext) {
       agent.deployed.push(spec);
+      if (ctx.resolveSecret) {
+        const values: Record<string, string> = {};
+        for (const { key, ref } of secretRefsOf(spec)) values[key] = await ctx.resolveSecret.resolve(ref);
+        agent.secrets.set(spec.deploymentId, values);
+      }
       ctx.emit({ type: "step", message: "Verifying health", data: { step: "verify" } });
       return play(agent.behaviour, ctx.signal);
     },
@@ -131,6 +142,7 @@ export function createFakeAgent(
     },
     probed: [],
     certificates: new Map(),
+    secrets: new Map(),
     async probeCertificates(hosts) {
       agent.probed.push(hosts);
       const checkedAt = new Date().toISOString();

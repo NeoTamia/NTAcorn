@@ -17,6 +17,7 @@ x-workspace: &workspace
     - web-node-modules:/workspace/apps/web/node_modules
     - agent-client-node-modules:/workspace/packages/agent-client/node_modules
     - api-client-node-modules:/workspace/packages/api-client/node_modules
+    - backup-node-modules:/workspace/packages/backup/node_modules
     - build-dockerfile-node-modules:/workspace/packages/build/dockerfile/node_modules
     - build-image-node-modules:/workspace/packages/build/image/node_modules
     - config-node-modules:/workspace/packages/config/node_modules
@@ -26,10 +27,13 @@ x-workspace: &workspace
     - edge-caddy-node-modules:/workspace/packages/edge/caddy/node_modules
     - git-cli-node-modules:/workspace/packages/git/cli/node_modules
     - git-github-node-modules:/workspace/packages/git/github/node_modules
+    - logs-node-modules:/workspace/packages/logs/node_modules
+    - notify-node-modules:/workspace/packages/notify/node_modules
     - permissions-node-modules:/workspace/packages/permissions/node_modules
     - process-node-modules:/workspace/packages/process/node_modules
     - project-config-node-modules:/workspace/packages/project-config/node_modules
     - runtime-docker-node-modules:/workspace/packages/runtime/docker/node_modules
+    - secrets-node-modules:/workspace/packages/secrets/node_modules
     - test-utils-node-modules:/workspace/packages/test-utils/node_modules
     - transport-mtls-node-modules:/workspace/packages/transport/mtls/node_modules
 
@@ -146,6 +150,7 @@ volumes:
   web-node-modules:
   agent-client-node-modules:
   api-client-node-modules:
+  backup-node-modules:
   build-dockerfile-node-modules:
   build-image-node-modules:
   config-node-modules:
@@ -155,9 +160,12 @@ volumes:
   edge-caddy-node-modules:
   git-cli-node-modules:
   git-github-node-modules:
+  logs-node-modules:
+  notify-node-modules:
   permissions-node-modules:
   process-node-modules:
   project-config-node-modules:
   runtime-docker-node-modules:
+  secrets-node-modules:
   test-utils-node-modules:
   transport-mtls-node-modules:

@@ -99,7 +99,14 @@ export const VolumeSpecSchema = Type.Object(
 );
 export type VolumeSpec = Static<typeof VolumeSpecSchema>;
 
-/** Schema only in M1 (NTA-49, NTA-57). */
+/** Absolute path a secret file is mounted at (M5-A), no `..` segment. */
+export const SecretMountPathSchema = Type.String({ pattern: "^(?!.*(^|/)\\.\\.(/|$))/[^\\0]*$", maxLength: 1024 });
+
+/**
+ * A secret of the deployment (NTA-49, NTA-57): a reference, never the value, resolved at apply time
+ * (M5-A). From M5 on, project-config derives one per secret variable, keyed by the variable name,
+ * whatever its target; `ServiceSpec.secrets` lists the keys a service receives.
+ */
 export const SecretMountSpecSchema = Type.Object(
   {
     key: Type.String({ minLength: 1 }),

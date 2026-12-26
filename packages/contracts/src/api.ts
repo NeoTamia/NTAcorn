@@ -7,11 +7,15 @@ import {
   IdSchema,
   IssueSchema,
   ResourceTypeSchema,
+  SecretRefSchema,
   SlugSchema,
+  issue,
+  pointer,
+  type Issue,
 } from "./common";
+import { DeploymentSpecSchema, SecretMountPathSchema } from "./deployment-spec";
 import { InstanceAuthSettingsSchema, UpdateInstanceAuthSettingsSchema } from "./auth";
 import { EffectiveConfigSchema } from "./config";
-import { DeploymentSpecSchema } from "./deployment-spec";
 import {
   ArtifactSchema,
   DeploymentErrorSchema,
@@ -61,6 +65,11 @@ export const API_TIMESTAMP_KEYS = [
   // M4: API tokens and invitations.
   "lastUsedAt",
   "acceptedAt",
+  // M5: backup schedules, edge statistics, notification channels.
+  "lastRunAt",
+  "nextRunAt",
+  "hour",
+  "lastSentAt",
 ] as const;
 
 // Path parameters.
@@ -224,6 +233,16 @@ export const VariableInputSchema = Type.Object(
      */
     value: Type.Optional(Type.String({ maxLength: 65_536 })),
     isSecret: Type.Optional(Type.Boolean({ default: false })),
+    /**
+     * M5: a secret held by a secret provider instead of a value (`provider` is the id of a
+     * SecretProviderConfig, or BUILTIN_SECRET_PROVIDER). Makes it a secret; `value` must be absent.
+     */
+    secretRef: Type.Optional(SecretRefSchema),
+    /**
+     * M5-A: mounts the secret as a file at this absolute path (tmpfs, mode 0400) instead of an
+     * environment variable. Secrets only.
+     */
+    mountPath: Type.Optional(SecretMountPathSchema),
   },
   strict
 );
@@ -240,11 +259,39 @@ export const VariableSchema = Type.Object(
     isSecret: Type.Boolean(),
     /** M3: always set by the API; absent for M2 clients means `default`. */
     profile: Type.Optional(VariableProfileSchema),
+    /** M5: the provider reference of a secret that is not stored by NTAcorn. Never a value. */
+    secretRef: Type.Optional(SecretRefSchema),
+    /** M5-A: the file the secret is mounted at; absent for an environment variable. */
+    mountPath: Type.Optional(SecretMountPathSchema),
     updatedAt: DateTimeSchema,
   },
   strict
 );
 export const VariableListSchema = list(VariableSchema);
+
+/**
+ * Cross-field rules of PUT .../variables (M5): a `secretRef` replaces the value and makes the
+ * variable a secret whatever `isSecret` says (its default is false); `mountPath` is for secrets
+ * only; two secrets cannot share a mount path.
+ */
+export function validateVariableInputs(variables: readonly Static<typeof VariableInputSchema>[]): Issue[] {
+  const issues: Issue[] = [];
+  const paths = new Set<string>();
+  variables.forEach((variable, index) => {
+    if (variable.secretRef && variable.value !== undefined)
+      issues.push(issue(pointer("variables", index, "value"), "VALIDATION_ERROR", "A secretRef replaces the value"));
+    if (variable.mountPath !== undefined) {
+      if (!variable.isSecret && !variable.secretRef)
+        issues.push(
+          issue(pointer("variables", index, "mountPath"), "VALIDATION_ERROR", "Only a secret is mounted as a file")
+        );
+      if (paths.has(variable.mountPath))
+        issues.push(issue(pointer("variables", index, "mountPath"), "VALIDATION_ERROR", "Duplicate mount path"));
+      paths.add(variable.mountPath);
+    }
+  });
+  return issues;
+}
 
 // Domains.
 export const DomainSchema = Type.Object(

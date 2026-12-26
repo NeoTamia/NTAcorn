@@ -1,0 +1,32 @@
+{
+  "name": "@neotamia/ntacorn-backup",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Backup sources (volume tar, pg_dump), destinations (local folder, S3) and the preview database seed.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./destination/local": "./src/destination/local/index.ts",
+    "./destination/s3": "./src/destination/s3/index.ts",
+    "./encryption": "./src/encryption.ts",
+    "./postgres": "./src/postgres/index.ts",
+    "./seed": "./src/seed/index.ts",
+    "./volume": "./src/volume/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
+    "test:integration": "bun test --pass-with-no-tests tests/integration",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@neotamia/ntacorn-contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@neotamia/ntacorn-config": "workspace:*",
+    "@neotamia/ntacorn-test-utils": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

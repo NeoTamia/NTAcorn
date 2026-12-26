@@ -79,6 +79,13 @@ export const ResourceTypeSchema = Type.Enum(RESOURCE_TYPES);
 export type ResourceType = Static<typeof ResourceTypeSchema>;
 /** Resource types the M1 pipeline executes; the others fail with UNSUPPORTED_RESOURCE_TYPE (Q6). */
 export const RESOURCE_TYPES_EXECUTABLE_M1 = ["application", "container"] as const satisfies readonly ResourceType[];
+/** Resource types the pipeline executes from M5 on: `database` joins for its `postgres` engine (M5-J). */
+export const RESOURCE_TYPES_EXECUTABLE = [
+  ...RESOURCE_TYPES_EXECUTABLE_M1,
+  "database",
+] as const satisfies readonly ResourceType[];
+/** Database engines the pipeline deploys (M5-J); the others stay UNSUPPORTED_RESOURCE_TYPE. */
+export const DATABASE_ENGINES_EXECUTABLE = ["postgres"] as const;
 
 export const NetworkScopeSchema = Type.Enum(["environment", "project"]);
 export type NetworkScope = Static<typeof NetworkScopeSchema>;

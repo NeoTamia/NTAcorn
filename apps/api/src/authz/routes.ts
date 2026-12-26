@@ -187,6 +187,81 @@ const RULES: Record<string, RouteRule> = {
   "POST /deployments/:deploymentId/rollback": audited("deploy", "Resource", "deployment.rollback"),
   "GET /deployments/:deploymentId/events": can("read", "Deployment"),
   "GET /deployments/:deploymentId/logs": can("read", "Deployment"),
+
+  // M5 (spec M5 3.2). Organization-wide settings that hold credentials (secret providers, channels,
+  // backup destinations) are read by every signed-in user, without their settings, and changed by
+  // owners (`manageInstance`), until a lot adds subjects of their own (deviation 147).
+  // Secret providers (lot AA): bindings pick which project reads which path, an owner's decision.
+  "GET /secret-providers": can("read", "InstanceSettings"),
+  "POST /secret-providers": audited("manageInstance", "InstanceSettings", "secret_provider.created"),
+  "GET /secret-providers/:providerId": can("read", "InstanceSettings"),
+  "PATCH /secret-providers/:providerId": audited("manageInstance", "InstanceSettings", "secret_provider.updated"),
+  "DELETE /secret-providers/:providerId": audited("manageInstance", "InstanceSettings", "secret_provider.removed"),
+  "POST /secret-providers/:providerId/test": can("manageInstance", "InstanceSettings"),
+  "GET /secret-providers/:providerId/bindings": can("read", "InstanceSettings"),
+  "POST /secret-providers/:providerId/bindings": audited("manageInstance", "InstanceSettings", "secret_provider.bound"),
+  "DELETE /secret-providers/:providerId/bindings/:bindingId": audited(
+    "manageInstance",
+    "InstanceSettings",
+    "secret_provider.unbound"
+  ),
+  "GET /deployments/:deploymentId/secrets": can("read", "Deployment"),
+  // Edge statistics (lot AB): every host is the instance's view, a domain's host its project's.
+  "GET /edge/stats": can("read", "Server"),
+  "GET /domains/:domainId/stats": can("read", "Domain"),
+  // Notifications (lot AC): channels hold credentials; a project's rules are its admins'.
+  "GET /notification-channels": can("read", "InstanceSettings"),
+  "POST /notification-channels": audited("manageInstance", "InstanceSettings", "notification_channel.created"),
+  "GET /notification-channels/:channelId": can("read", "InstanceSettings"),
+  "PATCH /notification-channels/:channelId": audited(
+    "manageInstance",
+    "InstanceSettings",
+    "notification_channel.updated"
+  ),
+  "DELETE /notification-channels/:channelId": audited(
+    "manageInstance",
+    "InstanceSettings",
+    "notification_channel.removed"
+  ),
+  "POST /notification-channels/:channelId/test": can("manageInstance", "InstanceSettings"),
+  "GET /notification-rules": can("read", "InstanceSettings"),
+  "POST /notification-rules": audited("manageInstance", "InstanceSettings", "notification_rule.created"),
+  "GET /projects/:projectId/notification-rules": can("read", "Project"),
+  "POST /projects/:projectId/notification-rules": audited("manage", "Project", "notification_rule.created"),
+  // `:ruleId` names no project for the subject loader: organization roles decide until AC adds it.
+  "PATCH /notification-rules/:ruleId": audited("manage", "Project", "notification_rule.updated"),
+  "DELETE /notification-rules/:ruleId": audited("manage", "Project", "notification_rule.removed"),
+  // Backups (lot AD): a policy is part of its resource; restoring overwrites data, so it is `manage`.
+  "GET /backup-destinations": can("read", "InstanceSettings"),
+  "POST /backup-destinations": audited("manageInstance", "InstanceSettings", "backup_destination.created"),
+  "GET /backup-destinations/:destinationId": can("read", "InstanceSettings"),
+  "PATCH /backup-destinations/:destinationId": audited(
+    "manageInstance",
+    "InstanceSettings",
+    "backup_destination.updated"
+  ),
+  "DELETE /backup-destinations/:destinationId": audited(
+    "manageInstance",
+    "InstanceSettings",
+    "backup_destination.removed"
+  ),
+  "GET /resources/:resourceId/backup-policies": can("read", "Resource"),
+  "POST /resources/:resourceId/backup-policies": audited("manage", "Resource", "backup_policy.created"),
+  // `:policyId` and `:runId` name no resource for the subject loader yet: organization roles decide.
+  "GET /backup-policies/:policyId": can("read", "Resource"),
+  "PATCH /backup-policies/:policyId": audited("manage", "Resource", "backup_policy.updated"),
+  "DELETE /backup-policies/:policyId": audited("manage", "Resource", "backup_policy.removed"),
+  "POST /backup-policies/:policyId/run": audited("deploy", "Resource", "backup.started"),
+  "GET /backup-policies/:policyId/runs": can("read", "Resource"),
+  "GET /backup-runs/:runId": can("read", "Resource"),
+  "POST /backup-runs/:runId/restore": audited("manage", "Resource", "backup.restored"),
+  "GET /projects/:projectId/preview-policy/seed": can("read", "Project"),
+  "PUT /projects/:projectId/preview-policy/seed": audited("manage", "Project", "seed_policy.updated"),
+  "DELETE /projects/:projectId/preview-policy/seed": audited("manage", "Project", "seed_policy.removed"),
+  // Manual certificates (lot AE): part of the domain; the key is never returned.
+  "GET /domains/:domainId/certificate": can("read", "Domain"),
+  "PUT /domains/:domainId/certificate": audited("manage", "Domain", "certificate.uploaded"),
+  "DELETE /domains/:domainId/certificate": audited("manage", "Domain", "certificate.removed"),
 };
 
 /** The rules keyed by the full path, as `app.routes` lists them. */

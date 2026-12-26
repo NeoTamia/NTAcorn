@@ -2,8 +2,11 @@ import {
   AcornError,
   CANCELLABLE_STATUSES,
   DeploymentSpecSchema,
-  RESOURCE_TYPES_EXECUTABLE_M1,
+  RESOURCE_TYPES_EXECUTABLE,
+  databaseImage,
+  isExecutableDatabase,
   schemaIssues,
+  secretRefsOf,
   validateDeploymentSpec,
   type AgentRegistry,
   type Artifact,
@@ -13,9 +16,11 @@ import {
   type DeploymentSpec,
   type DeploymentStatus,
   type DeploymentStore,
+  type DeploymentSecretStore,
   type DeriveInput,
   type ErrorCode,
   type FetchedSource,
+  type FrozenSecret,
   type GitCloneCredential,
   type GitSource,
   type Issue,
@@ -23,20 +28,25 @@ import {
   type PaasBuild,
   type PaasConfigV1,
   type PipelineStep,
+  type PreviewSeeder,
   type ResolveInput,
   type ResolveResult,
   type ResourceSpec,
   type ResourceStatus,
   type Result,
   type RuntimeEvent,
+  type SecretProviderRegistry,
+  type SecretRef,
+  type SecretResolver,
   type SourceFetcher,
 } from "@neotamia/ntacorn-contracts";
 import { deriveDeploymentSpec, parsePaasYaml, resolveInheritance, specHash } from "@neotamia/ntacorn-project-config";
 import { Value } from "typebox/value";
 import type { EventBus } from "./bus";
 
-// Deployment pipeline (spec 4.4): claim, fetch, resolve, build, snapshot, apply, verify, activate.
-// It drives ports only; the composition root (apps/api) provides the implementations.
+// Deployment pipeline (spec 4.4): claim, fetch, resolve, build, snapshot, secrets, seed, apply,
+// verify, activate. It drives ports only; the composition root (apps/api) provides the
+// implementations.
 
 /** The configuration engine of project-config, injectable so the pipeline is testable on its own. */
 export interface ConfigEngine {
@@ -84,6 +94,15 @@ export interface GitCredentialPort {
   forSource(source: GitSource, signal: AbortSignal): Promise<GitCloneCredential>;
 }
 
+/**
+ * Secrets of the deployments (M5-A, M5-B): the provider of each SecretRef and the encrypted
+ * snapshots. The API implements both (secret_providers, deployment_secret_snapshots).
+ */
+export interface PipelineSecrets {
+  providers: SecretProviderRegistry;
+  snapshots: DeploymentSecretStore;
+}
+
 export interface PipelineDependencies {
   store: DeploymentStore;
   context: DeploymentContextPort;
@@ -101,6 +120,13 @@ export interface PipelineDependencies {
   bus?: EventBus | undefined;
   /** Worker lease, renewed every third of its duration. Default 60 s. */
   leaseMs?: number | undefined;
+  /**
+   * M5: without it the `secrets` step is skipped and the agent gets no resolver, as in M1 (the
+   * Docker runtime then refuses a spec with secrets).
+   */
+  secrets?: PipelineSecrets | undefined;
+  /** M5-K: seeds preview databases (`seed` step). Without it previews start unseeded. */
+  seeder?: PreviewSeeder | undefined;
 }
 
 export type PipelineOutcome =
@@ -123,6 +149,8 @@ const STEP_ERRORS: Record<PipelineStep, ErrorCode> = {
   resolve: "VALIDATION_ERROR",
   build: "BUILD_FAILED",
   snapshot: "VALIDATION_ERROR",
+  secrets: "SECRET_PROVIDER_UNAVAILABLE",
+  seed: "RESTORE_FAILED",
   apply: "RUNTIME_APPLY_FAILED",
   verify: "HEALTHCHECK_FAILED",
   activate: "INTERNAL_ERROR",
@@ -152,8 +180,12 @@ export function gitShaOf(spec: DeploymentSpec | undefined): string | undefined {
   return undefined;
 }
 
-/** Build of a resource after the merge: image source, explicit build, paas.yaml, else ./Dockerfile. */
+/**
+ * Build of a resource after the merge: image source, explicit build, paas.yaml, else ./Dockerfile.
+ * A postgres database runs the official image of its version (M5-J).
+ */
 export function buildOf(spec: ResourceSpec, paas: PaasConfigV1 | undefined): PaasBuild {
+  if (isExecutableDatabase(spec)) return { type: "image", image: databaseImage(spec) };
   if (!("source" in spec))
     throw new AcornError("UNSUPPORTED_RESOURCE_TYPE", `Resources of type ${spec.type} have no source`);
   if (spec.source.kind === "image") return { type: "image", image: spec.source.image };
@@ -161,8 +193,74 @@ export function buildOf(spec: ResourceSpec, paas: PaasConfigV1 | undefined): Paa
 }
 
 function ensureExecutable(spec: ResourceSpec): void {
-  if (!(RESOURCE_TYPES_EXECUTABLE_M1 as readonly string[]).includes(spec.type))
+  if (!(RESOURCE_TYPES_EXECUTABLE as readonly string[]).includes(spec.type))
     throw new AcornError("UNSUPPORTED_RESOURCE_TYPE", `Resources of type ${spec.type} cannot be deployed yet`);
+  if (spec.type === "database" && !isExecutableDatabase(spec))
+    throw new AcornError("UNSUPPORTED_RESOURCE_TYPE", `Databases of engine ${spec.engine} cannot be deployed yet`);
+}
+
+const refKey = (ref: SecretRef): string => JSON.stringify([ref.provider, ref.key, ref.version ?? null]);
+const sameRef = (a: SecretRef, b: SecretRef): boolean => refKey(a) === refKey(b);
+
+/**
+ * The values of every secret of the spec (M5-B). A rollback reuses the snapshot of the deployment
+ * it rolls back to, for each key whose reference did not change; the other secrets are read from
+ * their provider, grouped per provider, in one call each.
+ */
+export async function resolveDeploymentSecrets(
+  spec: DeploymentSpec,
+  options: {
+    providers: SecretProviderRegistry;
+    environmentId: string;
+    signal: AbortSignal;
+    reuse?: readonly FrozenSecret[] | null | undefined;
+  }
+): Promise<FrozenSecret[]> {
+  const needed = secretRefsOf(spec);
+  const reusable = new Map((options.reuse ?? []).map(secret => [secret.key, secret]));
+  const frozen = new Map<string, FrozenSecret>();
+  const missing = new Map<string, { key: string; ref: SecretRef }[]>();
+  for (const entry of needed) {
+    const previous = reusable.get(entry.key);
+    if (previous && sameRef(previous.ref, entry.ref)) frozen.set(entry.key, previous);
+    else missing.set(entry.ref.provider, [...(missing.get(entry.ref.provider) ?? []), entry]);
+  }
+  const ctx = { environmentId: options.environmentId, signal: options.signal };
+  for (const entries of missing.values()) {
+    if (options.signal.aborted) throw options.signal.reason;
+    const provider = await options.providers.forRef((entries[0] as { ref: SecretRef }).ref, ctx);
+    const resolved = await provider.resolve(
+      entries.map(entry => entry.ref),
+      ctx
+    );
+    entries.forEach((entry, index) => {
+      const secret = resolved[index];
+      if (!secret || !sameRef(secret.ref, entry.ref))
+        throw new AcornError("SECRET_NOT_FOUND", `Secret ${entry.key} was not resolved by its provider`, {
+          key: entry.key,
+          provider: entry.ref.provider,
+        });
+      frozen.set(entry.key, {
+        key: entry.key,
+        ref: entry.ref,
+        value: secret.value,
+        ...(secret.version === undefined ? {} : { version: secret.version }),
+      });
+    });
+  }
+  return needed.map(entry => frozen.get(entry.key) as FrozenSecret);
+}
+
+/** The agent's view of a frozen snapshot: a ref of the spec gives its value, any other is refused. */
+export function frozenSecretResolver(secrets: readonly FrozenSecret[]): SecretResolver {
+  const values = new Map(secrets.map(secret => [refKey(secret.ref), secret.value]));
+  return {
+    async resolve(ref) {
+      const value = values.get(refKey(ref));
+      if (value === undefined) throw new AcornError("SECRET_NOT_FOUND", "The secret is not part of the deployment");
+      return value;
+    },
+  };
 }
 
 function ensureValidSpec(spec: DeploymentSpec): void {
@@ -177,7 +275,7 @@ function ensureValidSpec(spec: DeploymentSpec): void {
 }
 
 export function createDeploymentPipeline(dependencies: PipelineDependencies): DeploymentPipeline {
-  const { store, context, agents, fetcher, credentials, workspace, bus } = dependencies;
+  const { store, context, agents, fetcher, credentials, workspace, bus, secrets, seeder } = dependencies;
   const config = dependencies.config ?? projectConfigEngine;
   const leaseMs = dependencies.leaseMs ?? 60_000;
 
@@ -336,6 +434,27 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       ensureValidSpec(spec);
       await store.writeSnapshot(deploymentId, { spec, specHash: config.hash(spec) });
 
+      // M5-B: the values of the secrets are frozen with the revision; a rollback reuses those of
+      // the deployment it rolls back to. The agent receives them in memory, never the providers.
+      let resolveSecret: SecretResolver | undefined;
+      if (secrets && secretRefsOf(spec).length > 0) {
+        await enter("secrets");
+        const reuse = record.rollbackOf ? await secrets.snapshots.read(record.rollbackOf) : null;
+        const frozen = await resolveDeploymentSecrets(spec, {
+          providers: secrets.providers,
+          environmentId: ctx.environment.id,
+          signal: cancellable,
+          reuse,
+        });
+        await secrets.snapshots.write(deploymentId, frozen);
+        resolveSecret = frozenSecretResolver(frozen);
+      }
+      // M5-K: a preview database is seeded before the applications of the preview first start.
+      if (seeder && spec.environment.kind === "preview") {
+        await enter("seed");
+        await seeder.ensureSeeded({ deploymentId, spec }, { signal: cancellable, log });
+      }
+
       // Last point where a cancellation is honoured: from here on the runtime changes.
       if (cancellable.aborted) throw cancellable.reason;
       await enter("apply");
@@ -343,7 +462,11 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       await context.setResourceStatus(record.resourceId, "deploying");
       let superseded =
         spec.strategy === "recreate" ? await store.supersedeActive(record.resourceId, deploymentId) : null;
-      const result = await agent.deploy(spec, { signal: lease.signal, emit: onRuntimeEvent });
+      const result = await agent.deploy(spec, {
+        signal: lease.signal,
+        emit: onRuntimeEvent,
+        ...(resolveSecret ? { resolveSecret } : {}),
+      });
       await events;
 
       await enter("verify");

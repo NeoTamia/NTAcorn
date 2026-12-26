@@ -75,6 +75,10 @@
       "component": "api-client",
       "release-type": "node"
     },
+    "packages/backup": {
+      "component": "backup",
+      "release-type": "node"
+    },
     "packages/build/dockerfile": {
       "component": "build-dockerfile",
       "release-type": "node"
@@ -107,6 +111,14 @@
       "component": "git-github",
       "release-type": "node"
     },
+    "packages/logs": {
+      "component": "logs",
+      "release-type": "node"
+    },
+    "packages/notify": {
+      "component": "notify",
+      "release-type": "node"
+    },
     "packages/permissions": {
       "component": "permissions",
       "release-type": "node"
@@ -121,6 +133,10 @@
     },
     "packages/runtime/docker": {
       "component": "runtime-docker",
+      "release-type": "node"
+    },
+    "packages/secrets": {
+      "component": "secrets",
       "release-type": "node"
     },
     "packages/transport/mtls": {
