@@ -77,12 +77,14 @@ describe("database resources (M5-J)", () => {
     expect(DATABASE_ENGINES_EXECUTABLE).toEqual(["postgres"]);
     expect(isExecutableDatabase({ type: "database", engine: "postgres", version: "17" })).toBe(true);
     expect(isExecutableDatabase({ type: "database", engine: "mysql", version: "8" })).toBe(false);
-    expect(databaseImage({ type: "database", engine: "postgres", version: "17" })).toBe(POSTGRES_IMAGES["17"]);
+    expect(databaseImage({ type: "database", engine: "postgres", version: "17" })).toBe(
+      POSTGRES_IMAGES["17"] as string
+    );
   });
 
   test("a major or its pinned release runs the image pinned by digest, another release its tag", () => {
     expect(postgresImage("18")).toMatch(/^postgres:18\.\d+@sha256:[0-9a-f]{64}$/);
-    expect(postgresImage("17.12")).toBe(POSTGRES_IMAGES["17"]);
+    expect(postgresImage("17.12")).toBe(POSTGRES_IMAGES["17"] as string);
     expect(postgresImage("17.2")).toBe("postgres:17.2");
     expect(postgresImage("12")).toBe("postgres:12");
   });
