@@ -16,5 +16,6 @@
       class="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-800 select-all"
       >{{ command }}</code
     >
+    <div v-if="$slots.actions" class="flex flex-wrap gap-2"><slot name="actions" /></div>
   </div>
 </template>

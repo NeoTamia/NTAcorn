@@ -22,7 +22,7 @@
   >
     Resources are the applications and containers this environment runs.
   </AppEmptyState>
-  <ul v-else class="divide-y divide-slate-100">
+  <ul v-else class="divide-y divide-slate-100" aria-label="Resources">
     <li v-for="resource in resources" :key="resource.id">
       <NuxtLink
         :to="`/resources/${resource.id}`"
@@ -33,6 +33,7 @@
             <span class="font-medium text-slate-950 group-hover:underline underline-offset-4">{{ resource.name }}</span>
             <span class="font-mono text-xs text-slate-500">{{ resource.slug }}</span>
             <span class="text-xs text-slate-500">{{ resource.type }}</span>
+            <AppPendingBadge :resource-id="resource.id" />
           </div>
           <p class="mt-0.5 truncate font-mono text-xs text-slate-600">
             {{ describeResourceSource(resource.spec) }}

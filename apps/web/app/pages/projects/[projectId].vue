@@ -1,5 +1,8 @@
 <script setup lang="ts">
+  import { Pencil, Plus, Settings2 } from "@lucide/vue";
+  import type { Environment, Resource } from "@neotamia/ntacorn-contracts";
   import { TabsContent } from "reka-ui";
+  import { projectSubject, subjectIn } from "~/lib/authz";
 
   const route = useRoute();
   const projectId = computed(() => String(route.params.projectId));
@@ -28,6 +31,35 @@
 
   const title = computed(() => project.data.value?.name ?? "Project");
   useHead({ title });
+
+  const canManageProject = useCan("manage", () => projectSubject("Project", projectId.value, projectId.value));
+  const canCreateEnvironment = useCan("manage", () => projectSubject("Environment", projectId.value));
+  const editOpen = ref(false);
+  const environmentOpen = ref(false);
+  const resourceOpen = ref(false);
+  const resourceEnvironment = ref<Environment>();
+  const { notify } = useToasts();
+
+  function newResource(environment: Environment) {
+    resourceEnvironment.value = environment;
+    resourceOpen.value = true;
+  }
+
+  async function onProjectSaved() {
+    await project.refresh();
+    notify({ tone: "success", title: "Project saved" });
+  }
+
+  async function onEnvironmentCreated(environment: Environment) {
+    await environments.refresh();
+    notify({ tone: "success", title: `${environment.name} created` });
+    await navigateTo({ query: { env: environment.slug } });
+  }
+
+  async function onResourceCreated(resource: Resource) {
+    notify({ tone: "success", title: `${resource.name} created`, description: "Deploy it to start it." });
+    await navigateTo(`/resources/${resource.id}`);
+  }
 
   function refreshAll() {
     void project.refresh();
@@ -62,6 +94,9 @@
         </p>
         <template #actions>
           <AppRefreshButton :pending="project.pending.value || environments.pending.value" @refresh="refreshAll" />
+          <UiButton v-if="canManageProject" variant="outline" size="sm" @click="editOpen = true"
+            ><Pencil /> Edit</UiButton
+          >
         </template>
       </AppPageHeader>
 
@@ -80,7 +115,17 @@
       </AppPanel>
 
       <section aria-labelledby="environments-heading" class="space-y-3">
-        <h2 id="environments-heading" class="text-sm font-semibold text-slate-950">Environments</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="environments-heading" class="text-sm font-semibold text-slate-950">Environments</h2>
+          <UiButton
+            v-if="canCreateEnvironment && project.data.value"
+            variant="outline"
+            size="sm"
+            @click="environmentOpen = true"
+          >
+            <Plus /> New environment
+          </UiButton>
+        </div>
         <AppPanel v-if="environments.loading.value"><AppListSkeleton :rows="2" /></AppPanel>
         <AppPanel v-else-if="environments.failure.value">
           <AppErrorState
@@ -106,6 +151,13 @@
               <span class="text-xs">{{ environment.kind }}</span>
               <AppServerLink :server-id="environment.serverId" />
               <AppStatusBadge v-if="environment.status !== 'active'" kind="lifecycle" :status="environment.status" />
+              <NuxtLink
+                :to="`/environments/${environment.id}`"
+                class="ml-auto inline-flex items-center gap-1.5 rounded-sm text-xs font-medium text-slate-700 hover:text-slate-950 focus-visible:outline-2 focus-visible:outline-slate-900"
+              >
+                <Settings2 aria-hidden="true" class="size-3.5" />
+                Variables and settings
+              </NuxtLink>
               <span v-if="environment.preview" class="font-mono text-xs">
                 PR #{{ environment.preview.pullRequest }} {{ environment.preview.ref }}
               </span>
@@ -114,6 +166,13 @@
               /></span>
             </div>
             <AppPanel title="Resources">
+              <template v-if="environment.kind === 'permanent'" #actions>
+                <AppCanManage :subject="subjectIn('Resource', environment)">
+                  <UiButton variant="outline" size="sm" @click="newResource(environment)"
+                    ><Plus /> New resource</UiButton
+                  >
+                </AppCanManage>
+              </template>
               <AppResourceList :environment-id="environment.id" />
             </AppPanel>
             <AppPanel title="Environment defaults">
@@ -133,6 +192,14 @@
           :environments="sortedEnvironments"
         />
       </section>
+
+      <AppProjectForm v-model:open="editOpen" :project="project.data.value ?? undefined" @saved="onProjectSaved" />
+      <AppEnvironmentForm v-model:open="environmentOpen" :project-id="projectId" @saved="onEnvironmentCreated" />
+      <AppResourceForm
+        v-model:open="resourceOpen"
+        :environment-id="resourceEnvironment?.id"
+        @saved="onResourceCreated"
+      />
     </template>
   </div>
 </template>

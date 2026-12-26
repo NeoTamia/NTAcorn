@@ -1,4 +1,4 @@
-import type { DeploymentSourceRef, FieldSource, ResourceSpec } from "@neotamia/ntacorn-contracts";
+import type { DeploymentSourceRef, DeploymentTrigger, FieldSource, ResourceSpec } from "@neotamia/ntacorn-contracts";
 
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const absolute = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium" });
@@ -121,4 +121,20 @@ export function deploymentDuration(
   if (!deployment.startedAt) return undefined;
   const end = deployment.activatedAt ?? deployment.finishedAt ?? (live ? now : undefined);
   return end ? formatDuration(end.getTime() - deployment.startedAt.getTime()) : undefined;
+}
+
+const TRIGGER_LABELS: Record<DeploymentTrigger, string> = {
+  manual: "manual",
+  cli: "CLI",
+  api: "API",
+  redeploy: "redeploy",
+  rollback: "rollback",
+  git_push: "push",
+  git_tag: "tag",
+  pull_request: "pull request",
+};
+
+/** What started a deployment, in words. */
+export function triggerLabel(trigger: DeploymentTrigger): string {
+  return TRIGGER_LABELS[trigger] ?? trigger;
 }

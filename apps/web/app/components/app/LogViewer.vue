@@ -2,7 +2,9 @@
   import { toApiFailure, type ApiFailure } from "~/lib/api-error";
   import { toLogEntries, type LogEntry, type LogStream } from "~/lib/logs";
 
-  const props = defineProps<{ deploymentId: string; live: boolean }>();
+  // Build logs follow while the deployment is in flight; runtime logs belong to the resource and
+  // follow while this revision runs (`active`), until the reader pauses them (NTA-30).
+  const props = defineProps<{ deploymentId: string; live: boolean; active?: boolean }>();
 
   const MAX_LINES = 5000;
   const STREAMS: { value: LogStream; label: string }[] = [
@@ -11,6 +13,10 @@
   ];
 
   const stream = ref<LogStream>("build");
+  const paused = ref(false);
+  const follows = computed(
+    () => !paused.value && (stream.value === "build" ? props.live : props.live || Boolean(props.active))
+  );
   const lines = ref<LogEntry[]>([]);
   const failure = ref<ApiFailure>();
   const state = ref<"loading" | "streaming" | "done">("loading");
@@ -44,7 +50,7 @@
     state.value = "loading";
     pinned = true;
 
-    const follow = props.live;
+    const follow = follows.value;
     try {
       const { data, error } = await useApi()
         .api.v1.deployments({ deploymentId: props.deploymentId })
@@ -78,7 +84,7 @@
     if (element) pinned = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
   }
 
-  watch([stream, () => props.deploymentId], () => void load());
+  watch([stream, () => props.deploymentId, paused], () => void load());
   // Reopen the stream without `follow` once the deployment settles, so the tail is complete.
   watch(
     () => props.live,
@@ -93,6 +99,23 @@
 <template>
   <AppPanel title="Logs">
     <template #actions>
+      <span
+        v-if="state === 'streaming' && follows"
+        class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700"
+        role="status"
+      >
+        <span aria-hidden="true" class="size-1.5 rounded-full bg-emerald-500" />
+        Live
+      </span>
+      <UiButton
+        v-if="stream === 'runtime' && (live || active)"
+        variant="ghost"
+        size="sm"
+        :aria-pressed="paused"
+        @click="paused = !paused"
+      >
+        {{ paused ? "Resume" : "Pause" }}
+      </UiButton>
       <div
         role="radiogroup"
         aria-label="Log stream"
@@ -120,21 +143,22 @@
       :aria-busy="state === 'loading'"
       aria-label="Deployment logs"
       tabindex="0"
-      class="max-h-[32rem] min-h-40 overflow-auto bg-slate-950 py-3 font-mono text-xs leading-5 text-slate-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400"
+      class="max-h-[32rem] min-h-40 overflow-auto bg-terminal-bg py-3 font-mono text-xs leading-5 text-terminal-fg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-terminal-accent"
       @scroll.passive="onScroll"
     >
-      <p v-if="state === 'loading'" class="px-4 text-slate-400">Loading {{ stream }} logs</p>
-      <p v-else-if="lines.length === 0" class="px-4 text-slate-400">
+      <p v-if="state === 'loading'" class="px-4 text-terminal-muted">Loading {{ stream }} logs</p>
+      <p v-else-if="lines.length === 0" class="px-4 text-terminal-muted">
         {{ state === "streaming" ? "Waiting for output" : `No ${stream} output for this deployment.` }}
       </p>
       <div
         v-for="(entry, index) in lines"
         :key="index"
-        class="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 hover:bg-white/5"
+        class="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 px-4 hover:bg-terminal-hover"
       >
-        <span class="text-slate-500 tabular-nums select-none">{{ entry.at ? clock.format(entry.at) : "" }}</span>
-        <span :class="entry.stream === 'stderr' ? 'text-red-300' : ''" class="break-words whitespace-pre-wrap">
-          <span v-if="entry.service" class="text-sky-300 select-none">{{ entry.service }} | </span>{{ entry.line }}
+        <span class="text-terminal-muted tabular-nums select-none">{{ entry.at ? clock.format(entry.at) : "" }}</span>
+        <span :class="entry.stream === 'stderr' ? 'text-terminal-error' : ''" class="break-words whitespace-pre-wrap">
+          <span v-if="entry.service" class="text-terminal-accent select-none">{{ entry.service }} | </span
+          >{{ entry.line }}
         </span>
       </div>
     </div>
