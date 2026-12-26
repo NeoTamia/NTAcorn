@@ -83,11 +83,13 @@ import { userRoutes } from "./users";
 // the OpenAPI document and the Eden types. Handlers delegate to the control plane services; their
 // AcornError is turned into a problem document by the app's error handler.
 
-const UNAUTHORIZED = { code: "UNAUTHORIZED", title: "Authentication required" } as const;
+// M4 (spec M4 3): UNAUTHENTICATED replaces M1's UNAUTHORIZED; both are 401 and clients that
+// dispatch on the status keep working.
+const UNAUTHENTICATED = { code: "UNAUTHENTICATED", title: "Authentication required" } as const;
 
 /** The guard below answers 401 first; this only narrows the type. */
 function subject(principal: Principal | null): Principal {
-  if (!principal) throw new AcornError("UNAUTHORIZED", "Authentication required");
+  if (!principal) throw new AcornError("UNAUTHENTICATED", "Authentication required");
   return principal;
 }
 
@@ -141,7 +143,11 @@ export function v1Routes({
 
       .use(principalPlugin(authenticator))
       .onBeforeHandle(({ principal, request }) =>
-        principal ? undefined : problemOf(request, 401, UNAUTHORIZED, { detail: "Send Authorization: Bearer <token>" })
+        principal
+          ? undefined
+          : problemOf(request, 401, UNAUTHENTICATED, {
+              detail: "Sign in, or send Authorization: Bearer <API token or administrator token>",
+            })
       )
 
       // M4: users and invitations, personal API tokens (lot U), the audit log (lot V).

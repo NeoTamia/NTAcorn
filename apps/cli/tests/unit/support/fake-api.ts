@@ -103,7 +103,7 @@ export function createFakeApi(): FakeApi {
     const body = request.method === "GET" ? undefined : await request.json().catch(() => undefined);
     api.requests.push({ method: request.method, path: url.pathname + url.search, body });
     if (request.headers.get("authorization") !== `Bearer ${TOKEN}`)
-      return problem(401, "UNAUTHORIZED", "Authentication required", "Send Authorization: Bearer <token>");
+      return problem(401, "UNAUTHENTICATED", "Authentication required", "Send Authorization: Bearer <token>");
     const route = `${request.method} ${url.pathname.replace(/^\/api\/v1/, "")}`;
     const match = (pattern: string) => {
       const regex = new RegExp(`^${pattern.replaceAll(":id", "([0-9a-f-]+)")}$`);
