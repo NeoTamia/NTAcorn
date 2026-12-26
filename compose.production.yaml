@@ -204,6 +204,13 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - caddy-data:/data
       - caddy-config:/config
+    # M5-G (lot AB): the image writes its JSON access log on stdout, which the API reads through the
+    # Docker API for the edge statistics; bounded like the deployments' file logs (3 x 50 MB).
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 10s
