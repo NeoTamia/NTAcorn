@@ -277,9 +277,11 @@ export function createFakeGitService(state: FakeState, git: GitState): Partial<G
       project(projectId);
       return { items: git.previews.filter(item => item.projectId === projectId) };
     },
-    async approvePreview(projectId: string, pullRequest: number) {
+    async approvePreview(projectId: string, pullRequest: number, headSha: string) {
       const preview = git.previews.find(item => item.projectId === projectId && item.pullRequest === pullRequest);
       if (!preview) throw notFound(`No preview for pull request ${pullRequest}`);
+      if (preview.headSha !== headSha)
+        throw new AcornError("CONFIG_CONFLICT", `Pull request #${pullRequest} now points at ${preview.headSha}`);
       if (preview.state === "awaiting_approval") preview.state = "waiting_ci";
       return preview;
     },

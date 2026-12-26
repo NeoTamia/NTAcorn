@@ -598,7 +598,7 @@ describe("previews (NTA-15, M3-F, M3-G, I32, I33)", () => {
     ]);
     expect(previews[0]).not.toHaveProperty("environmentId");
 
-    const approved = await h.api("POST", `/projects/${project.id}/previews/9/approve`);
+    const approved = await h.api("POST", `/projects/${project.id}/previews/9/approve`, { headSha: head });
     expect(approved.status).toBe(202);
     await h.controlPlane.idle();
     const environment = (await h.api("GET", `/projects/${project.id}/environments`)).body.items.find(
@@ -607,10 +607,73 @@ describe("previews (NTA-15, M3-F, M3-G, I32, I33)", () => {
     const [copy] = (await h.api("GET", `/environments/${environment.id}/resources`)).body.items;
     const [deployment] = await deploymentsOf(copy.id);
     await settled(deployment?.id ?? "");
-    expect((await h.api("POST", `/projects/${project.id}/previews/10/approve`)).body.code).toBe("NOT_FOUND");
+    expect((await h.api("POST", `/projects/${project.id}/previews/10/approve`, { headSha: head })).body.code).toBe(
+      "NOT_FOUND"
+    );
     expect((await h.api("DELETE", `/projects/${project.id}/previews/9`)).status).toBe(202);
     await h.controlPlane.idle();
     expect(eventsNamed("preview.destroyed").at(-1)?.payload).toMatchObject({ pullRequest: 9, cause: "manual" });
+  });
+
+  test("a fork approval covers the reviewed head only: a new push needs a new approval (NTA-114)", async () => {
+    const { project, repository } = await linkedProject();
+    await h.api("PUT", `/projects/${project.id}/preview-policy`, { enabled: true, requireCiPass: false });
+    const fork = (headSha: string, action: "opened" | "synchronize") =>
+      deliver(
+        "pull_request",
+        github.payloads.pullRequest(repository.fullName, {
+          action,
+          number: 11,
+          headSha,
+          headRef: "contrib-11",
+          forkOwner: "stranger",
+        })
+      );
+    const reviewed = await github.commit(repository.fullName, { branch: "contrib-11", files: { "r.txt": "1\n" } });
+    await fork(reviewed, "opened");
+    await h.processGitEvents();
+    // The author pushes after the review, before the approval.
+    const pushed = await github.commit(repository.fullName, { branch: "contrib-11", files: { "r.txt": "2\n" } });
+    await fork(pushed, "synchronize");
+    await h.processGitEvents();
+
+    const stale = await h.api("POST", `/projects/${project.id}/previews/11/approve`, { headSha: reviewed });
+    expect(stale).toMatchObject({ status: 409, body: { code: "CONFIG_CONFLICT" } });
+    expect(stale.body.detail).toContain(pushed.slice(0, 12));
+    expect((await h.api("POST", `/projects/${project.id}/previews/11/approve`, {})).status).toBe(422);
+    await h.controlPlane.idle();
+    expect(
+      (await h.api("GET", `/projects/${project.id}/environments`)).body.items.map(
+        (entry: { slug: string }) => entry.slug
+      )
+    ).not.toContain("pr-11");
+    const waiting = (await h.api("GET", `/projects/${project.id}/previews`)).body.items;
+    expect(waiting).toEqual([
+      expect.objectContaining({ pullRequest: 11, state: "awaiting_approval", headSha: pushed }),
+    ]);
+
+    // The admin reviews the new head and approves it: it deploys, that commit only.
+    expect((await h.api("POST", `/projects/${project.id}/previews/11/approve`, { headSha: pushed })).status).toBe(202);
+    await h.controlPlane.idle();
+    const environment = (await h.api("GET", `/projects/${project.id}/environments`)).body.items.find(
+      (entry: { slug: string }) => entry.slug === "pr-11"
+    );
+    const [copy] = (await h.api("GET", `/environments/${environment.id}/resources`)).body.items;
+    const [deployment] = await deploymentsOf(copy.id);
+    await settled(deployment?.id ?? "");
+    expect((await h.api("GET", `/deployments/${deployment?.id}`)).body.sourceRef.commitSha).toBe(pushed);
+
+    // A later push waits again for an approval of its own.
+    const later = await github.commit(repository.fullName, { branch: "contrib-11", files: { "r.txt": "3\n" } });
+    await fork(later, "synchronize");
+    await h.processGitEvents();
+    await h.controlPlane.idle();
+    expect(await deploymentsOf(copy.id)).toHaveLength(1);
+    expect((await h.api("GET", `/projects/${project.id}/previews`)).body.items).toEqual([
+      expect.objectContaining({ pullRequest: 11, state: "awaiting_approval", headSha: later }),
+    ]);
+    expect((await h.api("DELETE", `/projects/${project.id}/previews/11`)).status).toBe(202);
+    await h.controlPlane.idle();
   });
 
   test("maxConcurrent refuses a new preview with PREVIEW_LIMIT_REACHED; the TTL sweeper removes idle ones", async () => {
@@ -648,7 +711,10 @@ describe("previews (NTA-15, M3-F, M3-G, I32, I33)", () => {
       [1, "active"],
       [2, "awaiting_approval"],
     ]);
-    expect(await h.api("POST", `/projects/${project.id}/previews/2/approve`)).toMatchObject({
+    const second = previews.find((entry: { pullRequest: number }) => entry.pullRequest === 2);
+    expect(
+      await h.api("POST", `/projects/${project.id}/previews/2/approve`, { headSha: second.headSha })
+    ).toMatchObject({
       status: 409,
       body: { code: "PREVIEW_LIMIT_REACHED" },
     });

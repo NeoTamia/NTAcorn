@@ -769,6 +769,13 @@ export type PutPreviewPolicy = Static<typeof PutPreviewPolicySchema>;
 export const PreviewListSchema = list(PreviewSchema);
 export type PreviewList = StaticDecode<typeof PreviewListSchema>;
 export const PreviewParamsSchema = Type.Object({ projectId: IdSchema, pr: NumericParam }, strict);
+/**
+ * POST /projects/:projectId/previews/:pr/approve (NTA-114): the head commit the administrator
+ * reviewed. Only that commit is released; a newer head answers CONFIG_CONFLICT and waits for an
+ * approval of its own.
+ */
+export const ApprovePreviewSchema = Type.Object({ headSha: CommitShaSchema }, strict);
+export type ApprovePreview = Static<typeof ApprovePreviewSchema>;
 
 /**
  * Headers of POST /webhooks/github. All optional in the schema: a missing signature answers 401

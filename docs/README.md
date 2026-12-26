@@ -691,6 +691,8 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     `trigger.dropped` and `preview.destroyed`.
 64. **Fork approval is a pending trigger** waiting for `approval` (I34), not a new table: approving moves
     it to the CI gate. The CI event of `NormalizedGitEvent` also carries its `source` and `name`.
+    Since NTA-114 the approval names the reviewed head (`{ headSha }`, `acorn preview approve <n>
+--sha <commit>`): a newer head answers `CONFIG_CONFLICT` and waits for an approval of its own.
 65. **`RepositoryLink.installationId` is the GitHub installation id**, a foreign key on
     `git_installations.installation_id`. Links cascade when the installation or the App goes; the
     resource keeps its `GitSource`, whose `repositoryLinkId` then fails with `REPOSITORY_NOT_ACCESSIBLE`.

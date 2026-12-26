@@ -40,6 +40,7 @@ import {
   ProjectSchema,
   PreviewListSchema,
   PreviewParamsSchema,
+  ApprovePreviewSchema,
   PreviewPolicySchema,
   PreviewSchema,
   PutPreviewPolicySchema,
@@ -301,8 +302,9 @@ export function v1Routes({
       )
       .post(
         "/projects/:projectId/previews/:pr/approve",
-        { params: PreviewParamsSchema, response: responses({ 202: PreviewSchema }) },
-        async ({ params, status }) => status(202, await git.approvePreview(params.projectId, Number(params.pr)))
+        { params: PreviewParamsSchema, body: ApprovePreviewSchema, response: responses({ 202: PreviewSchema }) },
+        async ({ params, body, status }) =>
+          status(202, await git.approvePreview(params.projectId, Number(params.pr), body.headSha))
       )
       .delete(
         "/projects/:projectId/previews/:pr",

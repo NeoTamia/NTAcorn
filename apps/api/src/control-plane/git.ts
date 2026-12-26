@@ -283,8 +283,8 @@ export function createGitService(
     },
     previews: async (projectId: string): Promise<PreviewList> => ({ items: await previews.list(projectId) }),
     /** I34: lets the pending preview of a fork's pull request go. */
-    approvePreview: (projectId: string, pullRequest: number): Promise<Preview> =>
-      engine.approve(projectId, pullRequest),
+    approvePreview: (projectId: string, pullRequest: number, headSha: string): Promise<Preview> =>
+      engine.approve(projectId, pullRequest, headSha),
     async destroyPreview(projectId: string, pullRequest: number): Promise<Accepted> {
       await find.project(projectId);
       if (!(await previews.destroy(projectId, pullRequest, "manual")))
