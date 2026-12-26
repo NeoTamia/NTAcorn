@@ -1,6 +1,7 @@
 // Helpers shared by the M1 (acceptance.ts) and M2 (m2.ts) acceptance scripts: processes, polling,
 // the criterion report, the compiled CLI, the sample app repository and HTTPS checks through an edge.
 // Nothing here acts on NTAcorn: the scripts drive it through the CLI only.
+import { statSync } from "node:fs";
 import { chmod, cp, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -10,6 +11,15 @@ export const LABEL = "re.neotamia.acorn";
 export const WHOAMI = "traefik/whoami:v1.11";
 
 // --- Processes ------------------------------------------------------------------------------------
+
+/**
+ * deploy/edge/compose.yaml runs the edge's Docker API proxy in the group of the socket (lot J7):
+ * every `docker compose` call on it, `down` included, needs DOCKER_GID. Sets it from the local
+ * socket unless the caller gave one; the commands below inherit the process environment.
+ */
+export function ensureDockerGid(socket = "/var/run/docker.sock"): void {
+  process.env["DOCKER_GID"] ??= String(statSync(socket).gid);
+}
 
 export interface Run {
   code: number;

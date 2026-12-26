@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import {
+  LABELS,
   acornLabels,
   environmentNetworkName,
   hex,
@@ -11,8 +12,17 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { testIds, type TestIds } from "@neotamia/ntacorn-test-utils";
 import { createCaddyEdge, type CaddyEdge } from "@/index";
-import { labelInput } from "../fixtures";
-import { curl, docker, dockerAvailable, labelArgs, removeInstance, scratchDirectory, waitFor } from "./docker";
+import { ALLOWED_CUSTOM_LABELS, labelInput } from "../fixtures";
+import {
+  curl,
+  docker,
+  dockerAvailable,
+  labelArgs,
+  removeInstance,
+  scratchDirectory,
+  startProxiedEdge,
+  waitFor,
+} from "./docker";
 
 // acorn-caddy in front of whoami containers, in `tls internal` on *.localhost (owner decision Q5).
 // Covers NTA-17 and NTA-63: routes change without restarting Caddy. Set ACORN_CADDY_TEST_IMAGE to
@@ -33,6 +43,7 @@ let ports = { http: "", https: "" };
 let caFile = "";
 
 const networkLabels = acornLabels({ instanceId: ids.instanceId, kind: "network", projectId: ids.projectId });
+const instanceLabels = { [LABELS.instance]: ids.instanceId };
 
 async function createNetwork(name: string): Promise<void> {
   await docker("network", "create", ...labelArgs(networkLabels), name);
@@ -74,6 +85,18 @@ const http = (name: string, path = "/") => curl(`http://${name}${path}`, ports.h
 const answersAs = (name: string) => (answer: { status: number; body: string }) =>
   answer.status === 200 && answer.body.includes(`Name: ${name}`);
 
+/** First status line of a request to the Docker API proxy, made with busybox wget in `container`. */
+async function proxyAnswer(prefix: string[], method: "GET" | "POST", path: string): Promise<string> {
+  const post = method === "POST" ? "--post-data={}" : "";
+  const answer = await docker(
+    ...prefix,
+    "sh",
+    "-c",
+    `wget -S -q -O /dev/null ${post} "http://acorn-docker-proxy:2375${path}" 2>&1 | head -n 1`
+  );
+  return answer.trim();
+}
+
 async function caddyState(): Promise<string> {
   return docker("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.RestartCount}}", caddyName);
 }
@@ -81,30 +104,31 @@ async function caddyState(): Promise<string> {
 describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () => {
   const edge = createCaddyEdge();
 
+  let proxyNetwork = "";
+
   beforeAll(async () => {
     if (!process.env["ACORN_CADDY_TEST_IMAGE"]) await docker("build", "--quiet", "--tag", CADDY_IMAGE, CADDY_CONTEXT);
     await createNetwork(network);
-    await docker(
-      "run",
-      "--detach",
-      "--name",
-      caddyName,
-      "--network",
-      network,
-      "--publish",
-      "127.0.0.1::80",
-      "--publish",
-      "127.0.0.1::443",
-      "--volume",
-      "/var/run/docker.sock:/var/run/docker.sock:ro",
-      ...labelArgs({
-        ...acornLabels({ instanceId: ids.instanceId, kind: "edge" }),
-        // Stand-in for the DNS-01 wildcard site of compose.cloudflare.yaml: same merge, internal CA.
-        caddy_0: `*.${wildcardZone}`,
-        "caddy_0.tls": "internal",
-      }),
-      CADDY_IMAGE
-    );
+    // As deploy/edge/compose.yaml runs it: behind the read-only Docker API proxy, no socket mounted.
+    ({ network: proxyNetwork } = await startProxiedEdge({
+      name: caddyName,
+      cleanupLabels: instanceLabels,
+      image: CADDY_IMAGE,
+      createArgs: [
+        "--network",
+        network,
+        "--publish",
+        "127.0.0.1::80",
+        "--publish",
+        "127.0.0.1::443",
+        ...labelArgs({
+          ...acornLabels({ instanceId: ids.instanceId, kind: "edge" }),
+          // Stand-in for the DNS-01 wildcard site of compose.cloudflare.yaml: same merge, internal CA.
+          caddy_0: `*.${wildcardZone}`,
+          "caddy_0.tls": "internal",
+        }),
+      ],
+    }));
     const port = async (inner: string) =>
       (await docker("port", caddyName, inner)).split("\n")[0]?.split(":").at(-1) ?? "";
     ports = { http: await port("80/tcp"), https: await port("443/tcp") };
@@ -221,5 +245,66 @@ describe.skipIf(!dockerAvailable)("acorn-caddy with whoami (tls internal)", () =
       answer => answer.status === 301
     );
     expect(redirect.location).toBe(`https://${app}/`);
+  }, 180_000);
+  test("acorn-caddy reads Docker through the proxy, which refuses writes, files and other clients", async () => {
+    const mounts = await docker("inspect", "--format", "{{range .Mounts}}{{.Source}} {{end}}", caddyName);
+    expect(mounts).not.toContain("docker.sock");
+    const caddyId = await docker("inspect", "--format", "{{.Id}}", caddyName);
+    const edgeExec = ["exec", caddyName];
+    expect(await proxyAnswer(edgeExec, "GET", "/_ping")).toContain("200");
+    expect(await proxyAnswer(edgeExec, "GET", "/v1.47/containers/json")).toContain("200");
+    expect(await proxyAnswer(edgeExec, "GET", `/v1.47/containers/${caddyId}/json`)).toContain("200");
+    // Writes: creating a container with a host bind is what turned an edge label into host root (H5).
+    expect(await proxyAnswer(edgeExec, "POST", "/v1.47/containers/create")).toContain("405");
+    expect(await proxyAnswer(edgeExec, "POST", `/v1.47/containers/${caddyId}/exec`)).toContain("405");
+    // Reads beyond the routes: files, logs and the attach stream of any container, secrets.
+    const refused = [
+      `/v1.47/containers/${caddyId}/archive?path=/data`,
+      `/v1.47/containers/${caddyId}/export`,
+      `/v1.47/containers/${caddyId}/logs?stdout=1`,
+      `/v1.47/containers/${caddyId}/attach/ws`,
+      `/v1.47/containers/${caddyName}/json`,
+      "/v1.47/images/json",
+      "/v1.47/secrets",
+      "/v1.47/volumes",
+    ];
+    const answers = await Promise.all(refused.map(path => proxyAnswer(edgeExec, "GET", path)));
+    for (const answer of answers) expect(answer).toContain("403");
+    // Another container of the proxy's network is not acorn-caddy: refused whatever it asks.
+    const stranger = ["run", "--rm", "--network", proxyNetwork, ...labelArgs(instanceLabels), CADDY_IMAGE];
+    expect(await proxyAnswer(stranger, "GET", "/_ping")).toContain("403");
+  }, 120_000);
+
+  test("every allowlisted custom label set loads: later routes still apply (M12)", async () => {
+    const sets = Object.entries(ALLOWED_CUSTOM_LABELS);
+    await Promise.all(
+      sets.map(([name, customLabels]) =>
+        startWhoami(
+          `labels-${name}`,
+          [network],
+          routeLabels(edge, { domains: [{ host: host(`labels-${name}`), origin: "platform" }], customLabels })
+        )
+      )
+    );
+    await Promise.all(sets.map(([name]) => waitFor(() => https(host(`labels-${name}`)), answersAs(`labels-${name}`))));
+    // Their effects, as Caddy loaded them.
+    const denied = await waitFor(
+      () => https(host("labels-matchers"), "/admin/panel"),
+      answer => answer.status === 403
+    );
+    expect(denied.status).toBe(403);
+    const moved = await waitFor(
+      () => https(host("labels-rewrites"), "/old"),
+      answer => answer.status === 301
+    );
+    expect(moved.location).toEndWith("/new");
+    // A Caddyfile Caddy refused would leave the edge on its previous configuration: a route added
+    // after all the sets is served only if every one of them loaded.
+    await startWhoami(
+      "sentinel",
+      [network],
+      routeLabels(edge, { domains: [{ host: host("sentinel"), origin: "platform" }] })
+    );
+    expect((await waitFor(() => https(host("sentinel")), answersAs("sentinel"))).status).toBe(200);
   }, 180_000);
 });

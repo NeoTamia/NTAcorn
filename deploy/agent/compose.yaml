@@ -1,4 +1,5 @@
-# NTAcorn node (spec M2 4.3, lot K): acorn-agent and its own acorn-caddy on one Docker host. The
+# NTAcorn node (spec M2 4.3, lot K): acorn-agent and its own acorn-caddy on one Docker host, with the
+# read-only Docker API proxy acorn-caddy reads its routes through (lot J7). The
 # control plane drives the agent over mutual TLS; the agent drives the local Docker engine. Create the
 # server with `acorn server add <slug>`, then start the node with the join command it prints:
 #   DOCKER_GID=$(stat -c %g /var/run/docker.sock) \
@@ -56,6 +57,45 @@ services:
     depends_on:
       - acorn-caddy
 
+  # caddy-docker-proxy reads the labels of every container through this proxy, never through the
+  # Docker socket itself (security review H5, lot J7). It answers GET only, on the endpoints
+  # caddy-docker-proxy 2.13 calls: ping, version, info, events, the container list, the inspection
+  # of one container (its own, to find its networks) and of one network. Everything else answers
+  # 403, writes included (POST /containers/create, exec), and so do the container files (archive,
+  # export), logs and attach. Only acorn-caddy may connect, over the internal network below.
+  # The same service is in deploy/edge/compose.yaml and compose.production.yaml: keep them equal.
+  acorn-docker-proxy:
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    restart: unless-stopped
+    # nobody, in the group of the socket: the image has no shell and no other file than the proxy.
+    user: "65534:${DOCKER_GID:?set DOCKER_GID (stat -c %g /var/run/docker.sock)}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - "-listenip=0.0.0.0"
+      - "-allowfrom=acorn-caddy"
+      - '-allowGET=(/v1\.[0-9]+)?/(_ping|version|info|events|containers/json|containers/[0-9a-f]{64}/json|networks/[0-9a-f]{64})'
+      - "-allowHEAD=/_ping"
+      - "-allowhealthcheck"
+      # Stops when the socket goes away (an engine restart), so that Docker restarts it.
+      - "-watchdoginterval=30"
+      - "-stoponwatchdog"
+      - "-shutdowngracetime=5"
+    volumes:
+      - ${ACORN_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock:ro
+    networks:
+      - acorn-edge-docker
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    mem_limit: 64m
+
   acorn-caddy:
     image: ${ACORN_CADDY_IMAGE:-acorn-caddy:local}
     build:
@@ -70,13 +110,17 @@ services:
       # CADDY_INGRESS_NETWORKS stays unset on purpose (NTA-80): caddy-docker-proxy then proxies over
       # the networks this container is attached to, which the agent manages.
       CADDY_DOCKER_POLLING_INTERVAL: 30s
+      # The read-only proxy above, not the Docker socket: a routing bug can no longer reach the node.
+      DOCKER_HOST: tcp://acorn-docker-proxy:2375
     labels:
       re.neotamia.acorn.kind: edge
     networks:
       - acorn-platform
+      - acorn-edge-docker
+    depends_on:
+      acorn-docker-proxy:
+        condition: service_healthy
     volumes:
-      # Read-only mount: caddy-docker-proxy only reads containers and their labels.
-      - ${ACORN_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock:ro
       - caddy_data:/data
       - caddy_config:/config
       # Manual certificates (M5-L), written by the agent through the Docker API.
@@ -98,6 +142,9 @@ services:
 networks:
   acorn-platform:
     name: ${ACORN_PLATFORM_NETWORK:-acorn-platform}
+  # acorn-caddy and its Docker API proxy only. Internal: no route out, nothing else attached.
+  acorn-edge-docker:
+    internal: true
 
 secrets:
   # A bind mount of the token file, kept with its owner and mode. Without a file, /dev/null: the

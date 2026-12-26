@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,7 +60,8 @@ const composeEnv = {
   ACORN_CADDY_IMAGE: process.env.ACORN_CADDY_TEST_IMAGE ?? "acorn-caddy:integration",
   // Required by the agent service, which this test does not start (the agent runs in-process).
   ACORN_AGENT_ENDPOINT: `https://127.0.0.1:${AGENT_PORT}`,
-  DOCKER_GID: "0",
+  // The group of the socket: the edge's Docker API proxy reads it as nobody in that group (lot J7).
+  DOCKER_GID: process.env.DOCKER_GID ?? String(statSync("/var/run/docker.sock").gid),
 };
 
 let ca: TestCa;

@@ -17,6 +17,8 @@ import { loadAgentEnv } from "@/env";
 import { silentLog } from "@/logger";
 import { startFakeControlPlane, type FakeControlPlane } from "../support/control-plane";
 import { createTestCa, opensslAvailable, type TestCa } from "../support/pki";
+// The edge as deploy/edge/compose.yaml ships it, shared with the edge's own integration tests.
+import { startProxiedEdge } from "../../../../packages/edge/caddy/tests/integration/docker";
 
 // Manual certificates delivered over mTLS (lot AE, M5-L): lot L's RemoteAgent calls
 // `PUT /v1/edge/certificates/:id` on a real agent, which checks the pair and writes it into a test
@@ -86,21 +88,14 @@ beforeAll(async () => {
   network = `acorn-it-${run8}-agent-net`;
   if (!process.env.ACORN_CADDY_TEST_IMAGE) await docker("build", "--quiet", "--tag", CADDY_IMAGE, CADDY_CONTEXT);
   await docker("network", "create", "--label", instanceLabel(), network);
-  await docker(
-    "run",
-    "--detach",
-    "--name",
-    edge,
-    "--label",
-    instanceLabel(),
-    "--network",
-    network,
-    "--publish",
-    "127.0.0.1::443",
-    "--volume",
-    "/var/run/docker.sock:/var/run/docker.sock:ro",
-    CADDY_IMAGE
-  );
+  // As shipped: acorn-caddy behind its read-only Docker API proxy. The agent keeps the real socket
+  // and writes the certificate files into the edge through it.
+  await startProxiedEdge({
+    name: edge,
+    cleanupLabels: { [LABELS.instance]: plane.instanceId },
+    image: CADDY_IMAGE,
+    createArgs: ["--label", instanceLabel(), "--network", network, "--publish", "127.0.0.1::443"],
+  });
   httpsPort = (await docker("port", edge, "443/tcp")).split("\n")[0]?.split(":").at(-1) ?? "";
   await waitFor(
     () => docker("exec", edge, "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/").then(() => true),
@@ -126,7 +121,7 @@ afterAll(async () => {
   await agent?.stop();
   const containers = (await docker("ps", "-aq", "--filter", `label=${instanceLabel()}`)).split("\n").filter(Boolean);
   if (containers.length > 0) await docker("rm", "-f", "-v", ...containers);
-  await docker("network", "rm", network).catch(() => undefined);
+  await Promise.all([network, `${edge}-docker`].map(name => docker("network", "rm", name).catch(() => undefined)));
   await plane.stop();
   await ca.dispose();
   await rm(stateDir, { recursive: true, force: true });

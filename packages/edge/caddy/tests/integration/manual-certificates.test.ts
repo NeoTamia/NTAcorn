@@ -13,7 +13,16 @@ import { createCertificateProber, createCaddyEdge } from "@/index";
 import { createManualCertificateInstaller, validateManualCertificate } from "@/certificates";
 import { labelInput } from "../fixtures";
 import { createTestPki, opensslAvailable, type TestPki } from "../pki";
-import { curl, docker, dockerAvailable, labelArgs, removeInstance, scratchDirectory, waitFor } from "./docker";
+import {
+  curl,
+  docker,
+  dockerAvailable,
+  labelArgs,
+  removeInstance,
+  scratchDirectory,
+  startProxiedEdge,
+  waitFor,
+} from "./docker";
 
 // Manual certificates on a real acorn-caddy (M5-L): a certificate of a test CA made with openssl is
 // served, replaced without restarting Caddy, a pair Caddy refuses leaves the previous one served,
@@ -64,25 +73,25 @@ describe.skipIf(!dockerAvailable || !opensslAvailable)("manual certificates on a
     if (!process.env["ACORN_CADDY_TEST_IMAGE"]) await docker("build", "--quiet", "--tag", CADDY_IMAGE, CADDY_CONTEXT);
     await docker("network", "create", ...labelArgs(instanceLabels), network);
     await docker("volume", "create", ...labelArgs(instanceLabels), volume);
-    await docker(
-      "run",
-      "--detach",
-      "--name",
-      caddyName,
-      "--network",
-      network,
-      "--publish",
-      published("TEST_EDGE_HTTP_PORT", 80),
-      "--publish",
-      published("TEST_EDGE_HTTPS_PORT", 443),
-      "--volume",
-      "/var/run/docker.sock:/var/run/docker.sock:ro",
-      // The certificate volume of deploy/edge/compose.yaml.
-      "--volume",
-      `${volume}:${MANUAL_CERTIFICATE_DIR}`,
-      ...labelArgs(acornLabels({ instanceId: ids.instanceId, kind: "edge" })),
-      CADDY_IMAGE
-    );
+    // Behind the read-only Docker API proxy, as shipped: the installer still writes through the
+    // Docker socket of its own process (the agent's or the API's), never through the edge.
+    await startProxiedEdge({
+      name: caddyName,
+      cleanupLabels: instanceLabels,
+      image: CADDY_IMAGE,
+      createArgs: [
+        "--network",
+        network,
+        "--publish",
+        published("TEST_EDGE_HTTP_PORT", 80),
+        "--publish",
+        published("TEST_EDGE_HTTPS_PORT", 443),
+        // The certificate volume of deploy/edge/compose.yaml.
+        "--volume",
+        `${volume}:${MANUAL_CERTIFICATE_DIR}`,
+        ...labelArgs(acornLabels({ instanceId: ids.instanceId, kind: "edge" })),
+      ],
+    });
     const port = async (inner: string) =>
       (await docker("port", caddyName, inner)).split("\n")[0]?.split(":").at(-1) ?? "";
     ports = { http: await port("80/tcp"), https: await port("443/tcp") };
