@@ -1093,21 +1093,26 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
      p95 of an hour is the largest p95 of its minutes, and the stats page does the same across
      servers. Hours are kept 90 days (`EDGE_STATS_RETENTION_DAYS`).
 177. **Build lines are written before the node knows the revision**: `FileLogStore.append` takes a
-     `LogFileTarget` (resource and deployment required), `meta.json` gains the revision at the
-     deploy; only runtime lines are forwarded (criterion 3 of spec M5 3.5 names runtime logs). On the
-     local server the clone runs in the pipeline, so the node's `build.log` holds the builder output
-     and the control plane's `deployments/<id>/build.log` keeps the clone lines too:
-     `GET /deployments/:id/logs?stream=build` prefers the control plane's file and falls back to the
-     node's. `packages/core` is untouched.
-178. **Redaction is injected** as a `RedactorFactory` (`values => line => line`), `noRedaction` by
-     default until lot AA: `agentRedactor` in `apps/agent/src/logs/index.ts` and `apiRedactor` in
-     `apps/api/src/observability/node.ts` are the two places to plug
-     `values => { const r = createRedactor(values); return line => r.redact(line); }`. The values
-     come from `RuntimeContext.resolveSecret` of the apply (the frozen secrets, M5-B): a remote agent
-     gets them once AA builds the resolver from `deploy.secrets`. After a restart of the node, a
-     deployment with secrets whose values are unknown is not captured (`logs.capture_skipped`)
-     rather than written unredacted. Build lines are redacted with the resource's last known values,
-     the revision's own being resolved after the build.
+     `LogFileTarget` (resource and deployment required, nothing else ever reaches `meta.json`), which
+     gains the revision at the deploy; only runtime lines are forwarded (criterion 3 of spec M5 3.5
+     names runtime logs). On a remote node the agent writes the build output to its `build.log` while
+     the RemoteAgent copies it to the control plane's. The LocalAgent writes no node `build.log`: on
+     the control plane's own host that would write every line twice, and its
+     `deployments/<id>/build.log` (clone lines included) is the local node's build log.
+     `GET /deployments/:id/logs?stream=build` reads the control plane's file, else the node's.
+     `packages/core` is untouched.
+178. **Redaction (M5-D) uses lot AA's `createRedactor`**, at three places. The Docker runtime
+     (given `redactor: createRedactor` by both composition roots) redacts each container's output by
+     its deployment's secrets, so the collector writes the runtime lines as they come
+     (`runtimeRedacts`, no second masking) and also captures, after a restart of the node, a
+     deployment whose values this process no longer knows (the runtime reads them from the tmpfs;
+     AA's limit applies to `env`-only secrets). The collector redacts the build lines on the node
+     (`agentRedactor`, `apps/agent/src/logs/index.ts`) with the resource's last values known from
+     `RuntimeContext.resolveSecret`, the revision's own being resolved after the build. The API
+     masks a build log after the fact with `deploymentSecrets.read` when it serves it
+     (`frozenSecretsRedaction`, `control-plane/logs.ts`). `apiRedactor` and `RedactorFactory`
+     remain for a runtime that does not redact (the collector then skips a deployment with unknown
+     values, `logs.capture_skipped`, rather than write it unredacted).
 179. **Runtime capture follows the deployment last applied on the node**: `captureRuntimeLogs`
      wraps the runtime (agent and LocalAgent alike); a successful `apply` attaches the deployment
      with output from the start of the apply, `reconcile` reattaches the active deployments after a
