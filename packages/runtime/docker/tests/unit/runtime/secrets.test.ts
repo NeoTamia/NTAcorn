@@ -169,6 +169,20 @@ describe("secrets in the Docker runtime (M5-A, M5-D)", () => {
     expect(lines).toEqual([`token=${MASK}`]);
   });
 
+  test("writes nothing for env secrets only, and still redacts their logs", async () => {
+    const spec = whoamiSpec({ ids });
+    spec.services[0]!.secrets = ["API_KEY"];
+    spec.secrets = [withSecrets(whoamiSpec({ ids })).secrets[0]!];
+    await runtime.apply(spec, { ...recordingContext().ctx, resolveSecret: resolver() });
+    expect(files.dirs.size).toBe(0);
+    expect(compose.files.at(-1)?.services.web?.environment?.API_KEY).toBe("api-key-value-1");
+    const container = [...engine.containers.values()].find(entry => entry.Name.endsWith("-web-1"));
+    if (container) container.output = [{ stream: "stdout", line: "2026-12-25T06:00:00Z key api-key-value-1" }];
+    const lines = [];
+    for await (const line of runtime.logs(refOf(spec), {})) lines.push(line.line);
+    expect(lines).toEqual([`key ${MASK}`]);
+  });
+
   test("refuses file secrets without a tmpfs, but injects env secrets", async () => {
     const bare = createDockerRuntime({
       instanceId: ids.instanceId,

@@ -209,9 +209,14 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     return { ...ctx, emit: event => ctx.emit(redactEvent(event, redactor)) };
   }
 
+  /** M5-D: the values of the last deployment applied per resource, for its logs without a tmpfs read. */
+  const applied = new Map<string, { deploymentId: string; values: string[] }>();
+
   /**
-   * M5-A: the secrets of the spec, written to the deployment's tmpfs. Every value is written (the
-   * node then redacts its logs after a restart); only the `file` targets are mounted.
+   * M5-A: the secrets of the spec. A deployment with a `file` secret gets its tmpfs directory, with
+   * every value (the node then redacts its logs after a restart); only the `file` targets are
+   * mounted. One with `env` secrets only writes nothing: the values go into the Compose file, which
+   * reaches Compose on stdin.
    */
   async function prepareSecrets(
     spec: DeploymentSpec,
@@ -219,11 +224,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
   ): Promise<EmittedSecrets | undefined> {
     if (secrets.length === 0) return undefined;
     const values = Object.fromEntries(secrets.map(secret => [secret.key, secret.value]));
-    if (!secretFiles) {
-      if (spec.secrets.some(secret => secret.target.kind === "file"))
-        throw new AcornError("UNSUPPORTED", "Secret files need a secrets directory on this node");
-      return { values, files: {} };
-    }
+    if (!spec.secrets.some(secret => secret.target.kind === "file")) return { values, files: {} };
+    if (!secretFiles) throw new AcornError("UNSUPPORTED", "Secret files need a secrets directory on this node");
     const files = await secretFiles.write({ deploymentId: spec.deploymentId, resourceId: spec.resource.id }, secrets);
     return { values, files };
   }
@@ -403,6 +405,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
 
       // M5-A: the previous deployments of the resource are replaced, so their secret files go.
       if (secretFiles) await secretFiles.retain(spec.resource.id, spec.deploymentId);
+      applied.set(spec.resource.id, { deploymentId: spec.deploymentId, values: secrets.map(secret => secret.value) });
 
       return {
         networksCreated,
@@ -495,6 +498,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       );
       for (const network of used) await networks.release(network, edgeName);
       await secretFiles?.removeResource(ref.resourceId);
+      applied.delete(ref.resourceId);
 
       const prefix = `acorn-v-${hex(ref.resourceId)}-`;
       const volumes = await engineStep(
@@ -525,11 +529,15 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       if (containers.length === 0) return;
       const controller = new AbortController();
       const since = logOptions.since ? Math.floor(Date.parse(logOptions.since) / 1000) : undefined;
-      // M5-D: each container's lines are redacted with the secrets of the deployment it runs, read
-      // back from the tmpfs (the env ones included).
+      // M5-D: each container's lines are redacted with the secrets of the deployment it runs: the
+      // ones this runtime applied, else those of its tmpfs directory (after a restart of the node's
+      // process; a deployment with `env` secrets only then goes unredacted here).
       const redactors = new Map<string, Promise<LineRedactor>>();
       const redactorFor = (deploymentId: string | undefined): Promise<LineRedactor> => {
-        if (!deploymentId || !secretFiles || !options.redactor) return Promise.resolve(IDENTITY);
+        if (!deploymentId || !options.redactor) return Promise.resolve(IDENTITY);
+        const known = applied.get(ref.resourceId);
+        if (known?.deploymentId === deploymentId) return Promise.resolve(redactorOf(known.values));
+        if (!secretFiles) return Promise.resolve(IDENTITY);
         let redactor = redactors.get(deploymentId);
         if (!redactor) {
           redactor = secretFiles.read(deploymentId).then(
