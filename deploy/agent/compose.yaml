@@ -44,6 +44,9 @@ services:
     volumes:
       - ${ACORN_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock
       - acorn-agent-state:/var/lib/acorn
+      # Deployment secret files (M5-A): same path on the node and here. Create it first, owned by
+      # uid 1000 (bun), mode 0700; see docs/multi-node.md.
+      - /run/acorn/secrets:/run/acorn/secrets
     secrets:
       - acorn_join_token
     ports:
@@ -78,6 +81,13 @@ services:
       - caddy_config:/config
       # Manual certificates (M5-L), written by the agent through the Docker API.
       - acorn-certificates:/data/acorn/certificates
+    # M5-G: the JSON access log goes to stdout, read by the agent for the edge statistics; bounded
+    # like the deployments' file logs (3 x 50 MB).
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 10s

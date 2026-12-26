@@ -4,6 +4,7 @@ import type { BackupTransferRunner } from "@neotamia/ntacorn-backup/transfer";
 import {
   AcornError,
   withServerLabels,
+  deliveredSecretResolver,
   type AgentBuildRequest,
   type Artifact,
   type BackupEndpoint,
@@ -37,14 +38,19 @@ export interface OperationRunnerDependencies {
   transferBackup?: BackupTransferRunner | undefined;
   /** Server of the agent: a volume a restore creates carries its label (I25). */
   serverId?: string | undefined;
+  /** M5-E (lot AB): the node's file log of the build, written beside the journal. */
+  buildLog?: ((request: AgentBuildRequest) => LogSink) | undefined;
 }
 
 const LOG_LINE_MAX_LENGTH = 4000;
 
-/** Build output as `log` runtime events, like the build log of the control plane. */
-function logSink(ctx: OperationContext): LogSink {
+/** Build output as `log` runtime events, like the build log of the control plane, and to `file`. */
+function logSink(ctx: OperationContext, file: LogSink | undefined): LogSink {
   return {
-    write: line => ctx.emit({ type: "log", message: line.slice(0, LOG_LINE_MAX_LENGTH), data: { step: "build" } }),
+    write: line => {
+      file?.write(line);
+      ctx.emit({ type: "log", message: line.slice(0, LOG_LINE_MAX_LENGTH), data: { step: "build" } });
+    },
   };
 }
 
@@ -68,7 +74,7 @@ async function build(
   const builder = dependencies.builders.get(request.build.type);
   if (!builder)
     throw new AcornError("UNSUPPORTED_BUILD_TYPE", `Builds of type ${request.build.type} are not supported`);
-  const log = logSink(ctx);
+  const log = logSink(ctx, dependencies.buildLog?.(request));
   const workdir = join(dependencies.stateDir, "builds", request.deploymentId);
   try {
     let source: FetchedSource | undefined;
@@ -110,10 +116,13 @@ export function createOperationRunner(dependencies: OperationRunnerDependencies)
       case "deploy": {
         const spec = body.deploy?.spec;
         if (!spec) throw new AcornError("VALIDATION_ERROR", "A deploy operation requires its deploy payload");
-        const applied = await runtime.apply(spec, ctx);
+        // M5-A: the delivered values, in memory, answer the runtime's resolver for this spec only.
+        const secrets = body.deploy?.secrets;
+        const runtimeCtx = secrets?.length ? { ...ctx, resolveSecret: deliveredSecretResolver(spec, secrets) } : ctx;
+        const applied = await runtime.apply(spec, runtimeCtx);
         // Between both, so that the deployment shows `verifying` during health checks (apps/api).
         ctx.emit({ type: "step", message: "Verifying health", data: { step: "verify" } });
-        const verified = await runtime.verify(spec, ctx);
+        const verified = await runtime.verify(spec, runtimeCtx);
         return { ...applied, ...verified };
       }
       case "build": {

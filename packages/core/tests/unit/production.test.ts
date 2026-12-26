@@ -105,6 +105,11 @@ describe("secrets step (M5-B)", () => {
     // One call per provider, for the environment of the deployment.
     expect(t.vault.calls).toEqual([["shop/db"]]);
     expect(t.providers.asked.every(ctx => ctx.environmentId === t.context.environment.id)).toBe(true);
+    // NTA-44: the providers get the resource and the variables the deployment started with.
+    expect(t.providers.asked.every(ctx => ctx.resourceId === t.context.resource.id)).toBe(true);
+    expect(t.providers.asked[0]?.variables?.map(variable => variable.key)).toEqual(
+      t.context.variables.map(variable => variable.key)
+    );
     // The spec carries references only.
     const stored = await t.store.get(deployment.id);
     expect(JSON.stringify(stored?.spec)).not.toContain("first-password");

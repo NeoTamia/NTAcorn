@@ -35,25 +35,25 @@ beforeAll(async () => {
   if (!docker) return;
   stateDir = await mkdtemp(join(tmpdir(), "acorn-database-"));
   folder = await mkdtemp(join(tmpdir(), "acorn-database-backups-"));
-  // The instance id is only known once the harness exists: the agent is built lazily.
-  let agent: ReturnType<typeof createLocalAgent> | undefined;
-  const lazy = new Proxy({} as ReturnType<typeof createLocalAgent>, {
-    get: (_target, property) => Reflect.get(agent as object, property),
+  let edge = "";
+  h = await createHarness({
+    config: projectConfigEngine,
+    backups: {},
+    localAgent: instanceId => {
+      edge = `acorn-caddy-db-${instanceId.replaceAll("-", "").slice(-12)}`;
+      const builders = createRegistry<Builder>("builders");
+      builders.register("image", createImageBuilder());
+      return createLocalAgent(
+        createDockerRuntime({ instanceId, edge: createFakeEdge(edge), emitter: createComposeEmitter(), stateDir }),
+        { builders, transferBackup: createBackupTransferRunner() }
+      );
+    },
   });
-  h = await createHarness({ config: projectConfigEngine, backups: {}, localAgent: lazy });
-  const instanceId = h.instance.instanceId;
-  edgeName = `acorn-caddy-db-${instanceId.replaceAll("-", "").slice(-12)}`;
-  const labels = Object.entries(acornLabels({ instanceId, kind: "edge" })).flatMap(([key, value]) => [
-    "--label",
-    `${key}=${value}`,
-  ]);
-  dockerCli("run", "-d", "--name", edgeName, ...labels, POSTGRES, "sleep", "3600");
-  const builders = createRegistry<Builder>("builders");
-  builders.register("image", createImageBuilder());
-  agent = createLocalAgent(
-    createDockerRuntime({ instanceId, edge: createFakeEdge(edgeName), emitter: createComposeEmitter(), stateDir }),
-    { builders, transferBackup: createBackupTransferRunner() }
+  edgeName = edge;
+  const labels = Object.entries(acornLabels({ instanceId: h.instance.instanceId, kind: "edge" })).flatMap(
+    ([key, value]) => ["--label", `${key}=${value}`]
   );
+  dockerCli("run", "-d", "--name", edgeName, ...labels, POSTGRES, "sleep", "3600");
   h.worker.start();
 });
 

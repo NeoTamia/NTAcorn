@@ -53,6 +53,8 @@ export interface ApiEnv {
   backupKey: Uint8Array | undefined;
   /** ACORN_BACKUP_SCHEDULER_MS: how often the backup scheduler looks for due policies. */
   backupSchedulerMs: number;
+  /** ACORN_SECRETS_DIR (M5-A): tmpfs of the local server's secret files. Default /run/acorn/secrets. */
+  secretsDir: string | undefined;
   /** NOTIFICATION_DEDUP_WINDOW_MS (M5-H): an identical notification at most once per channel in it; 0 is off. */
   notificationDedupWindowMs: number;
   /** NOTIFICATION_RETRY_BASE_MS: delay of a failed notification's first retry, four times longer each time. */
@@ -197,6 +199,7 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     previewSweepMs: milliseconds("ACORN_PREVIEW_SWEEP_MS", 60_000, 1_000, 3_600_000),
     backupKey,
     backupSchedulerMs: milliseconds("ACORN_BACKUP_SCHEDULER_MS", 30_000, 1_000, 3_600_000),
+    secretsDir: process.env.ACORN_SECRETS_DIR || undefined,
     notificationDedupWindowMs: milliseconds(
       "NOTIFICATION_DEDUP_WINDOW_MS",
       NOTIFICATION_DEDUP_WINDOW_MS,

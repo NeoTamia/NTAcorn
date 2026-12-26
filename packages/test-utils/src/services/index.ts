@@ -280,8 +280,8 @@ export function createFakeInfisical(
   });
 }
 
-// Doppler: a service token (Bearer) scoped to one project and config; GET /v3/configs/config/secrets
-// and /v3/configs/config/secret?name=.
+// Doppler: a service token (Bearer) scoped to one project and config; GET /v3/configs/config/secrets,
+// /v3/configs/config/secrets/names and /v3/configs/config/secret?name=.
 
 export interface FakeDoppler extends FakeHttpService {
   readonly secrets: Map<string, string>;
@@ -309,6 +309,8 @@ export function createFakeDoppler(
         secrets: Object.fromEntries([...secrets].map(([name, value]) => [name, view(name, value).value])),
         success: true,
       });
+    if (request.path === "/v3/configs/config/secrets/names")
+      return Response.json({ names: [...secrets.keys()], success: true });
     if (request.path === "/v3/configs/config/secret") {
       const name = request.query.name ?? "";
       const value = secrets.get(name);

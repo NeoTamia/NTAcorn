@@ -26,6 +26,27 @@ describe("variables", () => {
     expect(draftsChanged(drafts, stored)).toBe(true);
   });
 
+  test("a provider reference and a file path survive an edit (M5)", () => {
+    const withRefs = [
+      {
+        key: "DB",
+        isSecret: true,
+        secretRef: { provider: "vault-id", key: "db" },
+        mountPath: "/run/secrets/db",
+        updatedAt: at,
+      },
+      { key: "TOKEN", isSecret: true, mountPath: "/etc/token", updatedAt: at },
+    ];
+    const drafts = toDrafts(withRefs);
+    expect(toVariableInputs(drafts)).toEqual([
+      { key: "DB", secretRef: { provider: "vault-id", key: "db" }, mountPath: "/run/secrets/db" },
+      { key: "TOKEN", isSecret: true, mountPath: "/etc/token" },
+    ]);
+    expect(draftsChanged(drafts, withRefs)).toBe(false);
+    drafts[1]!.mountPath = "relative";
+    expect([...draftProblems(drafts).values()]).toEqual(["The file path must be absolute."]);
+  });
+
   test("renaming a secret needs its value again", () => {
     const drafts = toDrafts(stored);
     drafts.find(draft => draft.key === "SECRET")!.key = "TOKEN";

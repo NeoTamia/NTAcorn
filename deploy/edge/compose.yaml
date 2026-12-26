@@ -36,6 +36,13 @@ services:
       # Manual TLS certificates (M5-L): the agent writes them through the Docker API (mode 0600), so
       # neither the agent nor the API mounts this volume.
       - acorn_certificates:/data/acorn/certificates
+    # M5-G: the JSON access log goes to stdout, read by the agent for the edge statistics; bounded
+    # like the deployments' file logs (3 x 50 MB).
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 10s

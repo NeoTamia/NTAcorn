@@ -1,5 +1,7 @@
 import {
   AcornError,
+  DEFAULT_ORGANIZATION_ID,
+  validateSecretProviderSettings,
   type CreateSecretProvider,
   type CreateSecretProviderBinding,
   type DeploymentSecretVersionList,
@@ -12,14 +14,12 @@ import {
   type UpdateSecretProvider,
 } from "@neotamia/ntacorn-contracts";
 import type { ControlPlaneDependencies } from "../control-plane/types";
+import { createSecretProviderRegistry, endpointOf, type ApiSecretProviderRegistry } from "./registry";
 
 // Secret providers of the organization and the frozen secrets of a deployment (lot AA, spec M5
-// 3.2). Every method answers 501 until AA implements it on `repositories.secretProviders` and
-// `repositories.deploymentSecrets`; settings never leave the service in clear.
-
-const later = (what: string): never => {
-  throw new AcornError("NOT_IMPLEMENTED", `${what} is not implemented yet (lot AA)`);
-};
+// 3.2), on `repositories.secretProviders` and `repositories.deploymentSecrets`. Settings go in
+// encrypted and never come out: the views carry the provider's endpoint only, a test answers with
+// issues, and a deployment shows the versions of its secrets, never their values.
 
 export interface SecretService {
   list(principal: Principal): Promise<SecretProviderList>;
@@ -36,17 +36,94 @@ export interface SecretService {
   deploymentSecrets(deploymentId: string): Promise<DeploymentSecretVersionList>;
 }
 
-export function createSecretService(_dependencies: ControlPlaneDependencies): SecretService {
+const orgOf = (principal: Principal): string => principal.orgId ?? DEFAULT_ORGANIZATION_ID;
+
+function invalid(issues: { path: string; message: string }[]): never {
+  const first = issues[0];
+  throw new AcornError("VALIDATION_ERROR", `${first?.path ?? ""}: ${first?.message ?? "invalid"}`, {
+    path: first?.path ?? "",
+  });
+}
+
+export function createSecretService(
+  dependencies: ControlPlaneDependencies,
+  registryOverride?: ApiSecretProviderRegistry
+): SecretService {
+  // Read on use: a control plane built for its routes alone (unit tests) has no repositories.
+  const providers = () => dependencies.repositories.secretProviders;
+  let registry = registryOverride;
+  const registryOf = () => (registry ??= createSecretProviderRegistry({ repositories: dependencies.repositories }));
+
+  /** The provider of the principal's organization; another organization's is not found. */
+  async function owned(principal: Principal, providerId: string): Promise<SecretProviderConfig> {
+    const provider = await providers().findById(providerId);
+    if (!provider || provider.orgId !== orgOf(principal))
+      throw new AcornError("NOT_FOUND", `Secret provider ${providerId} not found`);
+    return provider;
+  }
+
   return {
-    list: async () => later("Listing secret providers"),
-    get: async () => later("Reading a secret provider"),
-    create: async () => later("Creating a secret provider"),
-    update: async () => later("Updating a secret provider"),
-    remove: async () => later("Removing a secret provider"),
-    test: async () => later("Testing a secret provider"),
-    bindings: async () => later("Listing the bindings of a secret provider"),
-    bind: async () => later("Binding a secret provider"),
-    unbind: async () => later("Unbinding a secret provider"),
-    deploymentSecrets: async () => later("Reading the secrets of a deployment"),
+    async list(principal) {
+      return { items: await providers().list(orgOf(principal)) };
+    },
+    get: owned,
+    async create(principal, input) {
+      const issues = validateSecretProviderSettings(input.kind, input.settings);
+      if (issues.length > 0) invalid(issues);
+      return providers().create(orgOf(principal), { ...input, endpoint: endpointOf(input.settings) });
+    },
+    async update(principal, providerId, input) {
+      const provider = await owned(principal, providerId);
+      if (input.settings) {
+        const issues = validateSecretProviderSettings(provider.kind, input.settings);
+        if (issues.length > 0) invalid(issues);
+      }
+      return providers().update(providerId, {
+        ...input,
+        ...(input.settings ? { endpoint: endpointOf(input.settings) } : {}),
+      });
+    },
+    async remove(principal, providerId) {
+      await owned(principal, providerId);
+      // Variables that reference it fail their next deployment with SECRET_PROVIDER_UNAVAILABLE;
+      // running deployments keep their frozen values.
+      await providers().remove(providerId);
+      return { status: "accepted" };
+    },
+    async test(principal, providerId) {
+      const provider = await registryOf().providerFor(await owned(principal, providerId));
+      const result = await provider.test();
+      return result.ok ? { ok: true, issues: [] } : { ok: false, issues: result.error };
+    },
+    async bindings(principal, providerId) {
+      await owned(principal, providerId);
+      return { items: await providers().listBindings(providerId) };
+    },
+    async bind(principal, providerId, input) {
+      const provider = await owned(principal, providerId);
+      if (input.scope.kind !== provider.kind)
+        invalid([{ path: "/scope/kind", message: `The scope of a ${provider.kind} provider` }]);
+      const project = await dependencies.repositories.projects.findById(input.projectId);
+      if (!project) throw new AcornError("PROJECT_NOT_FOUND", `Project ${input.projectId} not found`);
+      if (input.environmentId !== undefined) {
+        const environment = await dependencies.repositories.environments.findById(input.environmentId);
+        if (environment?.projectId !== input.projectId)
+          throw new AcornError("ENVIRONMENT_NOT_FOUND", `Environment ${input.environmentId} not found in the project`);
+      }
+      return providers().bind(providerId, input);
+    },
+    async unbind(principal, providerId, bindingId) {
+      await owned(principal, providerId);
+      const bindings = await providers().listBindings(providerId);
+      if (!bindings.some(binding => binding.id === bindingId))
+        throw new AcornError("NOT_FOUND", `Binding ${bindingId} not found`);
+      await providers().unbind(bindingId);
+      return { status: "accepted" };
+    },
+    async deploymentSecrets(deploymentId) {
+      if (!(await dependencies.store.get(deploymentId)))
+        throw new AcornError("DEPLOYMENT_NOT_FOUND", `Deployment ${deploymentId} not found`);
+      return { items: await dependencies.repositories.deploymentSecrets.versions(deploymentId) };
+    },
   };
 }

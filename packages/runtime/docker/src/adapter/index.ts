@@ -4,19 +4,24 @@ import {
   LABELS,
   PLATFORM_NETWORK,
   acornLabels,
+  deliveredSecrets,
   isManagedBy,
   runtimeProjectName,
   hex,
   withServerLabels,
   withServerState,
   type ConfigEmitter,
+  type DeliveredSecret,
+  type DeploymentSecretFiles,
   type DeploymentSpec,
   type DesiredRuntimeState,
+  type EmittedSecrets,
   type EdgeProvider,
   type LogLine,
   type ReconcileReport,
   type RuntimeAdapter,
   type RuntimeContext,
+  type RuntimeEvent,
   type RuntimeResourceRef,
   type RuntimeStatus,
   type ServiceSpec,
@@ -77,7 +82,23 @@ export interface DockerRuntimeOptions {
   compose?: ComposeRunner | undefined;
   /** Replaces the probe container runner (tests). */
   probes?: ProbeRunner | undefined;
+  /**
+   * M5-A: the node's tmpfs of secret files (`createSecretFileStore` of @neotamia/ntacorn-secrets).
+   * Without it, a spec with a `file` secret is refused; `env` secrets still go into the environment.
+   */
+  secretFiles?: DeploymentSecretFiles | undefined;
+  /**
+   * M5-D: the redactor of a deployment's secret values (`createRedactor`), applied to the events of
+   * apply and verify and to the container logs. Without it, nothing is redacted.
+   */
+  redactor?: ((values: readonly string[]) => LineRedactor) | undefined;
 }
+
+export interface LineRedactor {
+  redact(line: string): string;
+}
+
+const IDENTITY: LineRedactor = { redact: line => line };
 
 const DEFAULT_STARTUP_DELAY_MS = 10_000;
 
@@ -120,8 +141,26 @@ function scopeFromName(name: string): "environment" | "project" {
   return name.startsWith("acorn-p-") ? "project" : "environment";
 }
 
+/** An event with its message and string data redacted (M5-D). */
+function redactEvent(event: RuntimeEvent, redactor: LineRedactor): RuntimeEvent {
+  return {
+    ...event,
+    message: redactor.redact(event.message),
+    ...(event.data
+      ? {
+          data: Object.fromEntries(
+            Object.entries(event.data).map(([key, value]) => [
+              key,
+              typeof value === "string" ? redactor.redact(value) : value,
+            ])
+          ),
+        }
+      : {}),
+  };
+}
+
 export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapter {
-  const { instanceId, edge, emitter, serverId } = options;
+  const { instanceId, edge, emitter, serverId, secretFiles } = options;
   const owns = ownerOf(instanceId, serverId);
   const engine = options.engine ?? createEngineClient({ socketPath: options.socketPath });
   const compose =
@@ -158,9 +197,37 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
     assertInstance(instanceId, spec.instanceId, "deployment spec");
     if (spec.runtimeProject !== runtimeProjectName(spec.resource.id))
       throw new AcornError("VALIDATION_ERROR", "runtimeProject must derive from the resource id");
-    const secretEnv = spec.services.some(service => service.env.some(entry => "secretRef" in entry));
-    if (spec.secrets.length > 0 || secretEnv)
-      throw new AcornError("UNSUPPORTED", "Secrets are not supported by the Docker runtime yet");
+  }
+
+  const redactorOf = (values: readonly string[]): LineRedactor =>
+    values.length > 0 && options.redactor ? options.redactor(values) : IDENTITY;
+
+  /** The context with its events redacted, when the deployment has secrets (M5-D). */
+  function redacting(ctx: RuntimeContext, secrets: readonly DeliveredSecret[]): RuntimeContext {
+    const redactor = redactorOf(secrets.map(secret => secret.value));
+    if (redactor === IDENTITY) return ctx;
+    return { ...ctx, emit: event => ctx.emit(redactEvent(event, redactor)) };
+  }
+
+  /** M5-D: the values of the last deployment applied per resource, for its logs without a tmpfs read. */
+  const applied = new Map<string, { deploymentId: string; values: string[] }>();
+
+  /**
+   * M5-A: the secrets of the spec. A deployment with a `file` secret gets its tmpfs directory, with
+   * every value (the node then redacts its logs after a restart); only the `file` targets are
+   * mounted. One with `env` secrets only writes nothing: the values go into the Compose file, which
+   * reaches Compose on stdin.
+   */
+  async function prepareSecrets(
+    spec: DeploymentSpec,
+    secrets: readonly DeliveredSecret[]
+  ): Promise<EmittedSecrets | undefined> {
+    if (secrets.length === 0) return undefined;
+    const values = Object.fromEntries(secrets.map(secret => [secret.key, secret.value]));
+    if (!spec.secrets.some(secret => secret.target.kind === "file")) return { values, files: {} };
+    if (!secretFiles) throw new AcornError("UNSUPPORTED", "Secret files need a secrets directory on this node");
+    const files = await secretFiles.write({ deploymentId: spec.deploymentId, resourceId: spec.resource.id }, secrets);
+    return { values, files };
   }
 
   async function ensureVolume(spec: DeploymentSpec, volume: DeploymentSpec["volumes"][number]): Promise<void> {
@@ -253,10 +320,12 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
 
   return {
     kind: "docker",
-    capabilities: () => ({ strategies: ["recreate"], resourceTypes: ["application", "container"], secrets: false }),
+    capabilities: () => ({ strategies: ["recreate"], resourceTypes: ["application", "container"], secrets: true }),
 
-    async apply(input, ctx) {
+    async apply(input, outer) {
       const spec = prepareSpec(input);
+      const secrets = await deliveredSecrets(spec, outer.resolveSecret);
+      const ctx = redacting(outer, secrets);
       await ping(ctx.signal);
       const project = spec.runtimeProject;
 
@@ -288,7 +357,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         );
       const previousNetworks = new Set(before.flatMap(networksOf));
 
-      const file = emitter.emit(spec, { edge });
+      const emitted = await prepareSecrets(spec, secrets);
+      const file = emitter.emit(spec, { edge, ...(emitted ? { secrets: emitted } : {}) });
       if (ctx.signal.aborted) throw ctx.signal.reason;
       step(ctx, "compose", `Starting ${project}`);
       await compose.up({
@@ -333,6 +403,10 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
           if (released.removed) step(ctx, "networks", `Removed network ${network}`);
         }
 
+      // M5-A: the previous deployments of the resource are replaced, so their secret files go.
+      if (secretFiles) await secretFiles.retain(spec.resource.id, spec.deploymentId);
+      applied.set(spec.resource.id, { deploymentId: spec.deploymentId, values: secrets.map(secret => secret.value) });
+
       return {
         networksCreated,
         edgeAttached,
@@ -343,8 +417,9 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       };
     },
 
-    async verify(input, ctx): Promise<VerifyResult> {
+    async verify(input, outer): Promise<VerifyResult> {
       const spec = prepareSpec(input);
+      const ctx = outer.resolveSecret ? redacting(outer, await deliveredSecrets(spec, outer.resolveSecret)) : outer;
       const services = await Promise.all(
         spec.services.map(async service => {
           const health = await verifyService(spec, service, ctx);
@@ -422,6 +497,8 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
         project
       );
       for (const network of used) await networks.release(network, edgeName);
+      await secretFiles?.removeResource(ref.resourceId);
+      applied.delete(ref.resourceId);
 
       const prefix = `acorn-v-${hex(ref.resourceId)}-`;
       const volumes = await engineStep(
@@ -452,9 +529,29 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       if (containers.length === 0) return;
       const controller = new AbortController();
       const since = logOptions.since ? Math.floor(Date.parse(logOptions.since) / 1000) : undefined;
+      // M5-D: each container's lines are redacted with the secrets of the deployment it runs: the
+      // ones this runtime applied, else those of its tmpfs directory (after a restart of the node's
+      // process; a deployment with `env` secrets only then goes unredacted here).
+      const redactors = new Map<string, Promise<LineRedactor>>();
+      const redactorFor = (deploymentId: string | undefined): Promise<LineRedactor> => {
+        if (!deploymentId || !options.redactor) return Promise.resolve(IDENTITY);
+        const known = applied.get(ref.resourceId);
+        if (known?.deploymentId === deploymentId) return Promise.resolve(redactorOf(known.values));
+        if (!secretFiles) return Promise.resolve(IDENTITY);
+        let redactor = redactors.get(deploymentId);
+        if (!redactor) {
+          redactor = secretFiles.read(deploymentId).then(
+            secrets => redactorOf((secrets ?? []).map(secret => secret.value)),
+            () => IDENTITY
+          );
+          redactors.set(deploymentId, redactor);
+        }
+        return redactor;
+      };
       const sources = containers.map(container =>
         (async function* (): AsyncGenerator<LogLine> {
           const service = serviceOf(container);
+          const redactor = await redactorFor(container.Labels?.[LABELS.deployment]);
           const chunks = engine.containerLogs(
             container.Id,
             { follow: logOptions.follow ?? false, tail: logOptions.tail, since, timestamps: true },
@@ -462,7 +559,7 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
           );
           for await (const chunk of chunks) {
             const { at, text } = splitTimestamp(chunk.line);
-            yield { at: at ?? new Date().toISOString(), stream: chunk.stream, service, line: text };
+            yield { at: at ?? new Date().toISOString(), stream: chunk.stream, service, line: redactor.redact(text) };
           }
         })()
       );

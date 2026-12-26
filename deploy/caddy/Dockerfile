@@ -34,6 +34,9 @@ RUN apk upgrade --no-cache
 
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/acorn-caddy-entrypoint
+# M5-G: JSON access logs on stdout, merged with the labels by caddy-docker-proxy.
+COPY Caddyfile /etc/caddy/acorn.Caddyfile
+ENV CADDY_DOCKER_CADDYFILE_PATH=/etc/caddy/acorn.Caddyfile
 
 LABEL org.opencontainers.image.title="acorn-caddy" \
       org.opencontainers.image.description="NTAcorn edge: Caddy with caddy-docker-proxy and Cloudflare DNS"

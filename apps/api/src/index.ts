@@ -1,3 +1,4 @@
+import { SECRETS_TMPFS_ROOT } from "@neotamia/ntacorn-contracts";
 import { projectConfigEngine } from "@neotamia/ntacorn-core";
 import {
   createDatabase,
@@ -7,6 +8,7 @@ import {
   runMigrations,
 } from "@neotamia/ntacorn-database";
 import { createMemoryBurstGuard, createMemoryNotificationQueue } from "@neotamia/ntacorn-notify";
+import { isTmpfs } from "@neotamia/ntacorn-secrets/tmpfs";
 import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { reconcileAtStart } from "./agent/reconcile";
@@ -26,16 +28,21 @@ import { loadApiEnv } from "./env";
 import { createRedisGitEventQueue } from "./git/queue";
 import { createMemoryManifestStateStore, createRedisManifestStateStore } from "./git/states";
 import { createGitWorker, type GitWorker } from "./git/worker";
+import { createEdgeStatsCollector } from "./observability/collector";
+import { loadObservabilitySettings } from "./observability/node";
 import { errorFields, log } from "./logger";
 import { createRedisNotificationTransport } from "./notifications/queue";
 import { createNotificationWorker, type NotificationWorker } from "./notifications/worker";
 import { createLocalCancellationChannel, createRedisCancellationChannel } from "./worker/cancellation";
 import { createRedisDeploymentQueue } from "./worker/redis-queue";
+import { createSecretProviderRegistry } from "./secrets/registry";
 import { createDeploymentWorker, type DeploymentWorker } from "./worker/worker";
 
 export type { App } from "./app";
 
 const env = await loadApiEnv();
+// M5 (lot AB): retention and forwarders of the local node's logs, edge statistics.
+const observability = await loadObservabilitySettings(process.env);
 const authSettings = await loadAuthSettings(process.env, { apiPort: env.port });
 const { client, db } = createDatabase(env.databaseUrl);
 if (!env.adminToken) log("warn", "auth.no_admin_token");
@@ -43,6 +50,8 @@ if (authSettings.adminTokenDisabled) log("info", "auth.admin_token_disabled");
 if (!authSettings.secret) log("warn", "auth.sign_in_disabled");
 if (!authSettings.smtp) log("warn", "auth.no_smtp");
 if (!env.secretKey) log("warn", "secrets.no_instance_key");
+// M5-A: secret files belong on a tmpfs; a disk keeps them after the deployment is gone.
+if (!(await isTmpfs(env.secretsDir ?? SECRETS_TMPFS_ROOT))) log("warn", "secrets.not_tmpfs");
 
 try {
   log("info", "migrations.started");
@@ -81,6 +90,14 @@ const platform = bootstrap({
     apiUrl: env.githubApiUrl,
     webUrl: env.githubWebUrl,
   },
+  // M5 (lot AA): providers of the `secrets` step and the frozen snapshots (M5-B).
+  secrets: {
+    providers: createSecretProviderRegistry({ repositories, hasInstanceKey: env.secretKey !== undefined }),
+    snapshots: repositories.deploymentSecrets,
+  },
+  secretsDir: env.secretsDir,
+  observability,
+  log,
   // M5 (lot AD): one backup engine for the pipeline (seeds, pre-deployment backups) and the routes.
   backups: ({ agents, bus }) =>
     (backupEngine = createBackupEngine({ repositories, agents, bus, log, backupKey: env.backupKey })),
@@ -105,6 +122,14 @@ const supervisor = createServerSupervisor({
 });
 // M5-L (lot AE): daily certificate expiry alerts, as `certificate.expiring` on the bus for lot AC's notifications.
 const certificateExpiry = createCertificateExpiryJob({ repositories, bus: platform.bus, log });
+
+// M5-G (lot AB): hourly statistics of every server's edge, read from its agent each minute.
+const edgeStats = createEdgeStatsCollector({
+  servers: repositories.servers,
+  edgeStats: repositories.edgeStats,
+  agents: platform.agents,
+  log,
+});
 
 // Redis dispatches deployment ids (Q2). Without it the API still serves the catalog, but refuses
 // new deployments until REDIS_URL is set.
@@ -244,6 +269,7 @@ try {
   if (!stopping) supervisor.start();
   // M5-I: scheduled backups, once the agents are reconciled.
   if (!stopping) backupScheduler.start();
+  if (!stopping) edgeStats.start();
   if (!stopping) certificateExpiry.start();
 } catch (error) {
   log("error", "startup.failed", errorFields(error));
@@ -261,12 +287,14 @@ async function shutdown(): Promise<void> {
     await app.stop();
     await supervisor.stop();
     await backupScheduler.stop();
+    await edgeStats.stop();
     await certificateExpiry.stop();
     await gitWorker?.stop();
     await worker?.stop({ timeoutMs: 15_000 });
     await controlPlane.idle();
     await backups.idle();
     controlPlane.close();
+    await platform.logs.close();
     await notificationWorker?.stop();
     notificationQueue.close();
     queue?.close();

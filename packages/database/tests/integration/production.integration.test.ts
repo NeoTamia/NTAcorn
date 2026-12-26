@@ -210,11 +210,6 @@ describe("production migration", () => {
     ).toBe("edge_stats_hourly_hour_aligned");
     await database.db.insert(edgeStatsHourly).values({ ...hour, hour: new Date("2026-12-26T10:00:00Z") });
   });
-
-  test("the lots' repositories are typed skeletons until they implement them", async () => {
-    expect(await codeOf(repositories.secretProviders.list(DEFAULT_ORGANIZATION_ID))).toBe("NOT_IMPLEMENTED");
-    expect(await codeOf(repositories.edgeStats.purge(new Date()))).toBe("NOT_IMPLEMENTED");
-  });
 });
 
 describe("frozen secrets of a deployment (M5-B)", () => {

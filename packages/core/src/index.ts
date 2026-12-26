@@ -3,5 +3,4 @@
 export * from "./bus";
 export * from "./pipeline";
 export * from "./registry";
-export * from "./secrets";
 export { canTransition, DEPLOYMENT_TRANSITIONS } from "@neotamia/ntacorn-contracts";

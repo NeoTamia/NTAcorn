@@ -168,20 +168,63 @@ function logText(chunk: unknown): { text: string; json: unknown } | undefined {
   return { text: JSON.stringify(data), json: data };
 }
 
+/**
+ * The revision a `--revision` names: a number, `N` for the latest, `N-<k>` for the k-th before it
+ * (M5-E: the file logs of the last revisions stay readable).
+ */
+export function pickRevision(
+  deployments: Pick<Deployment, "id" | "revision">[],
+  spec: string
+): Pick<Deployment, "id" | "revision"> {
+  const match = /^(?:(\d+)|N(?:-(\d+))?)$/.exec(spec.trim());
+  if (!match) throw usageError("--revision must be a number, N or N-<k> (N-3 is three revisions before the latest).");
+  const latest = Math.max(0, ...deployments.map(deployment => deployment.revision));
+  const revision = match[1] === undefined ? latest - Number(match[2] ?? 0) : Number(match[1]);
+  const found = deployments.find(deployment => deployment.revision === revision);
+  if (!found) throw new CliError(`Revision ${spec} (${revision}) not found: the latest is ${latest}.`);
+  return found;
+}
+
 export const logs: Command = {
   name: "logs",
-  usage: "acorn logs <deployment> [--follow] [--stream build|runtime]",
-  summary: "Print the build or runtime logs of a deployment (--json prints one JSON object per line)",
-  options: { follow: { type: "boolean", short: "f" }, stream: { type: "string" } },
+  usage:
+    "acorn logs <deployment> | <resource> --revision <n|N|N-k> | --deployment <id> [--follow] [--stream build|runtime] [--tail <lines>]",
+  summary:
+    "Print the build or runtime logs of a deployment or of a past revision (--json prints one JSON object per line)",
+  options: {
+    follow: { type: "boolean", short: "f" },
+    stream: { type: "string" },
+    revision: { type: "string" },
+    deployment: { type: "string" },
+    tail: { type: "string" },
+  },
   async run(context) {
-    const deploymentId = requireDeploymentId(context.args.positionals[0]);
+    const [ref] = context.args.positionals;
+    const revision = stringOption(context.args.values, "revision");
+    const explicit = stringOption(context.args.values, "deployment");
+    if (revision !== undefined && explicit !== undefined)
+      throw usageError("--revision and --deployment exclude each other.");
+    let deploymentId: string;
+    if (explicit !== undefined) deploymentId = requireDeploymentId(explicit);
+    else if (revision !== undefined) {
+      if (!ref) throw usageError("--revision needs the <resource> it belongs to.");
+      const resource = await resolveResource(context, ref);
+      const client = await context.client();
+      const { items } = await unwrap(client.api.v1.resources({ resourceId: resource.id }).deployments.get());
+      deploymentId = pickRevision(items, revision).id;
+    } else deploymentId = requireDeploymentId(ref);
     const stream = stringOption(context.args.values, "stream");
     if (stream !== undefined && stream !== "build" && stream !== "runtime")
       throw usageError("--stream must be build or runtime.");
     const follow = booleanOption(context.args.values, "follow");
+    const tail = integerOption(context.args.values, "tail", 1, 10_000);
     const client = await context.client();
     const { data, error } = await client.api.v1.deployments({ deploymentId }).logs.get({
-      query: { ...(stream === undefined ? {} : { stream }), ...(follow ? { follow: true } : {}) },
+      query: {
+        ...(stream === undefined ? {} : { stream }),
+        ...(follow ? { follow: true } : {}),
+        ...(tail === undefined ? {} : { tail }),
+      },
     });
     if (error) throw error;
     const print = (chunk: unknown) => {

@@ -1073,9 +1073,83 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
      (AE ran `acorn-caddy-lotae` on 18750 and 18751); the agent's certificate test picks free ports.
      NTA-86 (real ACME) was not run: no public host was provided.
 
+### Found during lot AB (logs and observability)
+
+175. **The edge's access log goes to stdout, read through the Docker API**, not to a file in a
+     shared volume: the agent (or the API for the local server) follows `docker logs` of the edge
+     container it already knows by name (`followEdgeAccessLog`), so neither `compose.production.yaml`
+     nor `deploy/agent/compose.yaml` needs a volume. `deploy/caddy/Caddyfile`, merged by
+     caddy-docker-proxy (`CADDY_DOCKER_CADDYFILE_PATH`), writes the JSON access log of every host:
+     the Caddyfile only enables access logs per site and the generated sites have no `log`, so the
+     global `servers { trace }` turns them on for the whole server (its DEBUG handler traces are
+     kept by no logger). `compose.production.yaml` bounds the edge's Docker log to 3 files of 50 MB;
+     `deploy/edge/compose.yaml` (AE) and `deploy/agent/compose.yaml` should get the same `logging`
+     block. The edge must run an image rebuilt from `deploy/caddy`.
+176. **`EdgeStatsRepository.record` replaces the hours it writes** instead of adding to them (S7's
+     signature said "adds"): the API polls every online server's `edgeStats` each minute and
+     recomputes the current and the previous hour (three hours on the first poll of the process)
+     from the agent's minutes, which it keeps three hours. A poll that runs twice or after a restart
+     never counts a minute twice; an API down for more than about two hours loses those hours. The
+     p95 of an hour is the largest p95 of its minutes, and the stats page does the same across
+     servers. Hours are kept 90 days (`EDGE_STATS_RETENTION_DAYS`).
+177. **Build lines are written before the node knows the revision**: `FileLogStore.append` takes a
+     `LogFileTarget` (resource and deployment required, nothing else ever reaches `meta.json`), which
+     gains the revision at the deploy; only runtime lines are forwarded (criterion 3 of spec M5 3.5
+     names runtime logs). On a remote node the agent writes the build output to its `build.log` while
+     the RemoteAgent copies it to the control plane's. The LocalAgent writes no node `build.log`: on
+     the control plane's own host that would write every line twice, and its
+     `deployments/<id>/build.log` (clone lines included) is the local node's build log.
+     `GET /deployments/:id/logs?stream=build` reads the control plane's file, else the node's.
+     `packages/core` is untouched.
+178. **Redaction (M5-D) uses lot AA's `createRedactor`**, at three places. The Docker runtime
+     (given `redactor: createRedactor` by both composition roots) redacts each container's output by
+     its deployment's secrets, so the collector writes the runtime lines as they come
+     (`runtimeRedacts`, no second masking) and also captures, after a restart of the node, a
+     deployment whose values this process no longer knows (the runtime reads them from the tmpfs;
+     AA's limit applies to `env`-only secrets). The collector redacts the build lines on the node
+     (`agentRedactor`, `apps/agent/src/logs/index.ts`) with the resource's last values known from
+     `RuntimeContext.resolveSecret`, the revision's own being resolved after the build. The API
+     masks a build log after the fact with `deploymentSecrets.read` when it serves it
+     (`frozenSecretsRedaction`, `control-plane/logs.ts`). `apiRedactor` and `RedactorFactory`
+     remain for a runtime that does not redact (the collector then skips a deployment with unknown
+     values, `logs.capture_skipped`, rather than write it unredacted).
+179. **Runtime capture follows the deployment last applied on the node**: `captureRuntimeLogs`
+     wraps the runtime (agent and LocalAgent alike); a successful `apply` attaches the deployment
+     with output from the start of the apply, `reconcile` reattaches the active deployments after a
+     restart, `remove` detaches. During an apply the previous capture is sealed: it reads its old
+     containers to their end but follows no new ones, which would mix the next revision's lines into
+     it (found by the Docker test). A new follow after a container restart skips the lines it already
+     wrote (Docker's `since` has a one second resolution).
+180. **File log details**: page offsets count the lines of the segments still kept, so they shift
+     when the oldest segment goes; a line is cut at 16 KiB; `prune` runs when a deployment of the
+     resource starts writing, so the logs of a removed resource stay on the node until its state
+     directory is cleaned.
+181. **Forwarders and retention are configured per node** by environment, the same on the agent and
+     on the API: `ACORN_LOG_FORWARD_FILE` (a JSON file of one `LogForwarderSettings` or up to eight,
+     a file since OTLP headers may hold credentials), `ACORN_LOG_RETENTION_REVISIONS`,
+     `ACORN_LOG_MAX_FILE_BYTES`, `ACORN_LOG_SEGMENTS`, `ACORN_EDGE_STATS=false`. Nothing is in the
+     database nor the UI. Loki labels: `source`, `project_id`, `environment_id`, `resource_id`,
+     `revision`, `stream`, `service` and the configured ones (no deployment id: cardinality); OTLP
+     resource attributes `ntacorn.*`. A refused batch stays in the buffer, the oldest lines are
+     dropped beyond 10 000 and counted.
+182. **API reading of a revision**: `DeploymentLogsQuery` gains `tail` (contracts). The runtime
+     stream of the current deployment, followed, stays the live output of its containers; otherwise
+     the API returns the revision's file logs (stdout and stderr merged by time, the last 1 000 lines
+     by default), the live output standing in while the node has none yet; a purged revision
+     answers 404 `NOT_FOUND`. `acorn logs <resource> --revision N-3` (or a number, or `N`),
+     `--deployment <id>` and `--tail`. The API has no `GET /domains/:id`: the stats page
+     (`/domains/:id?resource=<id>`) finds the host in its resource's domains.
+183. **Edge statistics limits**: at most 1 000 hosts per minute (the Host header is the client's),
+     a reservoir of 2 048 durations per host and minute for the p95. Statistics are on by default
+     when the settings are loaded (`index.ts` of both apps) and off for a `bootstrap` or `startAgent`
+     without them (tests).
+184. **Ports of AB**: Compose project `ntacorn-lotab`, PostgreSQL 55600, Redis 56520, fake Loki 18720,
+     fake OTLP 18721, `acorn-caddy-lotab` on 18722 and 18723 with its own label prefix
+     (`lotab_caddy`), so that the other lots' edges on the shared daemon never route its test host.
+
 ### Found during lot AD (backups and seed)
 
-175. **Backups run on the node, through the agent.** The contracts gain a `backup` operation kind,
+185. **Backups run on the node, through the agent.** The contracts gain a `backup` operation kind,
      `BackupTransfer` (`from` and `to`, each a source subject or a destination object, and an
      optional `encryptionKey`) and the optional `AgentClient.transferBackup`: a backup is a source to
      an object, a restore an object to a source, a `prod-snapshot` seed a source to a source, so
@@ -1083,22 +1157,22 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
      `@neotamia/ntacorn-backup/transfer` in process, acorn-agent in its operation runner. Destination
      credentials, database passwords and the backup key travel in the operation body, in memory,
      never journaled; the subjects carry the agent's server label like a deploy (I25).
-176. **The postgres sidecar is the database's own image** (same major, pinned, already on the node)
+186. **The postgres sidecar is the database's own image** (same major, pinned, already on the node)
      rather than a separate `postgres:<major>` tag; `SidecarOptions.images.postgres` overrides it. It
      joins the resource's network and reaches `<slug>.<environment>`, the password in its environment
      (`--env PGPASSWORD`, read from the Docker CLI's own), never an argument. The restore is
      `pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error`: what the dump
      holds is replaced in one transaction, other objects stay.
-177. **A volume restore replaces the content** of its target volume. `RestoreBackup.volume` names
+187. **A volume restore replaces the content** of its target volume. `RestoreBackup.volume` names
      another key of the resource: the volume `acorn-v-<resource>-<key>` is created with the
      resource's labels and `retain`, so it goes with the resource (delete-all). The running
      containers are not stopped: stop the resource before restoring into its live volume. A backup
      refuses a missing volume (`docker run -v` would create an empty one).
-178. **Postgres images are pinned by digest** (`POSTGRES_IMAGES`: 16.16, 17.12, 18.7, multi-arch
+188. **Postgres images are pinned by digest** (`POSTGRES_IMAGES`: 16.16, 17.12, 18.7, multi-arch
      indexes), which replaces the unpinned `postgres:<version>` of deviation 148. A version naming a
      major or its pinned release runs the pinned image; any other release (`17.2`) runs its tag.
      `deployments.ts` gives a database the image source ref, the trigger engine too.
-179. **Database credentials** are secret resource variables generated when a postgres database is
+189. **Database credentials** are secret resource variables generated when a postgres database is
      created (a `resource.created` subscriber): `POSTGRES_PASSWORD` (24 random bytes) and
      `DATABASE_URL` (`postgres://postgres:<password>@<slug>.<environment>:5432/postgres`). A preview
      copy keeps the password and gets the URL of its own host. They reach the container through the
@@ -1108,21 +1182,21 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
      database injects `<PREFIX>_URL`, and `DATABASE_URL` when it is the only database bound and the
      resource does not define it. Changing `POSTGRES_PASSWORD` after the first start does not change
      the cluster's password.
-180. **Retention keeps what every bound allows**: the `count` most recent succeeded runs and those
+190. **Retention keeps what every bound allows**: the `count` most recent succeeded runs and those
      younger than `maxAge`, the most recent success always; failed runs stay as history. A local
      destination is a folder of the node: the control plane deletes its objects only for resources
      of the local server and otherwise logs `backup.retention_skipped` and keeps the runs.
-181. **The scheduler** is a loop of the API process (`ACORN_BACKUP_SCHEDULER_MS`, 30 s), not a Redis
+191. **The scheduler** is a loop of the API process (`ACORN_BACKUP_SCHEDULER_MS`, 30 s), not a Redis
      queue: it takes due policies and claims each occurrence by compare-and-set on `nextRunAt`
      (`backupPolicies.scheduled(..., previous)`), so several API processes never run it twice, and a
      policy has one run in flight (partial unique index). Runs left queued or running by a stopped
      control plane fail as `INTERRUPTED` at start. `nextRunAt` is set on creation and when the
      schedule or `enabled` changes, cleared when disabled.
-182. **The backup before a production deployment** (`preDeploy`) runs for the environment `production`
+192. **The backup before a production deployment** (`preDeploy`) runs for the environment `production`
      only, in a hook around the pipeline agents' `deploy` (`agentsWithBackups` of `bootstrap.ts`), so
      the core is unchanged. A first deployment has nothing to back up. A failed backup fails the
      deployment with `BACKUP_FAILED` before the runtime changes.
-183. **Preview seeds**: a preview copies, besides the repository-linked resources, the template's
+193. **Preview seeds**: a preview copies, besides the repository-linked resources, the template's
      databases they bind to and the seed policy's database (bindings remapped, credentials copied),
      and the trigger engine queues those databases before the applications. The `seed` step of an
      application waits up to 10 minutes for the preview's database to run, then seeds once per
@@ -1130,22 +1204,22 @@ must-revalidate`); a refused pair puts the previous files back and answers `CERT
      minutes. `prod-snapshot` needs the template database on the preview's server (M3-F keeps it
      there); `s3` restores the run `runId`, else the latest succeeded run of `policyId`. A seed
      policy creates the preview policy row with its defaults when the project has none.
-184. **Encryption**: AES-256-GCM in 64 KiB records (header `ACBK` v1 and a random 7-byte nonce
+194. **Encryption**: AES-256-GCM in 64 KiB records (header `ACBK` v1 and a random 7-byte nonce
      prefix, a flag on the last record, the header as associated data), so a stream is encrypted on
      the node and checked chunk by chunk; a flipped, cut or extended stream fails `RESTORE_FAILED`.
      `ACORN_BACKUP_KEY_FILE` is a file only and is refused when equal to the instance key.
-185. **API**: destinations belong to the principal's organization (`orgId`, else the default one) and
+195. **API**: destinations belong to the principal's organization (`orgId`, else the default one) and
      a policy only uses one of its resource's organization; `runNow` answers the queued run, the run
      going on in the background; a restore answers 202 and emits `restore.succeeded` or
      `restore.failed`, `backup.failed` carries `{ projectId, environmentId, resourceId, policyId,
 runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`,
      `backupRuns.failInterrupted`, `previewSeeds`.
-186. **CLI and web**: `acorn backup run <resource> [--policy] [--wait]`, `acorn backup list <resource>
+196. **CLI and web**: `acorn backup run <resource> [--policy] [--wait]`, `acorn backup list <resource>
 [--policy]`, `acorn backup restore <run> [--into <resource>] [--volume <key>]`; policies and
      destinations through the web UI or the API. Web: `/settings/backups` (destinations) and the
      Backups tab of a resource (policies, run now, history with size, duration and error, restore).
      The seed policy has no page yet (API only).
-187. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,context,types,index}.ts`,
+197. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,context,types,index}.ts`,
      `apps/api/src/{env,index,logger}.ts`, `apps/api/src/agent/local.ts`, `apps/agent/src/{bootstrap.ts,operations/*}`,
      `packages/agent-client/src/remote.ts`, `packages/core/src/secrets.ts`, the API test harness, the
      tests that expected databases to be refused or the backup routes to answer 501, `.env.example`
@@ -1153,6 +1227,6 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      the delayed check of a join before counting missed heartbeats: under the load of the whole
      suite that check could run during the three ticks and merge with one of them (one heartbeat in
      flight per server), leaving the server online.
-188. **Ports of AD**: Compose project `ntacorn-lotad`, PostgreSQL 55620, Redis 56540, the S3 test
+198. **Ports of AD**: Compose project `ntacorn-lotad`, PostgreSQL 55620, Redis 56540, the S3 test
      server on 18740 (`TEST_MINIO_PORT`); the M1 acceptance ran with `ntacorn-lotad-poc` and
      `ntacorn-lotad-edge` (55621, 56541, API 18742, edge 18743 and 18744).

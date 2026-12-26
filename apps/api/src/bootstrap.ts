@@ -29,6 +29,7 @@ import {
   type DeploymentContextPort,
   type DeploymentPipeline,
   type EventBus,
+  type PipelineSecrets,
   type Registry,
   type WorkspacePort,
 } from "@neotamia/ntacorn-core";
@@ -36,11 +37,16 @@ import { createCaddyEdge, createCertificateProber } from "@neotamia/ntacorn-edge
 import { createManualCertificateInstaller } from "@neotamia/ntacorn-edge-caddy/certificates";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
+import type { NodeLogs } from "@neotamia/ntacorn-logs";
+import { createRedactor } from "@neotamia/ntacorn-secrets/redact";
+import { createSecretFileStore } from "@neotamia/ntacorn-secrets/tmpfs";
 import { createOpensslCertificateAuthority, mtlsFetch } from "@neotamia/ntacorn-transport-mtls";
 import { createLocalAgent, type CertificateProbe } from "./agent/local";
 import { createAgentRegistry, type AgentDirectory, type RemoteAgentFactory, type ServerAgents } from "./agent/registry";
 import { createControlPlaneIdentity, createRemoteAgentFactory, lazyCertificateAuthority } from "./agent/remote";
 import { createGitCredentialPort, createGitHubIntegration, type GitHubIntegration } from "./git/github";
+import type { Logger } from "./logger";
+import { createLocalNodeLogs, localAgentLogs, type ObservabilitySettings } from "./observability/node";
 import { createDockerTerminals } from "./terminal/docker";
 import { createFileWorkspace } from "./worker/workspace";
 
@@ -84,6 +90,16 @@ export interface PlatformOptions {
   probeCertificates?: CertificateProbe | undefined;
   /** M3: the GitHub App. Without it, no App is ever configured and linked sources clone without a token. */
   git?: PlatformGitOptions | undefined;
+  /** M5 (lot AB): file logs, forwarders and edge statistics of the local node. Default: no forwarder, no statistics. */
+  observability?: ObservabilitySettings | undefined;
+  log?: Logger | undefined;
+  /**
+   * M5 (lot AA): the secret providers and the frozen snapshots of the `secrets` step. Without it
+   * the step is skipped and a spec with secrets is refused by the runtime.
+   */
+  secrets?: PipelineSecrets | undefined;
+  /** ACORN_SECRETS_DIR: the local server's tmpfs of secret files (M5-A). Default /run/acorn/secrets. */
+  secretsDir?: string | undefined;
   /**
    * M5 (lot AD): the backups of the pipeline, built on the platform's agents and bus: the `seed`
    * step of previews and the backup before a production deployment. Absent: neither runs.
@@ -147,6 +163,8 @@ export interface Platform {
   pipeline: DeploymentPipeline;
   /** M5 (lot AD): what `options.backups` built, absent without it. */
   backups?: PlatformBackups | undefined;
+  /** M5 (lot AB): the local node's logs; `close` at shutdown. */
+  logs: NodeLogs;
 }
 
 /** Directory of an API without servers: everything is on the local server. */
@@ -176,9 +194,10 @@ export function bootstrap(options: PlatformOptions): Platform {
   edges.register("caddy", createCaddyEdge({ containerName: options.edgeContainer }));
 
   const runtimes = createRegistry<RuntimeAdapter>("runtimes");
-  runtimes.register(
-    "docker",
-    createDockerRuntime({
+  // M5-E (lot AB): what the local runtime applies is captured into the node's file logs.
+  const logs = createLocalNodeLogs({
+    stateDir: options.stateDir,
+    runtime: createDockerRuntime({
       socketPath: options.dockerSocket,
       edge: edges.get("caddy"),
       emitter: createComposeEmitter(),
@@ -187,8 +206,16 @@ export function bootstrap(options: PlatformOptions): Platform {
       // I25: the local reconcile and removals only touch the local server's objects, so a remote
       // agent running on the same daemon is left alone.
       serverId: LOCAL_SERVER_ID,
-    })
-  );
+      // M5-A and M5-D: the LocalAgent writes secret files to this host's tmpfs, like an agent.
+      secretFiles: createSecretFileStore({ root: options.secretsDir }),
+      redactor: createRedactor,
+    }),
+    edgeContainer: edges.get("caddy").containerName,
+    dockerSocket: options.dockerSocket,
+    settings: options.observability,
+    log: options.log,
+  });
+  runtimes.register("docker", logs.runtime);
 
   const builders = createRegistry<Builder>("builders");
   builders.register("image", createImageBuilder());
@@ -213,6 +240,7 @@ export function bootstrap(options: PlatformOptions): Platform {
     transferBackup: createBackupTransferRunner({
       sidecars: { docker: options.dockerSocket ? ["docker", "--host", `unix://${options.dockerSocket}`] : ["docker"] },
     }),
+    logs: localAgentLogs(logs),
     // M5-L (lot AE): manual certificates go into the local acorn-caddy through the Docker API.
     manualCertificates: createManualCertificateInstaller({
       socketPath: options.dockerSocket,
@@ -265,7 +293,22 @@ export function bootstrap(options: PlatformOptions): Platform {
     bus,
     leaseMs: options.leaseMs,
     ...(backups ? { seeder: backups.seeder } : {}),
+    // M5 (lot AA): resolves the secrets at apply time and freezes them with the revision (M5-B).
+    secrets: options.secrets,
   });
 
-  return { bus, runtimes, edges, builders, fetchers, agent, agents, certificateAuthority, git, pipeline, backups };
+  return {
+    bus,
+    runtimes,
+    edges,
+    builders,
+    fetchers,
+    agent,
+    agents,
+    certificateAuthority,
+    git,
+    pipeline,
+    logs,
+    backups,
+  };
 }

@@ -315,17 +315,7 @@ describe("API v1", () => {
     ).toMatchObject({ status: 422 });
   });
 
-  test("the M5 routes answer 501 until their lot implements them", async () => {
-    const id = "0194d2f0-0000-7000-8000-0000000000aa";
-    const requests = [
-      new Request("http://localhost/api/v1/secret-providers", { headers: authorized }),
-      new Request(`http://localhost/api/v1/deployments/${id}/secrets`, { headers: authorized }),
-      new Request("http://localhost/api/v1/edge/stats", { headers: authorized }),
-    ];
-    for (const request of requests)
-      // oxlint-disable-next-line no-await-in-loop -- one route after the other keeps failures readable
-      expect(await problemFor(request)).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
-    // Bodies are still validated before the lot's service is reached.
+  test("the M5 bodies are validated before the lot's service is reached", async () => {
     const invalid = new Request("http://localhost/api/v1/backup-destinations", {
       method: "POST",
       headers: { ...authorized, "content-type": "application/json" },

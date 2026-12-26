@@ -1,11 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { AcornError, builtImageTag, type DeploymentSpec, type EdgeLabeler } from "@neotamia/ntacorn-contracts";
+import {
+  AcornError,
+  builtImageTag,
+  type DeploymentSpec,
+  type EdgeLabeler,
+  type EmittedSecrets,
+} from "@neotamia/ntacorn-contracts";
 import { createComposeEmitter, serializeCompose, type ComposeFile } from "@/index";
-import { CASES } from "./cases";
+import { CASE_SECRETS, CASES } from "./cases";
 import { DEPLOYMENT_ID, ENVIRONMENT_NETWORK, IDS, createFakeEdge, recordingEdge, whoamiSpec } from "./support";
 
 const emitter = createComposeEmitter();
-const emit = (spec: DeploymentSpec, edge: EdgeLabeler = createFakeEdge()): ComposeFile => emitter.emit(spec, { edge });
+const emit = (spec: DeploymentSpec, edge: EdgeLabeler = createFakeEdge(), secrets?: EmittedSecrets): ComposeFile =>
+  emitter.emit(spec, { edge, secrets });
 
 function caught(run: () => unknown): AcornError {
   try {
@@ -35,16 +42,17 @@ describe("createComposeEmitter", () => {
   });
 
   test("is deterministic, whatever the key order of the spec", () => {
-    for (const spec of Object.values(CASES)) {
-      const first = serializeCompose(emit(spec()));
-      expect(serializeCompose(emit(spec()))).toBe(first);
-      expect(serializeCompose(emit(reversed(spec())))).toBe(first);
+    for (const [name, spec] of Object.entries(CASES)) {
+      const secrets = CASE_SECRETS[name];
+      const first = serializeCompose(emit(spec(), undefined, secrets));
+      expect(serializeCompose(emit(spec(), undefined, secrets))).toBe(first);
+      expect(serializeCompose(emit(reversed(spec()), undefined, secrets))).toBe(first);
     }
   });
 
   test("never publishes a port on the host (I11)", () => {
-    for (const spec of Object.values(CASES)) {
-      const file = emit(spec());
+    for (const [name, spec] of Object.entries(CASES)) {
+      const file = emit(spec(), undefined, CASE_SECRETS[name]);
       for (const service of Object.values(file.services)) expect(service).not.toHaveProperty("ports");
       expect(serializeCompose(file)).not.toMatch(/^\s*ports:/m);
     }
@@ -132,24 +140,33 @@ describe("createComposeEmitter", () => {
     expect(error.details).toEqual({ service: "web", issues: 1, path: "/labels/caddy" });
   });
 
-  test("refuses secret variables without writing them (M1)", () => {
+  test("injects env secrets in the environment and mounts file secrets from the tmpfs (M5-A)", () => {
+    const spec = CASES.secrets!();
+    const file = emit(spec, undefined, CASE_SECRETS.secrets);
+    expect(file.services.web?.environment?.API_KEY).toBe("test-api-key-$1");
+    expect(file.services.web?.secrets).toEqual([{ source: "DB_PASSWORD", target: "/run/secrets/db-password" }]);
+    expect(file.secrets).toEqual({ DB_PASSWORD: { file: CASE_SECRETS.secrets!.files.DB_PASSWORD! } });
+    // The reference never reaches the file, only the value of an env target.
+    expect(serializeCompose(file)).not.toContain("environment/");
+  });
+
+  test("injects the env secrets of an M1 spec, kept in the service env", () => {
+    const spec = whoamiSpec();
+    spec.services[0]!.env.push({ name: "TOKEN", secretRef: { provider: "vault", key: "shop/token-value" } });
+    const file = emit(spec, undefined, { values: { TOKEN: "m1-token-value" }, files: {} });
+    expect(file.services.web?.environment?.TOKEN).toBe("m1-token-value");
+  });
+
+  test("refuses a secret it was not given, without naming its reference", () => {
     const spec = whoamiSpec();
     spec.services[0]!.env.push({ name: "TOKEN", secretRef: { provider: "vault", key: "shop/token-value" } });
     const error = caught(() => emit(spec));
-    expect(error.code).toBe("UNSUPPORTED");
+    expect(error.code).toBe("SECRET_NOT_FOUND");
     expect(error.message).not.toContain("shop/token-value");
     expect(JSON.stringify(error.details)).not.toContain("vault");
-  });
-
-  test("refuses secret mounts (M1)", () => {
-    const spec = whoamiSpec();
-    spec.secrets.push({
-      key: "token",
-      secretRef: { provider: "vault", key: "shop/token" },
-      target: { kind: "file", path: "/run/secrets/token" },
-    });
-    spec.services[0]!.secrets.push("token");
-    expect(caught(() => emit(spec)).code).toBe("UNSUPPORTED");
+    expect(caught(() => emit(CASES.secrets!(), undefined, { values: { API_KEY: "x" }, files: {} })).code).toBe(
+      "SECRET_NOT_FOUND"
+    );
   });
 
   test("refuses an inconsistent spec", () => {

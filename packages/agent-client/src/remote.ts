@@ -1,8 +1,10 @@
 import {
   AGENT_PATHS,
   AcornError,
+  AgentEdgeStatsSchema,
   AgentHealthSchema,
   CertificateCsrResponseSchema,
+  DeploymentLogPageSchema,
   CertificateProbeResponseSchema,
   DEFAULT_AGENT_REATTACH_TIMEOUT_MS,
   InstalledCertificateSchema,
@@ -11,6 +13,7 @@ import {
   OperationEventSchema,
   RuntimeStatusSchema,
   StartOperationResultSchema,
+  deliveredSecrets,
   parseWith,
   type AgentBuildRequest,
   type BackupTransferResult,
@@ -321,8 +324,16 @@ export function createRemoteAgent(options: RemoteAgentOptions): RemoteAgent {
   }
 
   return {
-    deploy(spec, ctx) {
-      return runOperation("deploy", `${spec.deploymentId}:deploy`, { spec }, ctx.signal, event => ctx.emit(event));
+    async deploy(spec, ctx) {
+      // M5-A: the frozen values travel in the operation, over mTLS, and stay in the agent's memory.
+      const secrets = await deliveredSecrets(spec, ctx.resolveSecret);
+      return runOperation(
+        "deploy",
+        `${spec.deploymentId}:deploy`,
+        { spec, ...(secrets.length > 0 ? { secrets } : {}) },
+        ctx.signal,
+        event => ctx.emit(event)
+      );
     },
 
     async build(request, ctx) {
@@ -429,6 +440,24 @@ export function createRemoteAgent(options: RemoteAgentOptions): RemoteAgent {
 
     logs(ref, logOptions) {
       return streamLogs(stamp(ref), logOptions);
+    },
+
+    // M5-E (lot AB): one page of a deployment's file log on the node.
+    async readDeploymentLogs(ref, stream, range) {
+      const data = await send(({ signal }) =>
+        client.v1
+          .deployments({ deploymentId: ref.deploymentId })
+          .logs.get({ query: { resourceId: ref.resourceId, stream, ...range }, fetch: { signal } })
+      );
+      return valid(DeploymentLogPageSchema, data, "deployment logs");
+    },
+
+    // M5-G (lot AB): complete minutes of the node's edge.
+    async edgeStats(since) {
+      const data = await send(({ signal }) =>
+        client.v1.edge.stats.get({ query: since === undefined ? {} : { since }, fetch: { signal } })
+      );
+      return valid(AgentEdgeStatsSchema, data, "edge statistics").items;
     },
 
     openTerminal(ref, terminalOptions) {

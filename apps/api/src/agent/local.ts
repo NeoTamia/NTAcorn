@@ -32,6 +32,20 @@ export interface LocalAgentOptions {
     ((transfer: BackupTransfer, ctx: BackupTransferContext) => Promise<BackupTransferResult>) | undefined;
   /** Manual certificates of the local edge (M5-L, lot AE). Absent: refused as NOT_IMPLEMENTED. */
   manualCertificates?: Pick<ManualCertificateInstaller, "install" | "remove"> | undefined;
+  /**
+   * M5 (lot AB): the file logs and edge statistics of the local node (observability/node.ts), whose
+   * runtime is the one given here. Absent: the M5 log methods are absent too.
+   */
+  logs?: LocalAgentLogs | undefined;
+}
+
+/**
+ * What the LocalAgent needs of the node logs of the control plane's host. Build lines are not
+ * written twice on this host: the control plane's build log is the local node's.
+ */
+export interface LocalAgentLogs {
+  readDeploymentLogs: NonNullable<AgentClient["readDeploymentLogs"]>;
+  edgeStats: NonNullable<AgentClient["edgeStats"]>;
 }
 
 /** The server label on the specs of a transfer's sources, as a local deploy applies them (I25). */
@@ -68,6 +82,7 @@ export function createLocalAgent(
     openTerminal,
     transferBackup,
     manualCertificates,
+    logs,
   }: LocalAgentOptions = {}
 ): AgentClient {
   return {
@@ -75,6 +90,7 @@ export function createLocalAgent(
     ...(transferBackup
       ? { transferBackup: (_idempotencyKey, transfer, ctx) => transferBackup(onLocalServer(transfer), ctx) }
       : {}),
+    ...(logs ? { readDeploymentLogs: logs.readDeploymentLogs, edgeStats: logs.edgeStats } : {}),
     // M5-L: the API validated the upload; the installer writes it into the local acorn-caddy.
     ...(manualCertificates
       ? {

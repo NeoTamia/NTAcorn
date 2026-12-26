@@ -147,7 +147,13 @@ token node-2` issues a new one and revokes the previous. Treat the token as a se
    uses it first gets the node's place.
 
 2. On the node, open the agent port to the control plane only (firewall or security group), and 80
-   and 443 to the clients of the hosted applications.
+   and 443 to the clients of the hosted applications. Create the tmpfs directory of the deployment
+   secret files (M5-A), owned by the agent's user and recreated at boot:
+
+   ```bash
+   printf 'd /run/acorn/secrets 0700 1000 1000 -\n' > /etc/tmpfiles.d/acorn.conf
+   systemd-tmpfiles --create /etc/tmpfiles.d/acorn.conf
+   ```
 
 3. Start the agent with the command printed in step 1, filling in the placeholders:
 

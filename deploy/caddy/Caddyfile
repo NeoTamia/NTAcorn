@@ -1,0 +1,18 @@
+# Base Caddyfile of acorn-caddy (lot AB, M5-G), merged by caddy-docker-proxy with the labels of the
+# containers (CADDY_DOCKER_CADDYFILE_PATH). Only global options: the sites come from the labels.
+{
+	# Access logs of every site. caddy-docker-proxy generates one site per route without a `log`
+	# directive, and the Caddyfile only turns access logs on per site; `trace` turns them on for the
+	# whole server, every host included. The handler traces it adds are DEBUG entries, which no
+	# logger below keeps.
+	servers {
+		trace
+	}
+	# The access log as JSON on stdout, read by the agent (or the API for the local server) through
+	# the Docker API to aggregate per host and minute. Caddy's own log stays on stderr.
+	log access {
+		output stdout
+		format json
+		include http.log.access
+	}
+}
