@@ -260,3 +260,31 @@ describe("schedules and pre-deployment backups", () => {
     expect(h.agent.deployed.length).toBe(before + 1);
   });
 });
+
+/** A postgres database of a new project, with a backup policy. */
+async function databasePolicy() {
+  const { project, environment } = await seed(h);
+  const db = await h.api("POST", `/environments/${environment.id}/resources`, {
+    slug: "db",
+    name: "DB",
+    spec: DATABASE,
+  });
+  expect(db.status).toBe(201);
+  const policy = await localPolicy(db.body.id, { source: { kind: "postgres" } });
+  return { project, policy };
+}
+
+describe("preview seeds (security review)", () => {
+  test("a seed restores a backup of the project itself, never one of another project", async () => {
+    const mine = await databasePolicy();
+    const theirs = await databasePolicy();
+    const put = (source: object) =>
+      h.api("PUT", `/projects/${mine.project.id}/preview-policy/seed`, { resourceSlug: "db", source });
+    expect(await put({ kind: "s3", policyId: theirs.policy.id })).toMatchObject({
+      status: 422,
+      body: { code: "VALIDATION_ERROR" },
+    });
+    expect(await put({ kind: "s3", runId: crypto.randomUUID() })).toMatchObject({ status: 422 });
+    expect((await put({ kind: "s3", policyId: mine.policy.id })).status).toBe(200);
+  });
+});

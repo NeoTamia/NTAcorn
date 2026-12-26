@@ -462,6 +462,10 @@ export function createBackupEngine(dependencies: BackupEngineDependencies): Back
       const backup = await repositories.backupPolicies.findById(run.policyId);
       if (backup?.source.kind !== "postgres")
         throw new AcornError("RESTORE_FAILED", "The seed backup is not a database backup");
+      // A seed only restores the project's own backups (security review), also for a policy stored
+      // before putSeedPolicy checked it.
+      if ((await lineage(await resourceOf(backup.resourceId))).projectId !== spec.project.id)
+        throw new AcornError("RESTORE_FAILED", "The seed backup belongs to another project");
       transfer = {
         from: { kind: "object", object: { destination: await settingsOf(backup.destinationId), key: run.key } },
         to: { kind: "source", subject: into },
