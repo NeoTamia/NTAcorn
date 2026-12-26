@@ -15,6 +15,7 @@ import {
 import type { ConfigEngine, EventBus } from "@neotamia/ntacorn-core";
 import type { Repositories } from "@neotamia/ntacorn-database";
 import type { ServerAgents } from "../agent/registry";
+import type { AuthServiceOptions } from "../auth/service";
 import type { GitAppSetup } from "../git/github";
 import type { GitEventQueue } from "../git/queue";
 import type { ManifestStateStore } from "../git/states";
@@ -50,6 +51,8 @@ export interface ControlPlaneDependencies {
   deletionPollMs?: number | undefined;
   /** M3: the Git provider and the webhook queue. Absent: the Git routes answer GIT_APP_NOT_CONFIGURED. */
   git?: GitDependencies | undefined;
+  /** M4 (lot U): Better Auth, mail and the auth settings. Absent: sign-in is off, as without BETTER_AUTH_SECRET. */
+  auth?: AuthServiceOptions | undefined;
   /** M4-E: the browser terminal (idle timeout, authorizer, audit log). Defaults of terminal/service.ts. */
   terminal?: TerminalOptions | undefined;
 }

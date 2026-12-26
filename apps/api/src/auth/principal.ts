@@ -15,6 +15,6 @@ export function principalPlugin(authenticator: Authenticator) {
 
 /** The guard of routes/v1.ts answers 401 before any guarded handler; this only narrows the type. */
 export function requirePrincipal(principal: Principal | null): Principal {
-  if (!principal) throw new AcornError("UNAUTHORIZED", "Authentication required");
+  if (!principal) throw new AcornError("UNAUTHENTICATED", "Authentication required");
   return principal;
 }

@@ -2,7 +2,10 @@ import {
   API_TOKEN_DISPLAY_LENGTH,
   API_TOKEN_PREFIX,
   AcornError,
+  ApiTokenScopeSchema,
   DEFAULT_ORGANIZATION_ID,
+  PrincipalProjectRoleSchema,
+  ProjectRoleConditionsSchema,
   type ApiToken,
   type ApiTokenRecord,
   type ApiTokenScope,
@@ -15,10 +18,23 @@ import {
   type ProjectRole,
   type User,
 } from "@neotamia/ntacorn-contracts";
-import { and, asc, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import type { Database } from "../client";
-import { apiTokens, organizations } from "../schema";
-import { compact, notImplemented, opt } from "./support";
+import { fromJsonb, toJsonb } from "../json";
+import {
+  apiTokens,
+  authPasskeys,
+  authUsers,
+  authVerifications,
+  invitations,
+  memberships,
+  organizations,
+  projectRoles,
+  projects,
+} from "../schema";
+import { compact, opt, type Executor } from "./support";
 
 // Users, organizations, roles, invitations and personal API tokens of M4 (spec M4 2, lot U). Users
 // themselves are Better Auth's (`auth_user`); these repositories only read them. Secrets are random
@@ -89,6 +105,19 @@ export interface UserRepository {
   grantsOf(userId: string, orgId: string): Promise<UserGrants | null>;
   /** True once an organization has an owner: the bootstrap link no longer works. */
   hasOwner(): Promise<boolean>;
+  /** The account of a user, member or not: what authentication needs to know about it. */
+  identity(userId: string): Promise<UserIdentity | null>;
+}
+
+/** What the authenticators and the invitation checks read of a Better Auth user. */
+export interface UserIdentity {
+  id: string;
+  /** Lowercase, as Better Auth stores it. */
+  email: string;
+  name: string;
+  twoFactorEnabled: boolean;
+  /** At least one passkey: it counts as a second factor (M4-B). */
+  hasPasskey: boolean;
 }
 
 export interface CreateInvitationInput {
@@ -109,13 +138,16 @@ export interface InvitationRepository {
   listPending(orgId: string): Promise<Invitation[]>;
   /** The invitation when it could be accepted now (known, pending, not expired). */
   findByToken(token: string): Promise<InvitationRecord | null>;
+  /** True when the address has an invitation it could accept now, in any organization. */
+  pendingFor(email: string): Promise<boolean>;
   /**
    * Accepts the invitation for the user, atomically: one conditional UPDATE on the database clock,
    * then the membership and the project roles in the same transaction. Null when the token is
    * unknown, expired or already used (INVITATION_INVALID).
    */
   accept(token: string, userId: string): Promise<Invitation | null>;
-  revoke(invitationId: string): Promise<boolean>;
+  /** Deletes a pending invitation of the organization. False when there is none. */
+  revoke(orgId: string, invitationId: string): Promise<boolean>;
 }
 
 export interface CreateApiTokenInput {
@@ -139,6 +171,10 @@ export interface ApiTokenRepository {
   touch(tokenId: string): Promise<void>;
   /** Deletes the token of the user. False when the user has no such token. */
   revoke(userId: string, tokenId: string): Promise<boolean>;
+  /** A token by its id, whoever owns it: the guard reads its owner (`ownerId`). */
+  get(tokenId: string): Promise<ApiToken | null>;
+  /** Deletes a token whoever owns it (an admin revoking another user's token). */
+  revokeById(tokenId: string): Promise<boolean>;
 }
 
 type OrganizationRow = typeof organizations.$inferSelect;
@@ -252,6 +288,613 @@ export function createApiTokenRepository(db: Database): ApiTokenRepository {
         .returning({ id: apiTokens.id });
       return rows.length > 0;
     },
+
+    async get(tokenId) {
+      const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, tokenId)).limit(1);
+      return row ? toApiToken(row) : null;
+    },
+
+    async revokeById(tokenId) {
+      const rows = await db.delete(apiTokens).where(eq(apiTokens.id, tokenId)).returning({ id: apiTokens.id });
+      return rows.length > 0;
+    },
+  };
+}
+
+/**
+ * What the UI decides on a device code (`acorn login`): the API token the CLI receives on its next
+ * poll, or a refusal.
+ */
+export type DeviceDecision =
+  | {
+      status: "approved";
+      userId: string;
+      /** Absent: the client name the CLI gave, else `acorn login`. */
+      name?: string | undefined;
+      scopes: ApiTokenScope[];
+      expiresAt?: string | undefined;
+    }
+  | { status: "denied" };
+
+/** A poll of the CLI: `unknown` covers a code never issued and one already consumed. */
+export type DevicePoll =
+  | { status: "pending" }
+  | { status: "unknown" }
+  | { status: "expired" }
+  | { status: "denied" }
+  | (Extract<DeviceDecision, { status: "approved" }> & { name: string });
+
+export interface DeviceLoginRepository {
+  /** Stores a pending code (hashes only) until `expiresAt`; expired codes are purged on the way. */
+  start(input: {
+    deviceCodeHash: string;
+    userCodeHash: string;
+    clientName?: string | undefined;
+    ttlMs: number;
+  }): Promise<{
+    expiresAt: Date;
+  }>;
+  /** Records the decision on a pending, unexpired code. False when there is none for the user code. */
+  decide(userCodeHash: string, decision: DeviceDecision): Promise<boolean>;
+  /** The state of a code. A decision is consumed by the poll that reads it: it is returned once. */
+  poll(deviceCodeHash: string): Promise<DevicePoll>;
+}
+
+type MembershipRow = typeof memberships.$inferSelect;
+type ProjectRoleRow = typeof projectRoles.$inferSelect;
+type InvitationRow = typeof invitations.$inferSelect;
+type AuthUserRow = typeof authUsers.$inferSelect;
+
+const PROJECT_ROLE_LIST = Type.Array(PrincipalProjectRoleSchema);
+
+const LAST_OWNER = "The organization must keep at least one owner";
+
+function toMembership(row: MembershipRow): Membership {
+  // The check constraint keeps the column within the organization roles.
+  return {
+    userId: row.userId,
+    orgId: row.orgId,
+    role: row.role as OrganizationRole,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function conditionsOf(row: ProjectRoleRow) {
+  const conditions = fromJsonb(ProjectRoleConditionsSchema, row.conditions, {
+    table: "project_roles",
+    column: "conditions",
+    id: `${row.userId}/${row.projectId}`,
+  });
+  return conditions && Object.keys(conditions).length > 0 ? conditions : undefined;
+}
+
+function toProjectRole(row: ProjectRoleRow): ProjectRole {
+  return compact({
+    userId: row.userId,
+    projectId: row.projectId,
+    // The check constraint keeps the column within the project roles.
+    role: row.role as ProjectRole["role"],
+    conditions: conditionsOf(row),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  });
+}
+
+function toPrincipalProjectRole(row: ProjectRoleRow): PrincipalProjectRole {
+  return compact({
+    projectId: row.projectId,
+    role: row.role as PrincipalProjectRole["role"],
+    conditions: conditionsOf(row),
+  });
+}
+
+/** Owners of the organization, locked until the transaction ends, so two demotions cannot both pass. */
+async function lockedOwners(tx: Executor, orgId: string): Promise<string[]> {
+  const rows = await tx
+    .select({ userId: memberships.userId })
+    .from(memberships)
+    .where(and(eq(memberships.orgId, orgId), eq(memberships.role, "owner")))
+    .for("update");
+  return rows.map(row => row.userId);
+}
+
+export function createMembershipRepository(db: Database): MembershipRepository {
+  return {
+    async get(orgId, userId) {
+      const [row] = await db
+        .select()
+        .from(memberships)
+        .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, userId)))
+        .limit(1);
+      return row ? toMembership(row) : null;
+    },
+    async listByOrg(orgId) {
+      const rows = await db
+        .select()
+        .from(memberships)
+        .where(eq(memberships.orgId, orgId))
+        .orderBy(asc(memberships.createdAt));
+      return rows.map(toMembership);
+    },
+    async listByUser(userId) {
+      const rows = await db
+        .select()
+        .from(memberships)
+        .where(eq(memberships.userId, userId))
+        .orderBy(asc(memberships.createdAt));
+      return rows.map(toMembership);
+    },
+    upsert(input) {
+      return db.transaction(async tx => {
+        const owners = await lockedOwners(tx, input.orgId);
+        if (input.role !== "owner" && owners.length === 1 && owners[0] === input.userId)
+          throw new AcornError("CONFIG_CONFLICT", LAST_OWNER);
+        const [row] = await tx
+          .insert(memberships)
+          .values({ orgId: input.orgId, userId: input.userId, role: input.role })
+          .onConflictDoUpdate({
+            target: [memberships.orgId, memberships.userId],
+            set: { role: input.role, updatedAt: sql`now()` },
+          })
+          .returning();
+        if (!row) throw new AcornError("INTERNAL_ERROR", "Membership upsert returned no row");
+        return toMembership(row);
+      });
+    },
+    remove(orgId, userId) {
+      return db.transaction(async tx => {
+        const owners = await lockedOwners(tx, orgId);
+        if (owners.length === 1 && owners[0] === userId) throw new AcornError("CONFIG_CONFLICT", LAST_OWNER);
+        const removed = await tx
+          .delete(memberships)
+          .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, userId)))
+          .returning({ userId: memberships.userId });
+        if (removed.length === 0) return false;
+        // The project roles of the organization's projects go with the membership.
+        await tx
+          .delete(projectRoles)
+          .where(
+            and(
+              eq(projectRoles.userId, userId),
+              inArray(
+                projectRoles.projectId,
+                tx.select({ id: projects.id }).from(projects).where(eq(projects.orgId, orgId))
+              )
+            )
+          );
+        return true;
+      });
+    },
+  };
+}
+
+/** Rejects a role list that names a project twice or carries invalid conditions. */
+function checkProjectRoles(roles: PrincipalProjectRole[]): void {
+  toJsonb(PROJECT_ROLE_LIST, roles, "projectRoles");
+  if (new Set(roles.map(role => role.projectId)).size !== roles.length)
+    throw new AcornError("VALIDATION_ERROR", "A project appears twice in the project roles");
+}
+
+/** Inserts the roles of the user on the listed projects of the organization; unknown projects are skipped. */
+async function grantProjectRoles(
+  tx: Executor,
+  userId: string,
+  orgId: string,
+  roles: PrincipalProjectRole[]
+): Promise<void> {
+  if (roles.length === 0) return;
+  const existing = await tx
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.orgId, orgId),
+        inArray(
+          projects.id,
+          roles.map(role => role.projectId)
+        )
+      )
+    );
+  const known = new Set(existing.map(row => row.id));
+  const rows = roles
+    .filter(role => known.has(role.projectId))
+    .map(role => ({ userId, projectId: role.projectId, role: role.role, conditions: role.conditions ?? {} }));
+  if (rows.length === 0) return;
+  await tx
+    .insert(projectRoles)
+    .values(rows)
+    .onConflictDoUpdate({
+      target: [projectRoles.userId, projectRoles.projectId],
+      set: { role: sql`excluded.role`, conditions: sql`excluded.conditions`, updatedAt: sql`now()` },
+    });
+}
+
+export function createProjectRoleRepository(db: Database): ProjectRoleRepository {
+  return {
+    async listByUser(userId) {
+      const rows = await db
+        .select()
+        .from(projectRoles)
+        .where(eq(projectRoles.userId, userId))
+        .orderBy(asc(projectRoles.projectId));
+      return rows.map(toProjectRole);
+    },
+    async listByProject(projectId) {
+      const rows = await db
+        .select()
+        .from(projectRoles)
+        .where(eq(projectRoles.projectId, projectId))
+        .orderBy(asc(projectRoles.userId));
+      return rows.map(toProjectRole);
+    },
+    async replaceForUser(userId, roles) {
+      checkProjectRoles(roles);
+      return db.transaction(async tx => {
+        const found = roles.length
+          ? await tx
+              .select({ id: projects.id })
+              .from(projects)
+              .where(
+                inArray(
+                  projects.id,
+                  roles.map(role => role.projectId)
+                )
+              )
+          : [];
+        if (found.length !== roles.length)
+          throw new AcornError("PROJECT_NOT_FOUND", "A project of the roles does not exist");
+        await tx.delete(projectRoles).where(eq(projectRoles.userId, userId));
+        if (roles.length > 0)
+          await tx.insert(projectRoles).values(
+            roles.map(role => ({
+              userId,
+              projectId: role.projectId,
+              role: role.role,
+              conditions: role.conditions ?? {},
+            }))
+          );
+        const rows = await tx
+          .select()
+          .from(projectRoles)
+          .where(eq(projectRoles.userId, userId))
+          .orderBy(asc(projectRoles.projectId));
+        return rows.map(toProjectRole);
+      });
+    },
+  };
+}
+
+function toUser(row: AuthUserRow, membership: MembershipRow, roles: PrincipalProjectRole[]): User {
+  return compact({
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    emailVerified: row.emailVerified,
+    image: opt(row.image),
+    twoFactorEnabled: row.twoFactorEnabled === true,
+    role: membership.role as OrganizationRole,
+    projectRoles: roles,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  });
+}
+
+export function createUserRepository(db: Database): UserRepository {
+  /** Project roles of the users on the organization's projects, by user. */
+  const rolesByUser = async (orgId: string, userIds: string[]) => {
+    const byUser = new Map<string, PrincipalProjectRole[]>();
+    if (userIds.length === 0) return byUser;
+    const rows = await db
+      .select({ role: projectRoles })
+      .from(projectRoles)
+      .innerJoin(projects, eq(projects.id, projectRoles.projectId))
+      .where(and(eq(projects.orgId, orgId), inArray(projectRoles.userId, userIds)))
+      .orderBy(asc(projectRoles.projectId));
+    for (const { role } of rows)
+      byUser.set(role.userId, [...(byUser.get(role.userId) ?? []), toPrincipalProjectRole(role)]);
+    return byUser;
+  };
+  const members = async (orgId: string, userId?: string) => {
+    const rows = await db
+      .select({ user: authUsers, membership: memberships })
+      .from(memberships)
+      .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
+      .where(and(eq(memberships.orgId, orgId), userId ? eq(memberships.userId, userId) : undefined))
+      .orderBy(asc(authUsers.email));
+    const roles = await rolesByUser(
+      orgId,
+      rows.map(row => row.user.id)
+    );
+    return rows.map(row => toUser(row.user, row.membership, roles.get(row.user.id) ?? []));
+  };
+  return {
+    list: orgId => members(orgId),
+    async get(orgId, userId) {
+      const [user] = await members(orgId, userId);
+      return user ?? null;
+    },
+    async grantsOf(userId, orgId) {
+      const [membership] = await db
+        .select({ role: memberships.role })
+        .from(memberships)
+        .where(and(eq(memberships.orgId, orgId), eq(memberships.userId, userId)))
+        .limit(1);
+      if (!membership) return null;
+      const roles = await rolesByUser(orgId, [userId]);
+      return { roles: [membership.role as OrganizationRole], projectRoles: roles.get(userId) ?? [] };
+    },
+    async hasOwner() {
+      const [row] = await db
+        .select({ userId: memberships.userId })
+        .from(memberships)
+        .where(eq(memberships.role, "owner"))
+        .limit(1);
+      return row !== undefined;
+    },
+    async identity(userId) {
+      const [row] = await db
+        .select({
+          user: authUsers,
+          hasPasskey: sql<boolean>`exists (select 1 from ${authPasskeys} where ${authPasskeys.userId} = ${authUsers.id})`,
+        })
+        .from(authUsers)
+        .where(eq(authUsers.id, userId))
+        .limit(1);
+      if (!row) return null;
+      return {
+        id: row.user.id,
+        email: row.user.email,
+        name: row.user.name,
+        twoFactorEnabled: row.user.twoFactorEnabled === true,
+        hasPasskey: row.hasPasskey,
+      };
+    },
+  };
+}
+
+function toInvitationRecord(row: InvitationRow): InvitationRecord {
+  return compact({
+    id: row.id,
+    email: row.email,
+    orgId: row.orgId,
+    role: row.role as OrganizationRole,
+    projectRoles:
+      fromJsonb(PROJECT_ROLE_LIST, row.projectRoles, { table: "invitations", column: "project_roles", id: row.id }) ??
+      [],
+    invitedBy: opt(row.invitedBy),
+    expiresAt: row.expiresAt,
+    acceptedAt: opt(row.acceptedAt),
+    createdAt: row.createdAt,
+    tokenHash: row.tokenHash,
+  });
+}
+
+function toInvitation(row: InvitationRow): Invitation {
+  const { tokenHash: _, ...invitation } = toInvitationRecord(row);
+  return invitation;
+}
+
+export function createInvitationRepository(db: Database): InvitationRepository {
+  return {
+    async create(input) {
+      checkProjectRoles(input.projectRoles);
+      const token = generateSecret();
+      const email = input.email.toLowerCase();
+      const row = await db.transaction(async tx => {
+        // Inviting again replaces the pending invitation, expired or not (one per address).
+        await tx
+          .delete(invitations)
+          .where(and(eq(invitations.orgId, input.orgId), eq(invitations.email, email), isNull(invitations.acceptedAt)));
+        const [inserted] = await tx
+          .insert(invitations)
+          .values({
+            id: Bun.randomUUIDv7(),
+            orgId: input.orgId,
+            email,
+            role: input.role,
+            projectRoles: input.projectRoles,
+            tokenHash: hashToken(token),
+            invitedBy: input.invitedBy ?? null,
+            expiresAt: sql`now() + ${`${input.ttlMs} milliseconds`}::interval`,
+          })
+          .returning();
+        return inserted;
+      });
+      if (!row) throw new AcornError("INTERNAL_ERROR", "Invitation insert returned no row");
+      return { token, invitation: toInvitation(row) };
+    },
+
+    async listPending(orgId) {
+      const rows = await db
+        .select()
+        .from(invitations)
+        .where(and(eq(invitations.orgId, orgId), isNull(invitations.acceptedAt)))
+        .orderBy(desc(invitations.createdAt), desc(invitations.id));
+      return rows.map(toInvitation);
+    },
+
+    async findByToken(token) {
+      const [row] = await db
+        .select()
+        .from(invitations)
+        .where(
+          and(
+            eq(invitations.tokenHash, hashToken(token)),
+            isNull(invitations.acceptedAt),
+            gt(invitations.expiresAt, sql`now()`)
+          )
+        )
+        .limit(1);
+      return row ? toInvitationRecord(row) : null;
+    },
+
+    async pendingFor(email) {
+      const [row] = await db
+        .select({ id: invitations.id })
+        .from(invitations)
+        .where(
+          and(
+            eq(invitations.email, email.toLowerCase()),
+            isNull(invitations.acceptedAt),
+            gt(invitations.expiresAt, sql`now()`)
+          )
+        )
+        .limit(1);
+      return row !== undefined;
+    },
+
+    accept(token, userId) {
+      return db.transaction(async tx => {
+        // One conditional update on the database clock: a used or expired token matches nothing.
+        const [row] = await tx
+          .update(invitations)
+          .set({ acceptedAt: sql`now()`, acceptedBy: userId })
+          .where(
+            and(
+              eq(invitations.tokenHash, hashToken(token)),
+              isNull(invitations.acceptedAt),
+              gt(invitations.expiresAt, sql`now()`)
+            )
+          )
+          .returning();
+        if (!row) return null;
+        const invitation = toInvitationRecord(row);
+        // An existing membership keeps its role (roles change through PATCH /users/:userId), except
+        // `member`, which grants nothing: a self-registered member gets the invited role.
+        await tx
+          .insert(memberships)
+          .values({ orgId: row.orgId, userId, role: row.role })
+          .onConflictDoUpdate({
+            target: [memberships.orgId, memberships.userId],
+            set: { role: row.role, updatedAt: sql`now()` },
+            setWhere: eq(memberships.role, "member"),
+          });
+        await grantProjectRoles(tx, userId, row.orgId, invitation.projectRoles);
+        const { tokenHash: _, ...accepted } = invitation;
+        return accepted;
+      });
+    },
+
+    async revoke(orgId, invitationId) {
+      const rows = await db
+        .delete(invitations)
+        .where(and(eq(invitations.id, invitationId), eq(invitations.orgId, orgId), isNull(invitations.acceptedAt)))
+        .returning({ id: invitations.id });
+      return rows.length > 0;
+    },
+  };
+}
+
+// Device codes of `acorn login` live in Better Auth's verification table, under their own prefix:
+// the identifier holds the hash of the device code, the value a JSON document with the hash of
+// the user code and the decision. Nothing in clear is stored.
+
+const DEVICE_PREFIX = "acorn-device:";
+
+const DeviceValueSchema = Type.Object({
+  userCode: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+  clientName: Type.Optional(Type.String({ maxLength: 100 })),
+  decision: Type.Optional(
+    Type.Union([
+      Type.Object({
+        status: Type.Literal("approved"),
+        userId: Type.String({ minLength: 1 }),
+        name: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+        scopes: Type.Array(ApiTokenScopeSchema, { minItems: 1 }),
+        expiresAt: Type.Optional(Type.String()),
+      }),
+      Type.Object({ status: Type.Literal("denied") }),
+    ])
+  ),
+});
+
+function parseDeviceValue(value: string, id: string) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    parsed = undefined;
+  }
+  if (!Value.Check(DeviceValueSchema, parsed))
+    throw new AcornError("INTERNAL_ERROR", `Invalid value in auth_verification row ${id}`);
+  return parsed;
+}
+
+const identifier = (deviceCodeHash: string) => `${DEVICE_PREFIX}${deviceCodeHash}`;
+
+export function createDeviceLoginRepository(db: Database): DeviceLoginRepository {
+  return {
+    async start(input) {
+      await db
+        .delete(authVerifications)
+        .where(
+          and(
+            sql`${authVerifications.identifier} like ${`${DEVICE_PREFIX}%`}`,
+            lt(authVerifications.expiresAt, sql`now()`)
+          )
+        );
+      const value = JSON.stringify(compact({ userCode: input.userCodeHash, clientName: input.clientName }));
+      const [row] = await db
+        .insert(authVerifications)
+        .values({
+          identifier: identifier(input.deviceCodeHash),
+          value,
+          expiresAt: sql`now() + ${`${input.ttlMs} milliseconds`}::interval`,
+        })
+        .returning({ expiresAt: authVerifications.expiresAt });
+      if (!row) throw new AcornError("INTERNAL_ERROR", "Device code insert returned no row");
+      return row;
+    },
+
+    async decide(userCodeHash, decision) {
+      // Pending (no decision yet) and unexpired, on the database clock; jsonb_set keeps the rest.
+      const rows = await db
+        .update(authVerifications)
+        .set({
+          value: sql`jsonb_set(${authVerifications.value}::jsonb, '{decision}', ${JSON.stringify(decision)}::text::jsonb)::text`,
+          updatedAt: sql`now()`,
+        })
+        .where(
+          and(
+            sql`${authVerifications.identifier} like ${`${DEVICE_PREFIX}%`}`,
+            sql`${authVerifications.value}::jsonb ->> 'userCode' = ${userCodeHash}`,
+            sql`${authVerifications.value}::jsonb -> 'decision' is null`,
+            gt(authVerifications.expiresAt, sql`now()`)
+          )
+        )
+        .returning({ id: authVerifications.id });
+      return rows.length > 0;
+    },
+
+    async poll(deviceCodeHash) {
+      const [row] = await db
+        .select({
+          id: authVerifications.id,
+          value: authVerifications.value,
+          expired: sql<boolean>`${authVerifications.expiresAt} <= now()`,
+        })
+        .from(authVerifications)
+        .where(eq(authVerifications.identifier, identifier(deviceCodeHash)))
+        .limit(1);
+      if (!row) return { status: "unknown" };
+      if (row.expired) {
+        await db.delete(authVerifications).where(eq(authVerifications.id, row.id));
+        return { status: "expired" };
+      }
+      if (!parseDeviceValue(row.value, row.id).decision) return { status: "pending" };
+      // The decision is consumed by one poll only: a concurrent poll finds no row.
+      const [consumed] = await db
+        .delete(authVerifications)
+        .where(eq(authVerifications.id, row.id))
+        .returning({ value: authVerifications.value });
+      if (!consumed) return { status: "unknown" };
+      const value = parseDeviceValue(consumed.value, row.id);
+      const decision = value.decision;
+      if (!decision) return { status: "unknown" };
+      if (decision.status === "denied") return { status: "denied" };
+      return compact({ ...decision, name: decision.name ?? value.clientName ?? "acorn login" });
+    },
   };
 }
 
@@ -262,16 +905,17 @@ export interface AuthRepositories {
   users: UserRepository;
   invitations: InvitationRepository;
   apiTokens: ApiTokenRepository;
+  deviceLogins: DeviceLoginRepository;
 }
 
-/** Organizations and API tokens are implemented; lot U implements the others. */
 export function createAuthRepositories(db: Database): AuthRepositories {
   return {
     organizations: createOrganizationRepository(db),
-    memberships: notImplemented<MembershipRepository>("memberships"),
-    projectRoles: notImplemented<ProjectRoleRepository>("projectRoles"),
-    users: notImplemented<UserRepository>("users"),
-    invitations: notImplemented<InvitationRepository>("invitations"),
+    memberships: createMembershipRepository(db),
+    projectRoles: createProjectRoleRepository(db),
+    users: createUserRepository(db),
+    invitations: createInvitationRepository(db),
     apiTokens: createApiTokenRepository(db),
+    deviceLogins: createDeviceLoginRepository(db),
   };
 }

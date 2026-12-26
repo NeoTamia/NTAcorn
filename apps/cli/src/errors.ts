@@ -42,6 +42,11 @@ const HINTS: Record<string, string> = {
     "and that `acorn server list` shows it online.",
   JOIN_TOKEN_INVALID: "Join tokens work once and expire. Get a new one with `acorn server token <server>`.",
   UNAUTHORIZED: "Run `acorn login` or set ACORN_TOKEN.",
+  // M4 (spec M4 3): authentication.
+  UNAUTHENTICATED: "Run `acorn login` or set ACORN_TOKEN.",
+  TOKEN_EXPIRED: "The API token expired. Run `acorn login` again for a new one.",
+  TWO_FACTOR_REQUIRED: "Enable a second factor (TOTP or passkey) in the NTAcorn UI, then try again.",
+  RATE_LIMITED: "Too many attempts. Wait a few minutes before trying again.",
   // M3 (spec M3 3): Git integration and previews.
   GIT_APP_NOT_CONFIGURED: "This instance has no GitHub App yet. Create it with `acorn git app setup`.",
   REPOSITORY_NOT_ACCESSIBLE:
@@ -75,7 +80,7 @@ export function describeError(error: unknown): { message: string; exitCode: numb
     const detail = typeof problem.detail === "string" ? `: ${problem.detail}` : "";
     const property = typeof problem.property === "string" ? ` (at ${problem.property})` : "";
     const known = typeof problem.code === "string" ? HINTS[problem.code] : undefined;
-    const advice = known ?? (error.status === 401 ? HINTS.UNAUTHORIZED : undefined);
+    const advice = known ?? (error.status === 401 ? HINTS.UNAUTHENTICATED : undefined);
     const hint = advice ? `\n${advice}` : "";
     return { message: `${title}${code}${detail}${property}${hint}`, exitCode: 1 };
   }

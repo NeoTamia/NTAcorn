@@ -60,6 +60,7 @@ export const ERROR_CODES = [
   "INVITATION_INVALID",
   "TWO_FACTOR_REQUIRED",
   "TOKEN_EXPIRED",
+  "RATE_LIMITED",
   // M4-E: browser terminal.
   "RESOURCE_NOT_RUNNING",
 ] as const;
@@ -131,6 +132,8 @@ export const ERROR_DETAILS: Readonly<Record<ErrorCode, { title: string; status: 
   TWO_FACTOR_REQUIRED: { title: "Second factor required", status: 401 },
   /** An expired session, API token or device code. */
   TOKEN_EXPIRED: { title: "Token expired", status: 401 },
+  /** Too many attempts on a public authentication route (bootstrap, device flow); `retryAfter` in seconds. */
+  RATE_LIMITED: { title: "Too many requests", status: 429 },
   /** No running container of the resource to open a terminal in. */
   RESOURCE_NOT_RUNNING: { title: "Resource not running", status: 409 },
 };

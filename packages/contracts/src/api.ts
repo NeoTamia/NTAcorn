@@ -97,6 +97,12 @@ export const UpdateInstanceSettingsSchema = Type.Object(
 );
 
 // Projects.
+/** Tags of a project (M4): short labels such as `team-a` or `pci`, for the ABAC condition `project.tags`. */
+export const ProjectTagsSchema = Type.Array(
+  Type.String({ minLength: 1, maxLength: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9._:/-]*$" }),
+  { maxItems: 50, uniqueItems: true }
+);
+
 export const ProjectSchema = Type.Object(
   {
     id: IdSchema,
@@ -108,6 +114,8 @@ export const ProjectSchema = Type.Object(
     source: Type.Optional(GitSourceSchema),
     /** M4-A: the organization of the project, `default` (DEFAULT_ORGANIZATION_ID) in M4. */
     orgId: Type.Optional(IdSchema),
+    /** Labels read by the ABAC condition `project.tags` (spec M4 2). Absent: none. */
+    tags: Type.Optional(ProjectTagsSchema),
     createdAt: DateTimeSchema,
     updatedAt: DateTimeSchema,
   },
@@ -122,6 +130,8 @@ export const UpdateProjectSchema = Type.Object(
     description: Type.Optional(Type.String({ maxLength: 1000 })),
     defaults: Type.Optional(ProjectDefaultsSchema),
     source: Type.Optional(GitSourceSchema),
+    /** Replaces every tag of the project; `[]` removes them. */
+    tags: Type.Optional(ProjectTagsSchema),
   },
   { ...strict, minProperties: 1 }
 );

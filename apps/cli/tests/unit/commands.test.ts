@@ -61,11 +61,11 @@ describe("acorn login", () => {
       await expect(stat(configPath(home))).rejects.toThrow();
     }));
 
-  test("never takes the token from an interactive terminal or the command line", () =>
+  test("never takes the token from the command line", () =>
     withHome(async home => {
       const io = makeIo({ home, fetcher: createFakeApi().fetcher });
-      expect(await run(["login", "--url", URL], io)).toBe(2);
       expect(await run(["login", "--url", URL, "--token", TOKEN], io)).toBe(2);
+      expect(await run(["login", "--url", URL, "--device", "--token-file", "token"], io)).toBe(2);
       expect(io.errors()).not.toContain(TOKEN);
     }));
 
@@ -93,7 +93,7 @@ describe("authentication", () => {
       const api = createFakeApi();
       const io = makeIo({ home, fetcher: api.fetcher, env: { ACORN_URL: URL, ACORN_TOKEN: "bad" } });
       expect(await run(["project", "list"], io)).toBe(1);
-      expect(io.errors()).toContain("Authentication required (UNAUTHORIZED)");
+      expect(io.errors()).toContain("Authentication required (UNAUTHENTICATED)");
       expect(io.errors()).toContain("acorn login");
     }));
 });

@@ -10,7 +10,11 @@ import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { reconcileAtStart } from "./agent/reconcile";
 import { createServerSupervisor, syncLocalServer } from "./agent/supervisor";
+import { createApiTokenAuthenticator, createSessionAuthenticator } from "./auth/authenticators";
+import { createBetterAuth } from "./auth/better-auth";
 import { firstOf } from "./auth/compose";
+import { loadAuthSettings } from "./auth/config";
+import { createSmtpMailer } from "./auth/mailer";
 import { createStaticTokenAuthenticator } from "./auth/static-token";
 import { bootstrap } from "./bootstrap";
 import { createControlPlane, createDeploymentContextPort } from "./control-plane";
@@ -26,8 +30,12 @@ import { createDeploymentWorker, type DeploymentWorker } from "./worker/worker";
 export type { App } from "./app";
 
 const env = await loadApiEnv();
+const authSettings = await loadAuthSettings(process.env, { apiPort: env.port });
 const { client, db } = createDatabase(env.databaseUrl);
 if (!env.adminToken) log("warn", "auth.no_admin_token");
+if (authSettings.adminTokenDisabled) log("info", "auth.admin_token_disabled");
+if (!authSettings.secret) log("warn", "auth.sign_in_disabled");
+if (!authSettings.smtp) log("warn", "auth.no_smtp");
 if (!env.secretKey) log("warn", "secrets.no_instance_key");
 
 try {
@@ -89,6 +97,13 @@ if (!queue) log("warn", "queue.disabled");
 const gitEvents = env.redisUrl ? createRedisGitEventQueue(env.redisUrl) : undefined;
 const manifestStates = env.redisUrl ? createRedisManifestStateStore(env.redisUrl) : createMemoryManifestStateStore();
 
+// M4 (lot U): Better Auth on the auth_ tables, only with its secret; the administrator token works
+// without it (M1 acceptance, bootstrap of an instance).
+const { secret } = authSettings;
+const betterAuth = secret
+  ? createBetterAuth({ db, repositories, settings: { ...authSettings, secret }, log })
+  : undefined;
+
 const controlPlane = createControlPlane({
   repositories,
   store,
@@ -111,13 +126,24 @@ const controlPlane = createControlPlane({
     states: manifestStates,
     webUrl: env.githubWebUrl,
   },
+  auth: {
+    betterAuth,
+    settings: authSettings,
+    mailer: authSettings.smtp ? createSmtpMailer(authSettings.smtp) : undefined,
+  },
 });
 
 const app = createApp({
   corsOrigins: env.corsOrigins,
-  // M4 (spec M4 3): lot U puts the Better Auth session and the personal API tokens before the
-  // static administrator token, which stays a bootstrap means.
-  authenticator: firstOf(createStaticTokenAuthenticator(env.adminToken)),
+  // M4 (spec M4 3): the Better Auth session and the personal API tokens come before the static
+  // administrator token, which stays a bootstrap means and can be turned off (M4-C).
+  authenticator: firstOf(
+    ...(betterAuth
+      ? [createSessionAuthenticator({ auth: betterAuth, repositories, trustedOrigins: authSettings.trustedOrigins })]
+      : []),
+    createApiTokenAuthenticator({ repositories, log }),
+    ...(authSettings.adminTokenDisabled ? [] : [createStaticTokenAuthenticator(env.adminToken)])
+  ),
   controlPlane,
   isDatabaseReady: async () => {
     try {

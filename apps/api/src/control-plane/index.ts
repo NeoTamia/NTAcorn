@@ -48,7 +48,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     git: createGitService(dependencies, find, { engine, previews }),
     previews,
     // M4: users, invitations, API tokens and sign-in (lot U), the authorization and the audit log (lot V).
-    auth: createAuthService(dependencies),
+    auth: createAuthService({ ...dependencies, audit }),
     audit,
     authz,
     // M4-E: the browser terminal (lot X), checked and audited like the routes.

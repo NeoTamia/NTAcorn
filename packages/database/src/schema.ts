@@ -164,6 +164,11 @@ export const projects = pgTable(
       .notNull()
       .default(DEFAULT_ORGANIZATION_ID)
       .references((): AnyPgColumn => organizations.id, { onDelete: "restrict" }),
+    // M4: labels of the ABAC condition `project.tags` (ProjectTagsSchema), empty by default.
+    tags: text("tags")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
