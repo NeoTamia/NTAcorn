@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { createBackupTransferRunner } from "@neotamia/ntacorn-backup/transfer";
 import { createDockerfileBuilder } from "@neotamia/ntacorn-build-dockerfile";
 import { createImageBuilder } from "@neotamia/ntacorn-build-image";
 import type { Builder, RuntimeAdapter } from "@neotamia/ntacorn-contracts";
@@ -97,6 +98,9 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
           ...(credential === undefined ? {} : { resolveToken: async () => credential }),
         }),
       stateDir: env.stateDir,
+      // M5 (lot AD): backups, restores and preview seeds run here, next to the data.
+      transferBackup: createBackupTransferRunner(),
+      serverId,
     }),
     retentionMs: options.operationRetentionMs,
     log,
