@@ -204,6 +204,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - caddy-data:/data
       - caddy-config:/config
+      # Manual TLS certificates (M5-L, lot AE): the agent writes them through the Docker API, mode 0600.
+      - acorn-certificates:/data/acorn/certificates
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 10s
@@ -228,6 +230,8 @@ volumes:
   # Certificates and ACME account of the edge.
   caddy-data:
   caddy-config:
+  # Uploaded manual certificates and their keys, served through `tls <cert> <key>` labels (M5-L).
+  acorn-certificates:
 
 # Files readable by uid 1000 (the images' bun user) only; install.sh creates them in mode 0600.
 secrets:
