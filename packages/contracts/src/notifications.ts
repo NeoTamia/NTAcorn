@@ -73,6 +73,10 @@ export const NotificationChannelSchema = Type.Object(
     name: Name,
     enabled: Type.Boolean(),
     lastSentAt: Type.Optional(DateTimeSchema),
+    /** When a notification last failed for good, its retries spent (the UI shows the channel's last failure). */
+    lastFailedAt: Type.Optional(DateTimeSchema),
+    /** Safe message of that failure: never a credential nor the target's raw answer. */
+    lastError: Type.Optional(Type.String({ maxLength: 500 })),
     createdAt: DateTimeSchema,
     updatedAt: DateTimeSchema,
   },

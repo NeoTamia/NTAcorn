@@ -64,6 +64,12 @@ interface LogFields {
   sizeBytes?: number;
   removed?: number;
   generated?: boolean;
+  /** Notifications (M5, lot AC): the channel id, the NTA-71 event and counts, never a message or a setting. */
+  channelId?: string;
+  notificationEvent?: string;
+  attempt?: number;
+  queued?: number;
+  suppressed?: number;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.

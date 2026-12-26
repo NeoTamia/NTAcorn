@@ -66,7 +66,7 @@ describe("M5 error codes and steps", () => {
   });
 
   test("new timestamps are converted by the API client", () => {
-    for (const key of ["lastRunAt", "nextRunAt", "hour", "lastSentAt"])
+    for (const key of ["lastRunAt", "nextRunAt", "hour", "lastSentAt", "lastFailedAt"])
       expect(API_TIMESTAMP_KEYS as readonly string[]).toContain(key);
   });
 });

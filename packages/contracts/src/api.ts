@@ -70,6 +70,7 @@ export const API_TIMESTAMP_KEYS = [
   "nextRunAt",
   "hour",
   "lastSentAt",
+  "lastFailedAt",
 ] as const;
 
 // Path parameters.

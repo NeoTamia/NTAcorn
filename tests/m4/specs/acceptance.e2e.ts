@@ -508,7 +508,8 @@ test("[5] Live logs, restart and terminal (admin) from the UI", async ({ browser
       .getByRole("alertdialog", { name: "Restart this resource?" })
       .getByRole("button", { name: "Restart" })
       .click();
-    await expect(page.getByRole("status").filter({ hasText: "Restart requested" })).toBeVisible({ timeout: 15_000 });
+    // The API answers once the agent restarted the containers: slower on a CI runner.
+    await expect(page.getByRole("status").filter({ hasText: "Restart requested" })).toBeVisible({ timeout: 90_000 });
   });
   await expect
     .poll(async () => (await productionContainer()).startedAt, { timeout: 120_000 })
