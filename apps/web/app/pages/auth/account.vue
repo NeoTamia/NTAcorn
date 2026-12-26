@@ -17,7 +17,10 @@
   useHead({ title: "Sign-in and security" });
 
   const session = useSession();
+  const route = useRoute();
   onMounted(() => void session.ensure());
+  /** The instance requires a second factor for owners and admins, and this one has none yet. */
+  const required = computed(() => route.query.required === "1" || session.state.value.status === "two-factor-required");
   const user = computed(() => session.current.value?.user);
   const notify = useToasts().notify;
 
@@ -63,8 +66,9 @@
     backupCodes.value = enrolment.value?.backupCodes;
     enrolment.value = undefined;
     confirmCode.value = "";
-    await session.refresh();
+    const state = await session.refresh();
     notify({ tone: "success", title: "Two-factor authentication is on" });
+    if (required.value && state.status === "signed-in") await navigateTo({ query: {} });
   }
 
   async function disable() {
@@ -129,6 +133,7 @@
     passkeyName.value = "";
     await loadPasskeys();
     notify({ tone: "success", title: "Passkey added" });
+    if (required.value && (await session.refresh()).status === "signed-in") await navigateTo({ query: {} });
   }
 
   async function removePasskey(id: string) {
@@ -145,6 +150,11 @@
     <AppPageHeader title="Sign-in and security">
       <span v-if="user">{{ user.email }}</span>
     </AppPageHeader>
+
+    <UiAlert v-if="required" tone="warning" title="Set up a second factor to continue">
+      This instance requires owners and administrators to sign in with a second factor. Set up an authenticator app or
+      add a passkey; the rest of NTAcorn opens once it is done.
+    </UiAlert>
 
     <UiAlert v-if="session.state.value.status === 'signed-in' && !user" tone="info">
       You are signed in with the administrator token: it has no second factor. Sign in with an account to manage these.

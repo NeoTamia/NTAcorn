@@ -70,17 +70,21 @@
   const pending = ref(false);
   const actionFailure = ref<ApiFailure>();
 
+  function forgetToken() {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Nothing stored.
+    }
+  }
+
   async function accept() {
     const { error } = await useApi().api.v1.invitations.accept.post({ token: token.value });
     if (error) {
       actionFailure.value = toApiFailure(error);
       return;
     }
-    try {
-      sessionStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Nothing stored.
-    }
+    forgetToken();
     await session.refresh();
     useToasts().notify({
       tone: "success",
@@ -107,21 +111,30 @@
     }
     pending.value = true;
     actionFailure.value = undefined;
-    const created = await signUpWithEmail({
-      name: name.value.trim(),
-      email: preview.value.email,
-      password: password.value,
-    });
+    // With the invitation header the API accepts the invitation as it creates the account.
+    const created = await signUpWithEmail(
+      { name: name.value.trim(), email: preview.value.email, password: password.value },
+      token.value
+    );
     if (!created.ok) {
-      actionFailure.value = created.failure;
+      actionFailure.value =
+        created.failure.code === "INVITATION_INVALID"
+          ? { ...created.failure, title: "This invitation is no longer valid" }
+          : created.failure;
       pending.value = false;
       return;
     }
     // Better Auth may already have opened a session at sign-up; signing in again is harmless.
     const signedIn = await signInWithEmail({ email: preview.value.email, password: password.value, rememberMe: true });
-    if (!signedIn.ok) actionFailure.value = signedIn.failure;
-    else await accept();
     pending.value = false;
+    if (!signedIn.ok) {
+      actionFailure.value = signedIn.failure;
+      return;
+    }
+    forgetToken();
+    await session.refresh();
+    useToasts().notify({ tone: "success", title: `You joined ${preview.value.organization.name}` });
+    await navigateTo("/");
   }
 </script>
 

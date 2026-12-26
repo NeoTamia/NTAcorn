@@ -6,6 +6,8 @@ type SessionState =
   | { status: "unknown" }
   | { status: "signed-in"; current: CurrentPrincipal }
   | { status: "signed-out" }
+  /** An owner or admin without a second factor while the instance requires one (M4-B). */
+  | { status: "two-factor-required" }
   /** The API answered something else than 401 (unreachable, 501 before lot U): the pages show it. */
   | { status: "unavailable"; failure: ApiFailure };
 
@@ -26,7 +28,12 @@ export function useSession() {
       const { data, error } = await useApi().api.v1.users.me.get();
       if (error) {
         const failure = toApiFailure(error);
-        state.value = failure.status === 401 ? { status: "signed-out" } : { status: "unavailable", failure };
+        state.value =
+          failure.code === "TWO_FACTOR_REQUIRED"
+            ? { status: "two-factor-required" }
+            : failure.status === 401
+              ? { status: "signed-out" }
+              : { status: "unavailable", failure };
       } else {
         state.value = { status: "signed-in", current: data };
       }
@@ -64,4 +71,25 @@ export function useSession() {
   });
 
   return { state: readonly(state), current, displayName, refresh, ensure, signOut };
+}
+
+/** Where a second factor is set up; the only page left to a principal that must enable one. */
+export const SECOND_FACTOR_PATH = "/auth/account";
+
+/**
+ * Sends the visitor where a 401 leads (spec M4 3): TWO_FACTOR_REQUIRED to the second factor setup,
+ * UNAUTHENTICATED (or UNAUTHORIZED, before M4) to the sign-in page, after dropping a stored token.
+ * Returns whether it navigated.
+ */
+export async function followUnauthenticated(failure: ApiFailure | undefined, from: string): Promise<boolean> {
+  if (failure?.status !== 401) return false;
+  if (failure.code === "TWO_FACTOR_REQUIRED") {
+    useState<SessionState>("session").value = { status: "two-factor-required" };
+    await navigateTo({ path: SECOND_FACTOR_PATH, query: { required: "1" } });
+    return true;
+  }
+  useToken().clearToken();
+  useState<SessionState>("session").value = { status: "signed-out" };
+  await navigateTo({ path: "/auth/login", query: { reason: "expired", next: from } });
+  return true;
 }

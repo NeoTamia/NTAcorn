@@ -22,9 +22,18 @@
     rejected: "The API rejected the stored token. Sign in again.",
     oauth: "The provider did not sign you in. Try again, or use another method.",
   };
+  // Better Auth sends a failed OAuth or OIDC sign-in back here with `?error=<code>`.
+  const OAUTH_ERRORS: Record<string, string> = {
+    REGISTRATION_DISABLED:
+      "No account matches this identity, and sign-up is closed. Ask an administrator for an invitation.",
+    state_mismatch: "The sign-in expired or was started in another tab. Try again.",
+    unable_to_get_user_info: "The provider did not share your profile or a verified email address.",
+    INVITATION_INVALID: "The invitation is no longer valid. Ask an administrator for a new one.",
+  };
   const notice = computed(() => {
-    const key = typeof route.query.error === "string" ? "oauth" : route.query.reason;
-    return typeof key === "string" ? NOTICES[key] : undefined;
+    const error = route.query.error;
+    if (typeof error === "string") return OAUTH_ERRORS[error] ?? NOTICES.oauth;
+    return typeof route.query.reason === "string" ? NOTICES[route.query.reason] : undefined;
   });
 
   // GET /auth-config tells which methods this instance offers (501 until lot U).

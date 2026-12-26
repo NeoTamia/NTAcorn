@@ -36,13 +36,16 @@ function apiBase(): string {
   return useRuntimeConfig().public.apiBaseUrl.replace(/\/$/, "");
 }
 
-async function call<T>(path: string, init: { method?: "GET" | "POST"; body?: unknown } = {}): Promise<AuthResult<T>> {
+async function call<T>(
+  path: string,
+  init: { method?: "GET" | "POST"; body?: unknown; headers?: Record<string, string> } = {}
+): Promise<AuthResult<T>> {
   let response: Response;
   try {
     response = await globalThis.fetch(`${apiBase()}/api/v1/auth${path}`, {
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
       credentials: "include",
-      headers: init.body === undefined ? {} : { "content-type": "application/json" },
+      headers: { ...(init.body === undefined ? {} : { "content-type": "application/json" }), ...init.headers },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {
@@ -71,8 +74,14 @@ export type SignInResult = { twoFactorRedirect: true; twoFactorMethods?: string[
 export const signInWithEmail = (input: { email: string; password: string; rememberMe: boolean }) =>
   call<SignInResult>("/sign-in/email", { body: input });
 
-export const signUpWithEmail = (input: { name: string; email: string; password: string }) =>
-  call<unknown>("/sign-up/email", { body: input });
+/** Header of a sign-up from an invitation (lot U): the API then accepts the invitation itself. */
+export const INVITATION_HEADER = "x-acorn-invitation";
+
+export const signUpWithEmail = (input: { name: string; email: string; password: string }, invitationToken?: string) =>
+  call<unknown>("/sign-up/email", {
+    body: input,
+    ...(invitationToken ? { headers: { [INVITATION_HEADER]: invitationToken } } : {}),
+  });
 
 /**
  * OAuth (GitHub, Google, Microsoft) and the generic OIDC provider (NTAuth) share /sign-in/social in

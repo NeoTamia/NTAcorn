@@ -7,11 +7,10 @@ type Outcome<T> = { ok: true; data: T } | { ok: false; failure: ApiFailure };
 
 /**
  * Loads one API resource. Failures come back as an ApiFailure instead of a thrown error, so pages
- * render their own error state. A 401 means the session ended or the stored token is wrong: the
- * token is dropped and the visitor goes back to the sign-in page.
+ * render their own error state. A 401 sends the visitor to the sign-in page, or to the second factor
+ * setup for TWO_FACTOR_REQUIRED (followUnauthenticated).
  */
 export function useApiData<T>(key: MaybeRefOrGetter<string>, request: (api: ApiClient) => ApiResult<T>) {
-  const { clearToken } = useToken();
   const route = useRoute();
 
   const result = useAsyncData<Outcome<T>>(
@@ -35,11 +34,7 @@ export function useApiData<T>(key: MaybeRefOrGetter<string>, request: (api: ApiC
   watch(
     () => result.data.value,
     outcome => {
-      if (outcome && !outcome.ok && outcome.failure.status === 401) {
-        clearToken();
-        useState("session").value = { status: "signed-out" };
-        void navigateTo({ path: "/auth/login", query: { reason: "expired", next: route.fullPath } });
-      }
+      if (outcome && !outcome.ok) void followUnauthenticated(outcome.failure, route.fullPath);
     },
     { immediate: true }
   );
