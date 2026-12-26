@@ -6,8 +6,10 @@
     draftsChanged,
     emptyDraft,
     keepsStoredSecret,
+    liveDeploymentNotice,
     toDrafts,
     toVariableInputs,
+    type LiveDeployment,
     type VariableDraft,
   } from "~/lib/variables";
 
@@ -20,10 +22,15 @@
     environmentId?: string | undefined;
     profile?: VariableProfile | undefined;
     subject: AuthzTarget;
-    /** Revision of a deployment in flight, to say it is not affected. */
+    /** Revision of the resource's deployment in flight, to say it is not affected. */
     liveRevision?: number | undefined;
+    /** The deployments in flight of an environment's resources (NTA-100), for the same purpose. */
+    liveDeployments?: readonly LiveDeployment[] | undefined;
   }>();
-  const emit = defineEmits<{ saved: [] }>();
+  const emit = defineEmits<{ saved: []; editing: [] }>();
+  const live = computed<readonly LiveDeployment[]>(() =>
+    props.liveRevision ? [{ revision: props.liveRevision }] : (props.liveDeployments ?? [])
+  );
 
   const key = computed(() =>
     props.resourceId
@@ -44,7 +51,7 @@
   const drafts = ref<VariableDraft[]>([]);
   const revealed = ref(new Set<number>());
   const tried = ref(false);
-  const savedWhileLive = ref<number>();
+  const savedWhileLive = ref<readonly LiveDeployment[]>([]);
   const problems = computed(() => draftProblems(drafts.value));
   const changed = computed(() => draftsChanged(drafts.value, variables.value));
 
@@ -55,6 +62,7 @@
     tried.value = false;
     save.reset();
     editing.value = true;
+    emit("editing");
   }
 
   function addRow() {
@@ -88,7 +96,7 @@
     const result = await save.run();
     if (!result) return;
     editing.value = false;
-    savedWhileLive.value = props.liveRevision;
+    savedWhileLive.value = live.value;
     await refresh();
     emit("saved");
     useToasts().notify({
@@ -212,10 +220,7 @@
       </ul>
       <UiButton type="button" variant="outline" size="sm" @click="addRow"><Plus /> Add a variable</UiButton>
       <AppProblem v-if="save.failure.value" :failure="save.failure.value" />
-      <UiAlert v-if="liveRevision" tone="info">
-        Revision {{ liveRevision }} is deploying. It keeps the configuration it started with: this change waits for the
-        next deployment.
-      </UiAlert>
+      <UiAlert v-if="live.length > 0" tone="info">{{ liveDeploymentNotice(live, "editing") }}</UiAlert>
       <div class="flex flex-col-reverse gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:justify-end">
         <UiButton type="button" variant="outline" :disabled="save.pending.value" @click="editing = false"
           >Cancel</UiButton
@@ -228,11 +233,10 @@
     </form>
 
     <template v-else>
-      <div v-if="savedWhileLive" class="px-4 pt-4">
-        <UiAlert tone="info" title="Saved as a pending change">
-          Revision {{ savedWhileLive }} keeps deploying with the configuration it started with. Deploy again to apply
-          this change.
-        </UiAlert>
+      <div v-if="savedWhileLive.length > 0" class="px-4 pt-4">
+        <UiAlert tone="info" title="Saved as a pending change">{{
+          liveDeploymentNotice(savedWhileLive, "saved")
+        }}</UiAlert>
       </div>
       <AppEmptyState v-if="variables.length === 0" :icon="Variable" title="No variables at this level">
         <template v-if="resourceId"

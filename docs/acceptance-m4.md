@@ -191,12 +191,13 @@ Left open, to turn into tickets:
    posted to GitHub Enterprise Server, nor to the fake GitHub. No variable adds an origin; criterion
    3 runs that step with `bypassCSP` and records the refusal in its evidence. The policy could
    follow the GitHub web URL the API is configured with.
+   **Resolved (NTA-98)**: it follows `ACORN_GITHUB_WEB_URL` (deviation 200 of the developer guide).
 6. **`install.sh` takes no sign-in provider secret nor SMTP password** (NTA-95, known): the overlay
    gives the OIDC and GitHub sign-in values directly.
 7. **The environment page saves a variable during a deployment without saying it is pending**: only
    the resource page knows the live revision ("Saved as a pending change"); the environment page
    shows the "changes pending" badge of the resource afterwards. Criterion 7 therefore changes a
-   resource variable.
+   resource variable. **Resolved (NTA-100)**: the environment page names the deployments in flight.
 8. **Platform URLs leave out the edge port**: the GitHub deployment statuses name
    `https://api-production-shop.apps.acorn.m4.localhost/` while this edge listens on 18681. Only an
    edge on another port than 443 is concerned.

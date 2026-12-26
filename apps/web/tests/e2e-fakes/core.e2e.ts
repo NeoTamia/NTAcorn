@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { ids } from "../fixtures/api";
+import { shot } from "./ops-helpers";
 import { E2E_PASSWORD } from "./token";
 import { apiBaseURL, resetApi, signInAs } from "./session";
 
@@ -148,6 +149,41 @@ test("a variable changed during a deployment stays pending, then logs and restar
   await history.getByRole("link", { name: /rev 4/ }).click();
   await page.getByRole("radio", { name: "Runtime" }).click();
   await expect(page.getByRole("log", { name: "Deployment logs" })).toContainText("Received SIGTERM, restarting");
+});
+
+test("an environment variable changed during a deployment says it is pending (NTA-100)", async ({
+  page,
+  request,
+}, testInfo) => {
+  // Web starts revision 4, which stays in flight.
+  await request.post(`${apiBaseURL}/api/v1/auth/sign-in/email`, {
+    data: { email: "owner@example.com", password: E2E_PASSWORD },
+  });
+  await request.post(`${apiBaseURL}/api/v1/resources/${ids.web}/deployments`, { data: { trigger: "manual" } });
+  const frozen = await revision(request, 4);
+
+  await signInAs(page, "owner@example.com");
+  await page.goto(`/environments/${ids.production}`);
+  await expect(page.getByRole("heading", { name: "Production", level: 1 })).toBeVisible();
+  const variables = page.getByRole("list", { name: "Variables" });
+  await expect(variables).toContainText("REGION");
+  await page.getByRole("button", { name: "Edit variables" }).click();
+  await page.getByLabel("Value of REGION").fill("eu-central");
+  await expect(page.getByText("Web is deploying revision 4. It keeps the configuration it started with")).toBeVisible();
+  await shot(page, testInfo, "environment-variables-deploying");
+  await page.getByRole("button", { name: "Save variables" }).click();
+  await expect(page.getByText("Saved as a pending change")).toBeVisible();
+  await expect(page.getByText("Web keeps deploying revision 4 with the configuration it started with")).toBeVisible();
+  await expect(variables).toContainText("eu-central");
+  await shot(page, testInfo, "environment-variables-pending");
+  expect((await revision(request, 4)).specHash).toBe(frozen.specHash);
+
+  // Once nothing deploys, editing says nothing about deployments.
+  await request.post(`${apiBaseURL}/__e2e/deployments/${frozen.id}/finish`);
+  await page.reload();
+  await page.getByRole("button", { name: "Edit variables" }).click();
+  await expect(page.getByLabel("Value of REGION")).toHaveValue("eu-central");
+  await expect(page.getByText(/is deploying/)).toHaveCount(0);
 });
 
 test("a viewer sees the same screens without any action", async ({ page, request }) => {

@@ -1253,3 +1253,8 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      break every page (the API refuses to start with it). `compose.production.yaml` still passes
      neither GitHub URL to the API, and the M4 acceptance keeps its `bypassCSP` step: its overlay gives
      the API the fake GitHub but not the web.
+201. **The environment page reads the deployments of each of its resources** to name those in flight
+     (NTA-100): the API has no deployment listing per environment, and a resource's `deploying`
+     status misses a queued deployment. It reads them again when the variables editor opens and
+     follows them while one runs; the `preview` profile says nothing, since previews copy the
+     variables when they deploy. Resolves item 7 of the M4 acceptance's open points.
