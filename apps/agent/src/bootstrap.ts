@@ -21,6 +21,7 @@ import { createNodeHealthProbe } from "./health";
 import { errorFields, log as defaultLog, type Logger } from "./logger";
 import { createOperationManager } from "./operations";
 import { createOperationRunner } from "./operations/runner";
+import { createAgentLogs, type AgentLogsSettings } from "./logs";
 import { createAgentService } from "./service";
 import { createDockerTerminals, createTerminalSessions } from "./terminal";
 
@@ -51,6 +52,8 @@ export interface StartAgentOptions {
   runtime?: ((input: { instanceId: string; serverId: string }) => RuntimeAdapter) | undefined;
   /** Terminal sessions close after this long without input (M4-E). Default 15 min. */
   terminalIdleTimeoutMs?: number | undefined;
+  /** M5 file logs, forwarders and edge statistics (lot AB). Default: retention defaults, no forwarder. */
+  logs?: AgentLogsSettings | undefined;
 }
 
 export async function startAgent(env: AgentEnv, options: StartAgentOptions = {}): Promise<RunningAgent> {
@@ -73,16 +76,25 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
   const { serverId, instanceId } = identity.state;
 
   const edge = createCaddyEdge({ containerName: env.edgeContainer });
-  const runtime =
-    options.runtime?.({ instanceId, serverId }) ??
-    createDockerRuntime({
-      socketPath: env.dockerSocket,
-      edge,
-      emitter: createComposeEmitter(),
-      instanceId,
-      serverId,
-      stateDir: env.stateDir,
-    });
+  // M5-E (lot AB): what the runtime applies is captured into the node's file logs.
+  const logs = createAgentLogs({
+    stateDir: env.stateDir,
+    runtime:
+      options.runtime?.({ instanceId, serverId }) ??
+      createDockerRuntime({
+        socketPath: env.dockerSocket,
+        edge,
+        emitter: createComposeEmitter(),
+        instanceId,
+        serverId,
+        stateDir: env.stateDir,
+      }),
+    settings: options.logs,
+    edgeContainer: env.edgeContainer,
+    dockerSocket: env.dockerSocket,
+    log,
+  });
+  const { runtime } = logs;
   const builders = new Map<string, Builder>([
     ["image", createImageBuilder()],
     ["dockerfile", createDockerfileBuilder({ stateDir: env.stateDir })],
@@ -97,6 +109,7 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
           ...(credential === undefined ? {} : { resolveToken: async () => credential }),
         }),
       stateDir: env.stateDir,
+      buildLog: request => logs.buildSink(request),
     }),
     retentionMs: options.operationRetentionMs,
     log,
@@ -132,6 +145,7 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
     renewal,
     nodeHealth: createNodeHealthProbe({ socketPath: env.dockerSocket, edgeContainer: env.edgeContainer }),
     certificateExpiresAt: () => inspectCertificate(identity.certificatePem).notAfter.toISOString(),
+    logs,
   });
   // M4-E: interactive `docker exec` in the containers of this server.
   const terminals = createTerminalSessions({
@@ -178,6 +192,7 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
       operations.close();
       await terminals.closeAll();
       await listening.stop();
+      await logs.close();
       log("info", "agent.stopped", { serverId });
     },
   };

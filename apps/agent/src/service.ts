@@ -19,6 +19,7 @@ import {
   type StartOperationResult,
 } from "@neotamia/ntacorn-contracts";
 import type { CertificateProber } from "@neotamia/ntacorn-edge-caddy";
+import type { NodeLogs } from "@neotamia/ntacorn-logs";
 import type { CertificateRenewal } from "./certificates";
 import type { NodeHealthProbe } from "./health";
 import type { OperationManager } from "./operations";
@@ -66,6 +67,8 @@ export interface AgentServiceDependencies {
   nodeHealth: NodeHealthProbe;
   /** notAfter of the certificate in use, which changes on renewal. */
   certificateExpiresAt(): string;
+  /** File logs and edge statistics of the node (lot AB, logs/). */
+  logs?: Pick<NodeLogs, "deploymentLogs" | "edgeStats"> | undefined;
 }
 
 /** The resource reference of a request body, without the fields of other payloads. */
@@ -146,5 +149,16 @@ export function createAgentService(dependencies: AgentServiceDependencies): Agen
     probeCertificates: hosts => dependencies.prober.probe(hosts),
     createCsr: () => dependencies.renewal.createCsr(),
     installCertificate: certificatePem => dependencies.renewal.install(certificatePem),
+    ...(dependencies.logs ? logMethods(dependencies.logs) : {}),
+  };
+}
+
+/** The M5 methods of lot AB (M5-E, M5-G). */
+function logMethods(
+  logs: Pick<NodeLogs, "deploymentLogs" | "edgeStats">
+): Pick<AgentService, "deploymentLogs" | "edgeStats"> {
+  return {
+    deploymentLogs: (deploymentId, query) => logs.deploymentLogs(deploymentId, query),
+    edgeStats: since => logs.edgeStats(since),
   };
 }
