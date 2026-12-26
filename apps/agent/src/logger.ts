@@ -23,6 +23,8 @@ export interface LogFields {
   errorCode?: string;
   notAfter?: string;
   fingerprint?: string;
+  /** A manual certificate of the edge (M5-L). */
+  certificateId?: string;
 }
 
 export type Logger = (level: "info" | "warn" | "error", event: string, fields?: LogFields) => void;

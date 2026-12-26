@@ -459,7 +459,8 @@ one line each. Lot AF (M5 acceptance) starts once AA to AE are merged.
   (five fields or a macro, UTC), `backup_runs` allows one queued or running run per policy.
 - **Manual certificates (M5-L).** `DomainAttachment.manualCertificateRef` is
   `manualCertificateRef(certificateId)`; the agent writes `manualCertificatePaths(id)` in the edge's
-  volume (`MANUAL_CERTIFICATE_DIR`).
+  volume (`MANUAL_CERTIFICATE_DIR`). Lot AE: `Domain.manualCertificateId`, the label
+  `caddy.tls=<cert> <key>`, and the daily expiry job (`apps/api/src/certificates/expiry.ts`).
 - **Timestamps.** `lastRunAt`, `nextRunAt`, `hour` and `lastSentAt` join `API_TIMESTAMP_KEYS`.
 
 ## Deviations from the spec (Écarts avec la spec)
@@ -1019,9 +1020,62 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      and fake Pushover 18731 (`TEST_APPRISE_PORT`, `TEST_PUSHOVER_PORT`); the M1 acceptance ran with
      `ntacorn-lotac-poc` and `ntacorn-lotac-edge` (55611, 56531, API 18732, edge 18733 and 18734).
 
+### Found during lot AE (TLS)
+
+166. **Certificates reach acorn-caddy through the Docker Engine API**, not through a mount of their
+     volume in the agent: `PUT /containers/<edge>/archive` writes `<id>.crt.new` and `<id>.key.new`
+     (mode 0600, root), then a script run with `exec` swaps them in. The LocalAgent runs in the API
+     container or on a development host, so a shared mount would differ per setup; the agent already
+     holds the socket. The volume `acorn-certificates` is mounted on `MANUAL_CERTIFICATE_DIR` in
+     `compose.production.yaml` and `deploy/edge/compose.yaml` only. `deploy/agent/compose.yaml` (not
+     AE's) keeps the files in its `caddy_data` volume at the same path, which works as is; the same
+     two lines can be added there.
+167. **Hot replacement forces a Caddy reload.** Caddy reads `tls <cert> <key>` files when its
+     configuration loads, and caddy-docker-proxy pushes a configuration only when labels change. When
+     a container label already serves the certificate, the swap script posts the running
+     configuration back to Caddy's admin API inside the container (`POST /load`, `Cache-Control:
+must-revalidate`); a refused pair puts the previous files back and answers `CERTIFICATE_INVALID`.
+     Known limit: a configuration caddy-docker-proxy pushes in the milliseconds between that read and
+     that post is overwritten until the next label change.
+168. **A replacement keeps the certificate's id**, hence its files and the labels already deployed:
+     no deployment. The first upload of a domain needs one (the labels live on the application's
+     container). `toAttachment` adds `manualCertificateRef` as soon as a certificate is uploaded,
+     whatever the strategy, so the resource shows pending changes.
+169. **Removal**: `CONFIG_CONFLICT` while the domain's effective strategy is `manual`, and the agent
+     refuses while any container label names the files, because Caddy would refuse every later
+     configuration of the edge. The files reach the edge before the domain references them, for the
+     same reason. Detaching a domain deletes its certificate row (cascade) and leaves the files on the
+     edge, unreferenced.
+170. **Contract additions**: `Domain.manualCertificateId`, and both files in mode 0600 (the comment of
+     `manualCertificatePaths` said 0400 for the key). The repository's `save` takes the id of a new
+     certificate, and `certificateAlerts` joins `ProductionRepositories`.
+171. **Sent alerts in `certificate_expiry_alerts`** (migration `20261226173036`, after AC's
+     `notification_failures`), keyed by domain, `notAfter` and threshold: the job claims a threshold,
+     then emits `certificate.expiring`, which lot AC's subscriber turns into notifications (a warning,
+     a failure from J-7). The job never calls a notifier. Two passes at once (two API replicas) alert
+     once. A pass that dies between its claim and its emit loses that alert.
+172. **Thresholds**: days left rounded up; an expiry alerts under the smallest threshold not below
+     them (20 days: J-30), once per pass, so a skipped threshold never alerts late; an expired
+     certificate not yet alerted gets J-1 with `daysLeft: 0`. `auto_*` domains use the probes of
+     NTA-84 (status `valid` or `expired`) and skip Caddy's internal CA (12-hour leaves Caddy renews).
+     Caddy renews an ACME certificate when about a third of its lifetime is left, around 30 days for
+     a 90-day one and earlier for shorter ones: a J-30 alert of an `auto_*` domain can precede a
+     routine renewal, as the spec asks.
+173. **Validation** (`@neotamia/ntacorn-edge-caddy/certificates`): the chain comes from `chainPem` or
+     after the leaf in `certificatePem`; each certificate must have issued the previous one and be
+     unexpired; no trust store, so a private CA is allowed; an encrypted key is refused; only DNS
+     subjectAltNames count (no CN); the key is stored in PKCS#8. The agent checks the pair again
+     (without the host) before writing it. Agent refusals come back as `AGENT_REJECTED`; the service
+     answers their own code for `CERTIFICATE_INVALID`, `CONFIG_CONFLICT`, `EDGE_UNAVAILABLE` and
+     `NOT_IMPLEMENTED`.
+174. **Ports of AE**: Compose project `ntacorn-lotae`, PostgreSQL 55630, Redis 56550. The edge
+     integration test takes `TEST_EDGE_CONTAINER`, `TEST_EDGE_HTTP_PORT` and `TEST_EDGE_HTTPS_PORT`
+     (AE ran `acorn-caddy-lotae` on 18750 and 18751); the agent's certificate test picks free ports.
+     NTA-86 (real ACME) was not run: no public host was provided.
+
 ### Found during lot AD (backups and seed)
 
-166. **Backups run on the node, through the agent.** The contracts gain a `backup` operation kind,
+175. **Backups run on the node, through the agent.** The contracts gain a `backup` operation kind,
      `BackupTransfer` (`from` and `to`, each a source subject or a destination object, and an
      optional `encryptionKey`) and the optional `AgentClient.transferBackup`: a backup is a source to
      an object, a restore an object to a source, a `prod-snapshot` seed a source to a source, so
@@ -1029,22 +1083,22 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      `@neotamia/ntacorn-backup/transfer` in process, acorn-agent in its operation runner. Destination
      credentials, database passwords and the backup key travel in the operation body, in memory,
      never journaled; the subjects carry the agent's server label like a deploy (I25).
-167. **The postgres sidecar is the database's own image** (same major, pinned, already on the node)
+176. **The postgres sidecar is the database's own image** (same major, pinned, already on the node)
      rather than a separate `postgres:<major>` tag; `SidecarOptions.images.postgres` overrides it. It
      joins the resource's network and reaches `<slug>.<environment>`, the password in its environment
      (`--env PGPASSWORD`, read from the Docker CLI's own), never an argument. The restore is
      `pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error`: what the dump
      holds is replaced in one transaction, other objects stay.
-168. **A volume restore replaces the content** of its target volume. `RestoreBackup.volume` names
+177. **A volume restore replaces the content** of its target volume. `RestoreBackup.volume` names
      another key of the resource: the volume `acorn-v-<resource>-<key>` is created with the
      resource's labels and `retain`, so it goes with the resource (delete-all). The running
      containers are not stopped: stop the resource before restoring into its live volume. A backup
      refuses a missing volume (`docker run -v` would create an empty one).
-169. **Postgres images are pinned by digest** (`POSTGRES_IMAGES`: 16.16, 17.12, 18.7, multi-arch
+178. **Postgres images are pinned by digest** (`POSTGRES_IMAGES`: 16.16, 17.12, 18.7, multi-arch
      indexes), which replaces the unpinned `postgres:<version>` of deviation 148. A version naming a
      major or its pinned release runs the pinned image; any other release (`17.2`) runs its tag.
      `deployments.ts` gives a database the image source ref, the trigger engine too.
-170. **Database credentials** are secret resource variables generated when a postgres database is
+179. **Database credentials** are secret resource variables generated when a postgres database is
      created (a `resource.created` subscriber): `POSTGRES_PASSWORD` (24 random bytes) and
      `DATABASE_URL` (`postgres://postgres:<password>@<slug>.<environment>:5432/postgres`). A preview
      copy keeps the password and gets the URL of its own host. They reach the container through the
@@ -1054,49 +1108,48 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      database injects `<PREFIX>_URL`, and `DATABASE_URL` when it is the only database bound and the
      resource does not define it. Changing `POSTGRES_PASSWORD` after the first start does not change
      the cluster's password.
-171. **Retention keeps what every bound allows**: the `count` most recent succeeded runs and those
+180. **Retention keeps what every bound allows**: the `count` most recent succeeded runs and those
      younger than `maxAge`, the most recent success always; failed runs stay as history. A local
      destination is a folder of the node: the control plane deletes its objects only for resources
      of the local server and otherwise logs `backup.retention_skipped` and keeps the runs.
-172. **The scheduler** is a loop of the API process (`ACORN_BACKUP_SCHEDULER_MS`, 30 s), not a Redis
+181. **The scheduler** is a loop of the API process (`ACORN_BACKUP_SCHEDULER_MS`, 30 s), not a Redis
      queue: it takes due policies and claims each occurrence by compare-and-set on `nextRunAt`
      (`backupPolicies.scheduled(..., previous)`), so several API processes never run it twice, and a
      policy has one run in flight (partial unique index). Runs left queued or running by a stopped
      control plane fail as `INTERRUPTED` at start. `nextRunAt` is set on creation and when the
      schedule or `enabled` changes, cleared when disabled.
-173. **The backup before a production deployment** (`preDeploy`) runs for the environment `production`
+182. **The backup before a production deployment** (`preDeploy`) runs for the environment `production`
      only, in a hook around the pipeline agents' `deploy` (`agentsWithBackups` of `bootstrap.ts`), so
      the core is unchanged. A first deployment has nothing to back up. A failed backup fails the
      deployment with `BACKUP_FAILED` before the runtime changes.
-174. **Preview seeds**: a preview copies, besides the repository-linked resources, the template's
+183. **Preview seeds**: a preview copies, besides the repository-linked resources, the template's
      databases they bind to and the seed policy's database (bindings remapped, credentials copied),
      and the trigger engine queues those databases before the applications. The `seed` step of an
      application waits up to 10 minutes for the preview's database to run, then seeds once per
-     preview: the new table `preview_seeds` (migration `20261226173034_preview_seeds`, after
-     `20261226170255_notification_failures`) holds the claim, taken again after a failure or 30
+     preview: the new table `preview_seeds` (migration `20261226175639_preview_seeds`, after `20261226173036_certificate_expiry_alerts`) holds the claim, taken again after a failure or 30
      minutes. `prod-snapshot` needs the template database on the preview's server (M3-F keeps it
      there); `s3` restores the run `runId`, else the latest succeeded run of `policyId`. A seed
      policy creates the preview policy row with its defaults when the project has none.
-175. **Encryption**: AES-256-GCM in 64 KiB records (header `ACBK` v1 and a random 7-byte nonce
+184. **Encryption**: AES-256-GCM in 64 KiB records (header `ACBK` v1 and a random 7-byte nonce
      prefix, a flag on the last record, the header as associated data), so a stream is encrypted on
      the node and checked chunk by chunk; a flipped, cut or extended stream fails `RESTORE_FAILED`.
      `ACORN_BACKUP_KEY_FILE` is a file only and is refused when equal to the instance key.
-176. **API**: destinations belong to the principal's organization (`orgId`, else the default one) and
+185. **API**: destinations belong to the principal's organization (`orgId`, else the default one) and
      a policy only uses one of its resource's organization; `runNow` answers the queued run, the run
      going on in the background; a restore answers 202 and emits `restore.succeeded` or
      `restore.failed`, `backup.failed` carries `{ projectId, environmentId, resourceId, policyId,
 runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`,
      `backupRuns.failInterrupted`, `previewSeeds`.
-177. **CLI and web**: `acorn backup run <resource> [--policy] [--wait]`, `acorn backup list <resource>
+186. **CLI and web**: `acorn backup run <resource> [--policy] [--wait]`, `acorn backup list <resource>
 [--policy]`, `acorn backup restore <run> [--into <resource>] [--volume <key>]`; policies and
      destinations through the web UI or the API. Web: `/settings/backups` (destinations) and the
      Backups tab of a resource (policies, run now, history with size, duration and error, restore).
      The seed policy has no page yet (API only).
-178. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,context,types,index}.ts`,
+187. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,context,types,index}.ts`,
      `apps/api/src/{env,index,logger}.ts`, `apps/api/src/agent/local.ts`, `apps/agent/src/{bootstrap.ts,operations/*}`,
      `packages/agent-client/src/remote.ts`, `packages/core/src/secrets.ts`, the API test harness, the
      tests that expected databases to be refused or the backup routes to answer 501, `.env.example`
      and the web navigation (settings section and palette).
-179. **Ports of AD**: Compose project `ntacorn-lotad`, PostgreSQL 55620, Redis 56540, the S3 test
+188. **Ports of AD**: Compose project `ntacorn-lotad`, PostgreSQL 55620, Redis 56540, the S3 test
      server on 18740 (`TEST_MINIO_PORT`); the M1 acceptance ran with `ntacorn-lotad-poc` and
      `ntacorn-lotad-edge` (55621, 56541, API 18742, edge 18743 and 18744).

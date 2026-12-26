@@ -33,6 +33,9 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - caddy_data:/data
       - caddy_config:/config
+      # Manual TLS certificates (M5-L): the agent writes them through the Docker API (mode 0600), so
+      # neither the agent nor the API mounts this volume.
+      - acorn_certificates:/data/acorn/certificates
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 10s
@@ -47,3 +50,4 @@ networks:
 volumes:
   caddy_data:
   caddy_config:
+  acorn_certificates:

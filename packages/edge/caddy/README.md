@@ -27,11 +27,12 @@ edge.containerLabels(); // labels of acorn-caddy itself: the wildcard sites
 | `auto_http01`    | `caddy=<host>`, `caddy.reverse_proxy={{upstreams <port>}}`. On `*.localhost` Caddy issues from its internal CA (M1). |
 | `auto_dns01`     | the same, plus `caddy.tls.dns=cloudflare {env.CLOUDFLARE_API_TOKEN}`                                                 |
 | `wildcard_dns01` | `caddy=*.<zone>`, `caddy.@acorn-<hash>.host=<hosts>`, `caddy.handle=@acorn-<hash>`, `caddy.handle.reverse_proxy=...` |
-| `manual`         | refused with `UNSUPPORTED` until M5                                                                                  |
+| `manual`         | `caddy=<host>`, `caddy.reverse_proxy=...`, `caddy.tls=<dir>/<id>.crt <dir>/<id>.key` (M5-L, see below)               |
 | `off`            | `caddy=http://<host>`, `caddy.reverse_proxy=...`                                                                     |
 | `platform_only`  | like `off`; with `redirectTo`, a redirect to that host                                                               |
 
-- Hosts of one strategy without redirect share a site: `caddy=a.com, b.com`. As soon as a route
+- Hosts of one strategy without redirect share a site: `caddy=a.com, b.com`; `manual` hosts share
+  one only when they use the same certificate. As soon as a route
   has more than one site, every site is indexed (`caddy_0`, `caddy_1`) in the order of its domains.
 - A redirect is its own site: `caddy_N=<host>`, `caddy_N.redir=https://<target>{uri} permanent`
   (`302` when `redirectPermanent` is false). The scheme follows the target's strategy.
@@ -85,6 +86,30 @@ Matcher names derive from a host, unique on the edge. The alternative, `auto_htt
 is not retained: it is a global option, so it would change how every site of the edge gets its
 certificate.
 
+## Manual certificates (M5-L, `./certificates`)
+
+`@neotamia/ntacorn-edge-caddy/certificates` holds what the API and the agent share; the main entry
+stays a pure label generator.
+
+- `validateManualCertificate({ certificatePem, chainPem, keyPem }, { host, now })` checks with
+  `node:crypto` only: the PEMs parse (an encrypted key is refused), the key matches the leaf
+  (`checkPrivateKey`), the leaf and the chain are valid now, each chain certificate issued the one
+  before it, and a DNS subjectAltName covers the host (a wildcard covers exactly one label). It
+  returns the metadata the API stores, the leaf followed by its chain and the key in PKCS#8, or a
+  reason that never repeats a PEM.
+- `createManualCertificateInstaller({ socketPath, edgeContainer })` writes `<id>.crt` and `<id>.key`
+  (mode 0600, root) in `MANUAL_CERTIFICATE_DIR` of the edge container through the Docker Engine API
+  (`PUT /containers/:id/archive`, then a swap script run with `exec`): neither the agent nor the API
+  mounts the certificate volume. The route's label is `caddy.tls=<dir>/<id>.crt <dir>/<id>.key`.
+- **Replacement without restarting Caddy.** Caddy reads those files when its configuration loads, and
+  caddy-docker-proxy only pushes a configuration whose labels changed. When a container label
+  already serves the certificate, the installer forces a reload of the running configuration through
+  the admin API inside the container (`POST /load` with `Cache-Control: must-revalidate`). If Caddy
+  refuses it, the previous files come back and `CERTIFICATE_INVALID` is raised: a label naming
+  files Caddy cannot load would make it refuse every later configuration of the edge.
+- **Removal** answers `CONFIG_CONFLICT` while a container label still names the files, for the same
+  reason: change the domain's strategy and redeploy first.
+
 ## Certificate probes (NTA-84, M2-G)
 
 `createCertificateProber({ host, port, timeoutMs, concurrency })` opens one TLS handshake per
@@ -121,9 +146,13 @@ expired certificate stays `active` with its `notAfter`; `certificateStatusOf` st
 
 ## Tests
 
-`bun run test:unit` covers every strategy, site grouping, redirects, basic auth, user labels and
+`bun run test:unit` covers the validation of manual certificates (on a test CA made with openssl),
+every strategy, site grouping, redirects, basic auth, user labels and
 `caddy_ingress_network`. `bun run test:integration` builds the image (or uses
 `ACORN_CADDY_TEST_IMAGE`), starts a test `acorn-caddy` on random loopback ports and whoami
 containers, then removes everything carrying its random instance label. It is skipped without
 Docker or curl. Like the real edge, the test Caddy reads the labels of every container of the
-daemon; its hosts are unique to the run.
+daemon; its hosts are unique to the run. `manual-certificates.test.ts` serves a certificate of an
+openssl test CA (`curl --resolve` with that CA only), replaces it without restarting Caddy, checks
+that a pair Caddy refuses leaves the previous one served, then removes it.
+`TEST_EDGE_CONTAINER`, `TEST_EDGE_HTTP_PORT` and `TEST_EDGE_HTTPS_PORT` fix its name and ports.

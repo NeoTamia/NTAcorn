@@ -152,6 +152,19 @@ export function createRemoteAgentFactory(options: RemoteAgentFactoryOptions): Re
       ...deferredAgent(remote),
       createCertificateCsr: async () => (await remote()).createCertificateCsr(),
       installCertificate: async certificatePem => (await remote()).installCertificate(certificatePem),
+      // M5-L (lot AE): manual certificates of the node's edge.
+      installManualCertificate: async (certificateId, body) => {
+        const agent = await remote();
+        if (!agent.installManualCertificate)
+          throw new AcornError("NOT_IMPLEMENTED", "This agent has no manual certificates");
+        return agent.installManualCertificate(certificateId, body);
+      },
+      removeManualCertificate: async certificateId => {
+        const agent = await remote();
+        if (!agent.removeManualCertificate)
+          throw new AcornError("NOT_IMPLEMENTED", "This agent has no manual certificates");
+        return agent.removeManualCertificate(certificateId);
+      },
       close() {
         closed = true;
         fetch?.close();
