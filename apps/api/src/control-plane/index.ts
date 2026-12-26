@@ -6,6 +6,7 @@ import { createStatusReporting } from "../git/reporting";
 import { createCatalogService } from "./catalog";
 import { createDeletionService } from "./deletion";
 import { createDeploymentService } from "./deployments";
+import { createTerminalService } from "../terminal/service";
 import { createGitService } from "./git";
 import { createPreviewService } from "./previews";
 import { createServerService } from "./servers";
@@ -21,6 +22,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
   const tasks = createBackgroundTasks(dependencies.log);
   const deployments = createDeploymentService(dependencies, find);
   const audit = createAuditService(dependencies);
+  const authz = createAuthzService(dependencies);
   const deletion = createDeletionService(dependencies, find, tasks);
   // The GitHub Deployments API follows the bus (NTA-19); its errors never reach a deployment.
   const reporter = dependencies.git?.reporter;
@@ -48,7 +50,12 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     // M4: users, invitations, API tokens and sign-in (lot U), the authorization and the audit log (lot V).
     auth: createAuthService({ ...dependencies, audit }),
     audit,
-    authz: createAuthzService(dependencies),
+    authz,
+    // M4-E: the browser terminal (lot X), checked and audited like the routes.
+    terminal: createTerminalService(
+      { ...dependencies, terminal: { authorizer: authz.authorizer, audit, ...dependencies.terminal } },
+      find
+    ),
     /** Resolves once the background deletions and the GitHub reports are done (tests, shutdown). */
     async idle() {
       await tasks.idle();

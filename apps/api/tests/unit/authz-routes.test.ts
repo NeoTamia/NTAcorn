@@ -178,6 +178,8 @@ describe("every API v1 route is guarded", () => {
         ["POST /api/v1/tokens/device", "public"],
         ["POST /api/v1/tokens/device/token", "public"],
         ["POST /api/v1/webhooks/github", "public"],
+        // M4-E (lot X): the session token of its first frame authenticates the terminal's socket.
+        ["WS /api/v1/terminal", "public"],
         ["GET /api/v1/users/me", "signed-in"],
         ["POST /api/v1/config/validate", "signed-in"],
         ["POST /api/v1/invitations/accept", "signed-in"],

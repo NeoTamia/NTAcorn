@@ -31,6 +31,7 @@ import {
 import type { Static, TSchema } from "typebox";
 import { invalidAnswer, isUnreachable, operationError, problemError, transportError } from "./errors";
 import { readSse, type SseItem } from "./sse";
+import { openRemoteTerminal } from "./terminal";
 import { createAgentTreaty } from "./treaty";
 
 // RemoteAgent (NTA-13, spec M2 4.2, M2-H): the AgentClient of a remote server. Short commands are
@@ -409,6 +410,10 @@ export function createRemoteAgent(options: RemoteAgentOptions): RemoteAgent {
 
     logs(ref, logOptions) {
       return streamLogs(stamp(ref), logOptions);
+    },
+
+    openTerminal(ref, terminalOptions) {
+      return openRemoteTerminal({ endpoint, fetch: fetcher, requestTimeoutMs }, stamp(ref), terminalOptions);
     },
   };
 

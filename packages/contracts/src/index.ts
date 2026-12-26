@@ -20,3 +20,4 @@ export * from "./paas";
 export * from "./ports";
 export * from "./resources";
 export * from "./servers";
+export * from "./terminal";

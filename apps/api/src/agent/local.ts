@@ -6,6 +6,9 @@ import {
   type Builder,
   type CertificateProbeResult,
   type RuntimeAdapter,
+  type RuntimeResourceRef,
+  type TerminalChannel,
+  type TerminalOpenOptions,
 } from "@neotamia/ntacorn-contracts";
 import type { Registry } from "@neotamia/ntacorn-core";
 
@@ -17,6 +20,8 @@ export interface LocalAgentOptions {
   builders?: Registry<Builder> | undefined;
   /** Probe of the local acorn-caddy (bootstrap: lot K's prober). Default `pendingProbe`. */
   probeCertificates?: CertificateProbe | undefined;
+  /** Interactive exec in the local containers (M4-E, terminal/docker.ts). Absent: no terminal. */
+  openTerminal?: ((ref: RuntimeResourceRef, options: TerminalOpenOptions) => Promise<TerminalChannel>) | undefined;
 }
 
 /** Every host stays `pending`, as in M1: what a LocalAgent without a prober answers. */
@@ -38,9 +43,10 @@ export const pendingProbe: CertificateProbe = async hosts => {
  */
 export function createLocalAgent(
   runtime: RuntimeAdapter,
-  { builders, probeCertificates = pendingProbe }: LocalAgentOptions = {}
+  { builders, probeCertificates = pendingProbe, openTerminal }: LocalAgentOptions = {}
 ): AgentClient {
   return {
+    ...(openTerminal ? { openTerminal } : {}),
     async deploy(spec, ctx) {
       const labelled = withServerLabels(spec, LOCAL_SERVER_ID);
       const applied = await runtime.apply(labelled, ctx);

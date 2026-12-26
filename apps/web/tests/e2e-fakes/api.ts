@@ -31,6 +31,7 @@ import {
   resetState,
   sessionThen,
 } from "./core";
+import { opsControlPlane, resetOps } from "./ops";
 import { E2E_TOKEN } from "./token";
 
 const port = Number(process.env.E2E_API_PORT ?? 18550);
@@ -52,7 +53,7 @@ const resourceById = (resourceId: string) =>
 
 const auth = createFakeAuth({ webOrigin, apiOrigin });
 
-const controlPlane = {
+const core = {
   // The guard of lot V decides on the fake state: the administrator token needs no subject, a
   // user's project roles are checked against the environment of what the route acts on.
   authz: createAuthzService({ repositories: authzRepositories, store: authzStore } as never),
@@ -92,8 +93,21 @@ const controlPlane = {
         "SERVER_NOT_FOUND"
       ),
   },
-  // Only the parts the views call: a cast keeps the fake free of the services it does not need.
-} as unknown as ControlPlane;
+};
+
+// Lot X's operations (ops.ts) are merged service by service. The servers, Git and audit views of
+// lot X act on its stateful fakes; elsewhere (catalog, deployments, auth) the core fakes win on a
+// method both have, so the views of lot W keep their state. A cast keeps the fake free of the
+// services the views do not call.
+const ops = opsControlPlane(apiOrigin);
+const OPS_FIRST = new Set(["servers", "git", "audit"]);
+const controlPlane = Object.fromEntries(
+  [...new Set([...Object.keys(core), ...Object.keys(ops)])].map(key => {
+    const mine = ops[key as keyof typeof ops];
+    const theirs = core[key as keyof typeof core];
+    return [key, OPS_FIRST.has(key) ? { ...theirs, ...mine } : { ...mine, ...theirs }];
+  })
+) as unknown as ControlPlane;
 
 const app = createApp({
   corsOrigins: [webOrigin],
@@ -109,6 +123,7 @@ function control(request: Request): Response | undefined {
   if (url.pathname === "/__e2e/oauth") return auth.oauth(request);
   if (request.method === "POST" && url.pathname === "/__e2e/reset") {
     resetState();
+    resetOps();
     return Response.json({ status: "reset" });
   }
   const finish = /^\/__e2e\/deployments\/([^/]+)\/finish$/.exec(url.pathname);
@@ -124,10 +139,22 @@ function control(request: Request): Response | undefined {
   return new Response("Not found", { status: 404 });
 }
 
-const server = Bun.serve({
-  hostname: "127.0.0.1",
-  port,
-  idleTimeout: 0,
-  fetch: request => control(request) ?? app.handle(request),
-});
-console.info(`e2e fake API on ${server.url.origin}`);
+/**
+ * Lot X: a fake GitHub page that answers the App manifest form with the redirect GitHub sends
+ * after creating the App (code and the single-use state).
+ */
+async function fakeGitHub(request: Request): Promise<Response | undefined> {
+  const url = new URL(request.url);
+  if (request.method !== "POST" || url.pathname !== "/__e2e/github/settings/apps/new") return undefined;
+  const form = await request.formData();
+  const manifest = JSON.parse(String(form.get("manifest") ?? "{}")) as { redirect_url?: string };
+  const target = new URL(manifest.redirect_url ?? webOrigin);
+  target.searchParams.set("code", "e2e-manifest-code");
+  target.searchParams.set("state", url.searchParams.get("state") ?? "");
+  return Response.redirect(target.toString(), 302);
+}
+
+// Elysia's listen rather than Bun.serve: the terminal's WebSocket (lot X) needs Elysia's handler.
+// The test controls answer first, before any route.
+app.onRequest(async ({ request }) => (await fakeGitHub(request)) ?? control(request));
+app.listen({ hostname: "127.0.0.1", port, idleTimeout: 0 }, () => console.info(`e2e fake API on ${apiOrigin}`));

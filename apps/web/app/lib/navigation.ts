@@ -1,4 +1,4 @@
-import { FolderGit2, GitBranch, Server, type LucideIcon } from "@lucide/vue";
+import { FolderGit2, GitBranch, GitPullRequest, Server, Settings, Users, type LucideIcon } from "@lucide/vue";
 
 /** Keeps a post-login destination inside this app: a relative path, never `//host` or a URL. */
 export function safeNextPath(value: unknown): string {
@@ -24,6 +24,10 @@ export const NAV_SECTIONS: readonly NavSection[] = [
   { label: "Projects", to: "/", icon: FolderGit2, match: ["/projects", "/environments", "/resources", "/deployments"] },
   { label: "Servers", to: "/servers", icon: Server, match: ["/servers"] },
   { label: "Git", to: "/git", icon: GitBranch, match: ["/git"] },
+  // Lot X: previews, users (invitations, API tokens) and settings (the audit log).
+  { label: "Previews", to: "/previews", icon: GitPullRequest, match: ["/previews"] },
+  { label: "Users", to: "/users", icon: Users, match: ["/users"] },
+  { label: "Settings", to: "/settings", icon: Settings, match: ["/settings"] },
 ];
 
 /** The section a path belongs to: the longest matching prefix, `/` only for itself. */

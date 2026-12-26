@@ -76,6 +76,7 @@ import { authenticateOnce, createAuthzGuard } from "../authz/guard";
 import { authRoutes } from "../auth/routes";
 import type { ControlPlane } from "../control-plane";
 import type { ProblemOf } from "../problem";
+import { terminalSessionRoutes, terminalSocketRoutes } from "../terminal/routes";
 import { responses } from "./responses";
 import { tokenRoutes } from "./tokens";
 import { userRoutes } from "./users";
@@ -143,6 +144,8 @@ export function v1Routes({
       // M4 (lot U): Better Auth under /auth/*, the login and bootstrap pages, the invitation preview
       // and the CLI side of the device flow, each authenticated by its own token.
       .use(authRoutes({ auth }))
+      // M4-E (lot X): the terminal's WebSocket, authenticated by the session token of its first frame.
+      .use(terminalSocketRoutes({ terminal: controlPlane.terminal }))
 
       // The guard (lot V): 401 without a principal, 403 without the route's capability, before the
       // request is validated; list routes keep the items the caller may read.
@@ -154,6 +157,8 @@ export function v1Routes({
       .use(userRoutes({ authenticator, auth }))
       .use(tokenRoutes({ authenticator, auth }))
       .use(auditRoutes({ authenticator, audit }))
+      // M4-E (lot X): the terminal session, behind the `terminal` capability.
+      .use(terminalSessionRoutes({ authenticator, terminal: controlPlane.terminal }))
 
       // Instance
       .get("/instance/settings", { response: responses({ 200: InstanceSettingsViewSchema }) }, async () =>

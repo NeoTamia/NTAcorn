@@ -35,6 +35,7 @@ import { createLocalAgent, type CertificateProbe } from "./agent/local";
 import { createAgentRegistry, type AgentDirectory, type RemoteAgentFactory, type ServerAgents } from "./agent/registry";
 import { createControlPlaneIdentity, createRemoteAgentFactory, lazyCertificateAuthority } from "./agent/remote";
 import { createGitCredentialPort, createGitHubIntegration, type GitHubIntegration } from "./git/github";
+import { createDockerTerminals } from "./terminal/docker";
 import { createFileWorkspace } from "./worker/workspace";
 
 // Composition root of the control plane (NTA-9). This is the only place that knows the concrete
@@ -162,6 +163,12 @@ export function bootstrap(options: PlatformOptions): Platform {
   const agent = createLocalAgent(runtimes.get("docker"), {
     builders,
     probeCertificates: options.probeCertificates ?? (hosts => prober.probe(hosts)),
+    // M4-E: the browser terminal of the local server, on the same Docker engine.
+    openTerminal: createDockerTerminals({
+      socketPath: options.dockerSocket,
+      instanceId: options.instanceId,
+      serverId: LOCAL_SERVER_ID,
+    }).open,
   });
   const certificateAuthority =
     options.certificateAuthority ??

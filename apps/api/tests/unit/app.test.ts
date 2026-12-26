@@ -221,9 +221,12 @@ describe("API v1", () => {
       "/api/v1/tokens/device/token",
       "/api/v1/tokens/device/approve",
       "/api/v1/audit",
+      // M4-E: the terminal session and its WebSocket (lot X).
+      "/api/v1/resources/{resourceId}/terminal",
+      "/api/v1/terminal",
     ])
       expect(paths).toContain(path);
-    expect(paths).toHaveLength(56);
+    expect(paths).toHaveLength(58);
   });
 
   test("the M4 public routes need no token; without BETTER_AUTH_SECRET sign-in is UNSUPPORTED", async () => {

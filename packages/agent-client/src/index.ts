@@ -3,4 +3,5 @@
 
 export { createRemoteAgent, type RemoteAgent, type RemoteAgentOptions } from "./remote";
 export { SseParser, readSse, type SseItem } from "./sse";
+export { openRemoteTerminal, type RemoteTerminalOptions } from "./terminal";
 export { createAgentTreaty, type AgentApp, type AgentTreaty } from "./treaty";

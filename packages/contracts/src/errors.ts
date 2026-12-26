@@ -61,6 +61,8 @@ export const ERROR_CODES = [
   "TWO_FACTOR_REQUIRED",
   "TOKEN_EXPIRED",
   "RATE_LIMITED",
+  // M4-E: browser terminal.
+  "RESOURCE_NOT_RUNNING",
 ] as const;
 export const ErrorCodeSchema = Type.Enum(ERROR_CODES);
 export type ErrorCode = Static<typeof ErrorCodeSchema>;
@@ -132,6 +134,8 @@ export const ERROR_DETAILS: Readonly<Record<ErrorCode, { title: string; status: 
   TOKEN_EXPIRED: { title: "Token expired", status: 401 },
   /** Too many attempts on a public authentication route (bootstrap, device flow); `retryAfter` in seconds. */
   RATE_LIMITED: { title: "Too many requests", status: 429 },
+  /** No running container of the resource to open a terminal in. */
+  RESOURCE_NOT_RUNNING: { title: "Resource not running", status: 409 },
 };
 
 /** Error carrying a stable code, thrown by ports and caught by the pipeline. */

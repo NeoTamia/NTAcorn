@@ -102,6 +102,7 @@
     </div>
 
     <!-- Lot X mounts its Cmd+K palette here (components/palette/**). -->
+    <PaletteCommandPalette />
     <AppToaster />
   </div>
 </template>

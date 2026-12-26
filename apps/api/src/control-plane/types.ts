@@ -19,6 +19,7 @@ import type { AuthServiceOptions } from "../auth/service";
 import type { GitAppSetup } from "../git/github";
 import type { GitEventQueue } from "../git/queue";
 import type { ManifestStateStore } from "../git/states";
+import type { TerminalOptions } from "../terminal/service";
 import type { Logger } from "../logger";
 import type { CancellationChannel } from "../worker/cancellation";
 import type { ContextLoader } from "./context";
@@ -52,6 +53,8 @@ export interface ControlPlaneDependencies {
   git?: GitDependencies | undefined;
   /** M4 (lot U): Better Auth, mail and the auth settings. Absent: sign-in is off, as without BETTER_AUTH_SECRET. */
   auth?: AuthServiceOptions | undefined;
+  /** M4-E: the browser terminal (idle timeout, authorizer, audit log). Defaults of terminal/service.ts. */
+  terminal?: TerminalOptions | undefined;
 }
 
 /** What the Git integration needs (spec M3 4, 5). */

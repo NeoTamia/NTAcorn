@@ -1,36 +1,116 @@
 <script setup lang="ts">
-  import { Server } from "@lucide/vue";
+  import { Plus, Server } from "@lucide/vue";
+  import type { CreateServerResult } from "@neotamia/ntacorn-contracts";
+  import { useAction } from "~/lib/ops/action";
 
   useHead({ title: "Servers" });
 
   const { data, failure, loading, pending, refresh } = useApiData("servers", api => api.api.v1.servers.get());
+  const canManage = useCan("manageServers", "Server");
+
+  // Adding a server (spec M2 4.3): the join token and command come back once, in this answer.
+  const adding = ref(false);
+  const form = reactive({ slug: "", name: "", baseDomain: "" });
+  const created = ref<CreateServerResult>();
+  const create = useAction();
+  function openAdd() {
+    Object.assign(form, { slug: "", name: "", baseDomain: "" });
+    created.value = undefined;
+    create.reset();
+    adding.value = true;
+  }
+  async function submit() {
+    const result = await create.run(api =>
+      api.api.v1.servers.post({
+        slug: form.slug.trim(),
+        name: form.name.trim() || form.slug.trim(),
+        ...(form.baseDomain.trim() ? { baseDomain: form.baseDomain.trim().toLowerCase() } : {}),
+      })
+    );
+    if (!result) return;
+    created.value = result;
+    void refresh();
+  }
+  // The join token stays in memory only while the dialog is open.
+  watch(adding, open => {
+    if (!open) created.value = undefined;
+  });
   // The local server first, then the remote ones by name.
   const servers = computed(() =>
     (data.value?.items ?? []).toSorted(
       (a, b) => Number(b.kind === "local") - Number(a.kind === "local") || a.name.localeCompare(b.name)
     )
   );
-  // Keeps "last seen" and the statuses current while the page is open (heartbeat every 15 s).
+  // Keeps "last seen" and the statuses current while the page is open (heartbeat every 15 s), and
+  // follows a joining agent closely until it is online.
   usePolling(() => data.value !== undefined, refresh, 15_000);
+  const joining = computed(() => servers.value.some(server => server.status === "pending"));
+  usePolling(() => joining.value, refresh, 3000);
 </script>
 
 <template>
   <div class="space-y-6">
     <AppPageHeader title="Servers">
       <span v-if="data">{{ servers.length }} {{ servers.length === 1 ? "server" : "servers" }}</span>
-      <template #actions><AppRefreshButton :pending="pending" @refresh="refresh()" /></template>
+      <template #actions>
+        <AppRefreshButton :pending="pending" @refresh="refresh()" />
+        <UiButton v-if="canManage" size="sm" @click="openAdd"><Plus /> Add server</UiButton>
+      </template>
     </AppPageHeader>
+
+    <OpsDialog
+      v-model:open="adding"
+      :title="created ? `Join ${created.server.name}` : 'Add a server'"
+      :description="
+        created
+          ? 'Run this on the node, next to deploy/agent/compose.yaml. The agent joins over mutual TLS.'
+          : 'A Docker node that runs acorn-agent. It joins with a one-time token.'
+      "
+    >
+      <div v-if="created" class="space-y-4">
+        <OpsOneTimeSecret label="Join command" :value="created.joinCommand" />
+        <p class="text-xs text-slate-600">
+          The token expires <AppTime :value="created.expiresAt" />. A lost token is replaced from the server's page.
+        </p>
+        <p class="flex items-center gap-2 text-[0.8125rem] text-slate-700" aria-live="polite">
+          Status
+          <AppStatusBadge
+            kind="server"
+            :status="servers.find(server => server.id === created?.server.id)?.status ?? created.server.status"
+          />
+        </p>
+      </div>
+      <form v-else id="add-server" class="space-y-4" @submit.prevent="submit">
+        <OpsField id="server-slug" label="Slug" hint="Lowercase letters, digits and dashes; names its objects.">
+          <UiInput id="server-slug" v-model="form.slug" required :maxlength="32" placeholder="node-2" />
+        </OpsField>
+        <OpsField id="server-name" label="Name" optional>
+          <UiInput id="server-name" v-model="form.name" :maxlength="100" placeholder="Node 2" />
+        </OpsField>
+        <OpsField
+          id="server-domain"
+          label="Base domain"
+          optional
+          hint="Platform hostnames of its environments; default the instance base domain."
+        >
+          <UiInput id="server-domain" v-model="form.baseDomain" placeholder="node-2.example.com" />
+        </OpsField>
+        <OpsFormError :failure="create.failure.value" />
+      </form>
+      <template #footer>
+        <UiButton v-if="created" variant="outline" @click="adding = false">Done</UiButton>
+        <template v-else>
+          <UiButton variant="outline" @click="adding = false">Cancel</UiButton>
+          <UiButton type="submit" form="add-server" :disabled="create.pending.value">Add server</UiButton>
+        </template>
+      </template>
+    </OpsDialog>
 
     <AppPanel>
       <AppListSkeleton v-if="loading" :rows="3" />
       <AppErrorState v-else-if="failure" :failure="failure" :retrying="pending" @retry="refresh()" />
-      <AppEmptyState
-        v-else-if="servers.length === 0"
-        :icon="Server"
-        title="No servers"
-        command="acorn server add <slug>"
-      >
-        Every instance has a local server. Remote Docker nodes join with the token that this command prints.
+      <AppEmptyState v-else-if="servers.length === 0" :icon="Server" title="No servers">
+        Every instance has a local server. Remote Docker nodes join with the token that "Add server" prints.
       </AppEmptyState>
       <div v-else>
         <div

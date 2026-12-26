@@ -73,6 +73,9 @@ const RULES: Record<string, RouteRule> = {
   "POST /invitations/inspect": open("The invitation token in the body authenticates the preview"),
   "POST /tokens/device": open("The CLI asks for a device code before it has any credential"),
   "POST /tokens/device/token": open("The device code in the body authenticates the poll"),
+  // M4-E (lot X): the session token of the first frame authenticates the terminal's WebSocket; the
+  // session itself was checked by POST /resources/:resourceId/terminal.
+  "WS /terminal": open("The single-use session token of its first frame authenticates the terminal"),
 
   // Signed in, whatever the rights.
   "GET /users/me": signedIn("The caller's own identity and roles, which the UI needs to know its rights"),
@@ -160,6 +163,8 @@ const RULES: Record<string, RouteRule> = {
   "DELETE /resources/:resourceId": audited("manage", "Resource", "resource.deleted"),
   "POST /resources/:resourceId/restart": audited("deploy", "Resource", "resource.restarted"),
   "POST /resources/:resourceId/stop": audited("deploy", "Resource", "resource.stopped"),
+  // M4-E (lot X): the session of a browser terminal; `terminal.closed` is recorded by the terminal.
+  "POST /resources/:resourceId/terminal": can("terminal", "Resource", { audit: "terminal.opened" }),
   "GET /resources/:resourceId/effective-config": can("read", "Resource"),
 
   // Variables: values never reach the audit log, only the scope that changed.

@@ -22,6 +22,7 @@ import { errorFields, log as defaultLog, type Logger } from "./logger";
 import { createOperationManager } from "./operations";
 import { createOperationRunner } from "./operations/runner";
 import { createAgentService } from "./service";
+import { createDockerTerminals, createTerminalSessions } from "./terminal";
 
 // Composition root of the agent (lot K), the agent's counterpart of apps/api/src/bootstrap.ts: the
 // join on first start, then the Docker runtime with the server label (I25), the builders, the git
@@ -48,6 +49,8 @@ export interface StartAgentOptions {
   operationRetentionMs?: number | undefined;
   /** Replaces the Docker runtime (tests). */
   runtime?: ((input: { instanceId: string; serverId: string }) => RuntimeAdapter) | undefined;
+  /** Terminal sessions close after this long without input (M4-E). Default 15 min. */
+  terminalIdleTimeoutMs?: number | undefined;
 }
 
 export async function startAgent(env: AgentEnv, options: StartAgentOptions = {}): Promise<RunningAgent> {
@@ -130,7 +133,15 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
     nodeHealth: createNodeHealthProbe({ socketPath: env.dockerSocket, edgeContainer: env.edgeContainer }),
     certificateExpiresAt: () => inspectCertificate(identity.certificatePem).notAfter.toISOString(),
   });
-  const app = createAgentApp({ service });
+  // M4-E: interactive `docker exec` in the containers of this server.
+  const terminals = createTerminalSessions({
+    open: createDockerTerminals({ socketPath: env.dockerSocket, instanceId, serverId }).open,
+    instanceId,
+    serverId,
+    idleTimeoutMs: options.terminalIdleTimeoutMs,
+    log,
+  });
+  const app = createAgentApp({ service, terminals });
 
   server = await serveMtls({
     tls: tlsOf(identity),
@@ -165,6 +176,7 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
     instanceId,
     async stop() {
       operations.close();
+      await terminals.closeAll();
       await listening.stop();
       log("info", "agent.stopped", { serverId });
     },
