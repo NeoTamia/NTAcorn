@@ -3,7 +3,9 @@
 // implement them. The API package only exports its types, hence the relative imports of its sources.
 import { AcornError } from "@neotamia/ntacorn-contracts";
 import { createApp } from "../../../api/src/app";
+import { createAuditService } from "../../../api/src/audit/service";
 import { createStaticTokenAuthenticator } from "../../../api/src/auth/static-token";
+import { createAuthzService } from "../../../api/src/authz/service";
 import type { ControlPlane } from "../../../api/src/control-plane";
 import {
   environments as permanentEnvironments,
@@ -39,8 +41,14 @@ const resourceById = (resourceId: string) =>
     "RESOURCE_NOT_FOUND"
   );
 
-// Only the reads of the server, project, resource and Git views.
+// Only the reads of the server, project, resource and Git views, behind the guard (M4): the
+// administrator token is decided without loading subjects, and audit events go nowhere.
 const controlPlane = {
+  authz: createAuthzService({ repositories: {}, store: {} } as never),
+  audit: createAuditService({
+    repositories: { auditEvents: { record: async () => undefined } },
+    log: () => undefined,
+  } as never),
   catalog: {
     listProjects: async () => ({ items: [project] }),
     project: async (projectId: string) => found(projectId === project.id ? project : undefined, "PROJECT_NOT_FOUND"),
