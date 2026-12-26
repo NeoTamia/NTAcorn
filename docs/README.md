@@ -665,8 +665,12 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     GitHub deployments still name that commit. `acorn status <resource>` shows `v1.0.0@<sha>` in its
     `SOURCE` column, the web `<url>@v1.0.0 (<sha>)`. The acceptance still matches GitHub deployments
     through `payload.deploymentId`.
-94. **A preview is `active` before its first deployment ends**: `acorn preview list` shows no URL
-    until the copied resource has its domains. The acceptance waits for the deployment, then the URL.
+94. **A preview was `active` before its first deployment ended**: `acorn preview list` showed no URL
+    until the copied resource had its domains. **Resolved (NTA-93)**: the additive `PreviewState`
+    `deploying` covers a preview whose environment exists while none of its deployments has been
+    activated, and `Preview.url` is given only from that activation on. The CLI (`acorn preview
+list`, `approve`) and the web badge know the new state. A preview whose first deployment failed
+    stays `deploying` until a later one is activated.
 95. **The bus events of M3 are not logged** (`trigger.dropped`...): the acceptance proves a dropped
     trigger by a later CI success on the same commit that deploys nothing.
 96. **Acceptance names** (spec M3 6.4): criterion 9 replays M1 through `acorn-caddy-m3` and M2 in the
