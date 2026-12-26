@@ -6,9 +6,10 @@ import {
   controlPlaneSubject,
   type DeploymentStatus,
 } from "@neotamia/ntacorn-contracts";
-import { serverJoinTokens, servers } from "@neotamia/ntacorn-database";
+import { domainAttachments, serverJoinTokens, servers } from "@neotamia/ntacorn-database";
 import { fakeCsrPem } from "@neotamia/ntacorn-test-utils";
 import { eq, sql } from "drizzle-orm";
+import { createCertificatePoller } from "@/agent/certificates";
 import { createApp } from "@/app";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import { WHOAMI, createHarness, seed, slug, until, type Harness } from "./harness";
@@ -412,6 +413,56 @@ describe("certificates (NTA-84)", () => {
       status: "error",
       error: "handshake refused",
     });
+  });
+});
+
+describe("activation probes after a restart (NTA-106)", () => {
+  test("a poller that starts resumes the probes still due for a recent activation, not an old one", async () => {
+    const server = await onlineServer();
+    const { resource } = await remoteEnvironment(server.id);
+    const deployment = await deployed(resource.id, "active");
+    const host = (await h.api("GET", `/resources/${resource.id}/domains`)).body.items[0].host as string;
+    const remote = h.remoteAgent(server.id);
+    remote.certificates.set(host, { state: "active", issuer: "Test CA", notAfter: "2027-01-01T00:00:00.000Z" });
+    const activatedAt = new Date(deployment.activatedAt as string).getTime();
+
+    // 34.9 s after the activation, as an API restarted in between sees it: the 30 s probe is due in 100 ms.
+    const restarted = createCertificatePoller({
+      repositories: h.repositories,
+      agents: h.agents,
+      activationDelaysMs: [5_000, 30_000, 120_000],
+      now: () => new Date(activatedAt + 34_900),
+      log: () => undefined,
+    });
+    try {
+      restarted.start();
+      await until(async () => remote.probed.some(hosts => hosts.includes(host)));
+      await until(
+        async () =>
+          (await h.api("GET", `/resources/${resource.id}/domains`)).body.items[0].certificate.status === "valid"
+      );
+    } finally {
+      await restarted.stop();
+    }
+
+    // Past the window (5 s + 30 s + 2 min), the five-minute poll takes over.
+    const late = createCertificatePoller({
+      repositories: h.repositories,
+      agents: h.agents,
+      activationDelaysMs: [5_000, 30_000, 120_000],
+      now: () => new Date(activatedAt + 156_000),
+      log: () => undefined,
+    });
+    await h.database.db
+      .update(domainAttachments)
+      .set({ certStatus: "pending" })
+      .where(eq(domainAttachments.resourceId, resource.id));
+    late.start();
+    try {
+      expect(await late.resumeActivations()).not.toContain(resource.id);
+    } finally {
+      await late.stop();
+    }
   });
 });
 

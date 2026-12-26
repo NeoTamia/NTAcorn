@@ -177,7 +177,9 @@ No criterion needed a fix outside the acceptance. Left open, to turn into ticket
    starts, then every day. Criterion 7 restarts the API to trigger it.
 4. **A restart of the API drops the probes scheduled after an activation** (NTA-84): a domain
    activated a few seconds before the restart keeps `pending` until the next five-minute poll.
-   Criterion 7 waits for `valid` before it restarts the API.
+   Criterion 7 waits for `valid` before it restarts the API. **Resolved (NTA-106)**: when the API
+   starts, the poller plans again the probes still due for the pending hosts of the resources
+   activated within the window of those probes (5 s, 30 s, then 2 min).
 
 Notes on the test world, not defects: an image resource is always pulled (lot D pins its digest),
 so the run pushes the app to a registry in the host (`localhost:5000`) instead of loading it; the
