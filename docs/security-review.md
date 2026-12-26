@@ -3,19 +3,23 @@
 End-to-end review of NTAcorn asked by spec M5 (3.3) before any release proposal to `main`. It
 covers `dev` at `3ab8232` (M1 to M5 delivered) and the fixes of branch `lot/security-review`. Lot J6
 (branch `lot/j6-security-fixes`) then fixed the medium findings and four low ones: each is marked
-below with its commit and its regression test.
+below with its commit and its regression test. Lot J7 (branch `lot/j7-edge-hardening`, owner
+decisions of 2026-12-27) then hardened the edge: a read-only Docker API proxy for `acorn-caddy`, an
+allowlist of custom label directives in place of the H6 denylist (which closes M12), and repository
+links restricted per project (M13).
 
 ## Summary
 
-| Severity | Found | Fixed (security review) | Fixed (lot J6) | Left as tickets |
-| -------- | ----- | ----------------------- | -------------- | --------------- |
-| Critical | 0     | 0                       | 0              | 0               |
-| High     | 7     | 7                       | 0              | 0               |
-| Medium   | 13    | 0                       | 12             | 1 (M13)         |
-| Low      | 13    | 0                       | 4              | 9               |
+| Severity | Found | Fixed (security review) | Fixed (lot J6) | Fixed (lot J7) | Left as tickets |
+| -------- | ----- | ----------------------- | -------------- | -------------- | --------------- |
+| Critical | 0     | 0                       | 0              | 0              | 0               |
+| High     | 7     | 7                       | 0              | 0              | 0               |
+| Medium   | 13    | 0                       | 12             | 1 (M13)        | 0               |
+| Low      | 13    | 0                       | 4              | 0              | 9               |
 
-M12 is fixed in the interim by lot J6 (`caddy validate` on the edge); lot J7 replaces it with an
-allowlist of directives.
+M12 was fixed first by lot J6 (`caddy validate` on the edge); lot J7 closes it at the API with the
+allowlist of directives, and keeps the `caddy validate` check as a second barrier. Lot J7 also
+hardened H5 and H6 (the edge's Docker proxy, the allowlist).
 
 No finding gives an anonymous caller code execution or data access: every high finding needs a
 signed-in role (project admin, deployer) or write access to a linked repository. Three of the
@@ -113,7 +117,7 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 - **Evidence:** spec labels were filtered (`packages/project-config/src/derive.ts:201`), but nothing ever read the image's `Config.Labels`; socket mounts in `compose.production.yaml:213` and `deploy/edge/compose.yaml`.
 - **Fix:** in `packages/runtime/docker/src/adapter/index.ts`, `apply` inspects each service image before `compose up` and answers `EDGE_LABEL_CONFLICT` when it carries `caddy` labels. When the image was not on the node (Compose pulls it, for a rollback after a prune, say), the created containers are checked, removed and refused if they hold an edge label the emitter did not write.
 - **Regression tests:** `packages/runtime/docker/tests/unit/runtime/adapter.test.ts` (refused before Compose; containers removed after a pull).
-- **Left to do (hardening):** give caddy-docker-proxy a read-only Docker API proxy (containers and networks only) instead of the raw socket, so no future routing bug ends in host root.
+- **Hardened** by lot J7 in `536a717` `feat(deploy): read Docker through a read-only proxy in acorn-caddy`: `acorn-caddy` no longer mounts the Docker socket. caddy-docker-proxy reads Docker through `acorn-docker-proxy`, which answers GET only, on the endpoints it calls (see Hardening), so a future routing bug no longer ends in host root. Tests: `packages/edge/caddy/tests/integration/caddy-edge.test.ts`, "acorn-caddy reads Docker through the proxy, which refuses writes, files and other clients", and `packages/edge/caddy/tests/unit/compose.test.ts`.
 
 ### H6. Custom edge labels reach the Docker socket, the edge's secrets and its certificate keys
 
@@ -127,7 +131,7 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 - **Evidence:** `packages/edge/caddy/src/custom-labels.ts:34-38`.
 - **Fix:** these directives are refused at any depth (`isUnsafeEdgeKey`, `EDGE_LABEL_CONFLICT`). A value with a brace outside a placeholder is refused too: `caddy adapt` rejects such a Caddyfile, and one bad label stops caddy-docker-proxy from applying any route update. README updated.
 - **Regression tests:** `packages/edge/caddy/tests/unit/labels.test.ts`.
-- **Left to do:** an allowlist of directives (`header`, `encode`, `basic_auth`, `respond`, `handle` with allowlisted children...) instead of a denylist. This changes owner decision Q11 and belongs to the owner.
+- **Hardened** by lot J7 in `2715141` `feat(contracts): allow only safe directives in custom edge labels` (owner decision of 2026-12-27, replacing the denylist and Q11's "any other key"): `validateCustomEdgeLabels` (`packages/contracts/src/edge-labels.ts`) accepts only `header`, `request_header`, `reverse_proxy.header_up` and `header_down`, `encode`, `redir`, `rewrite`, `uri`, `respond`, `request_body.max_size` and site matchers, each with arguments Caddy loads, and values that keep to request and response placeholders. Key segments are read as caddy-docker-proxy reads them, so an ordering prefix (`caddy.1_forward_auth`, which passed the denylist), an isolating suffix or another case hides nothing. `validateResourceSpec` runs it, so the API refuses such a resource (`VALIDATION_ERROR`, `EDGE_LABEL_CONFLICT` for routing keys) before any deployment; the edge checks the labels again when it generates them. Tests: `packages/contracts/tests/unit/edge-labels.test.ts` (allowed, refused and trapped labels) and `packages/edge/caddy/tests/unit/labels.test.ts`.
 
 ### H7. A project admin can attach the instance's own API or web host
 
@@ -246,7 +250,8 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M12. One unknown custom label can freeze the edge for every tenant
 
-- **Fixed** in `c54737c` `fix(edge-caddy): validate custom labels with the edge's Caddy first` (NTA-119, interim: lot J7 replaces it with an allowlist): the Docker runtime renders the labels of each service with custom labels as caddy-docker-proxy does and runs `caddy validate` in the edge container before Compose (`createCaddyLabelCheck`, `edgeLabelCheck`); a refusal answers `EDGE_LABEL_CONFLICT` with Caddy's error.
+- **Fixed** by lot J7 with the allowlist of H6 (`2715141`): a label outside it is refused when the API stores the resource, so it never reaches the edge; a spec stored before the allowlist fails its own deployment at the configuration step. Every allowlisted label set is served by a live acorn-caddy, then a later route of another container still applies (`caddy-edge.test.ts`, "every allowlisted custom label set loads"), and passes the `caddy validate` check below ("every allowlisted custom label set passes the edge's caddy validate").
+- **Second barrier**, first fix of lot J6 in `c54737c` `fix(edge-caddy): validate custom labels with the edge's Caddy first` (NTA-119), kept by lot J7: it still works behind the Docker proxy, since the runtime runs `caddy validate` through its own socket (lot J7 fixed its render of ordering prefixes in `7fa5a21`). The Docker runtime renders the labels of each service with custom labels as caddy-docker-proxy does and runs `caddy validate` in the edge container before Compose (`createCaddyLabelCheck`, `edgeLabelCheck`); a refusal answers `EDGE_LABEL_CONFLICT` with Caddy's error.
 - **Regression test:** `packages/runtime/docker/tests/unit/runtime/adapter.test.ts`, "refuses custom edge labels the edge's Caddy cannot load, before Compose (NTA-119)", and the live check in `packages/edge/caddy/tests/integration/caddy-edge.test.ts`.
 - **Status:** checked by lot J6 on the lab caddy-docker-proxy: an unknown directive only loses its own site (caddy-docker-proxy logs "Removing invalid block" and applies the rest), but a block that adapts and fails when Caddy provisions it (`caddy.@bad.path_regexp: "("`) makes Caddy refuse the whole merged configuration ("Failed to send configuration"): a route added afterwards for another tenant was not applied.
 - **Principal:** a project admin.
@@ -255,7 +260,9 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M13. Every project admin can link any repository the instance's GitHub App reaches
 
-- **Status:** owner decision (is a project a boundary for repository access?).
+- **Fixed** by lot J7 in `d09fe5e` `feat(api): restrict repository links to the project's installations` (NTA-120, owner decision of 2026-12-27: a project is a boundary for repository access). Linking a repository to a resource needs an owner or an admin (`manageGit` on the GitHub App), or an installation in the project's allowlist (`project_git_installations`), which owners and admins keep through `GET`, `PUT` and `DELETE /projects/:projectId/git/installations[/:installationId]`, `acorn project installations allow|deny|list` and the Repository access panel of the project page. Otherwise `PUT /resources/:id/repository` answers `GIT_INSTALLATION_NOT_ALLOWED` (403). Existing links stay valid, and a resource may keep and edit the repository it is linked to; the list starts empty, so after the upgrade only owners and admins link new repositories until they allow installations.
+- **Regression tests:** `apps/api/tests/integration/git.integration.test.ts`, "a project admin links repositories of the installations its project allows; links made stay"; `packages/database/tests/integration/git-repositories.integration.test.ts`, "projectInstallations"; `apps/api/tests/unit/authz-routes.test.ts`, "installations a project may link repositories from"; `apps/cli/tests/unit/git.test.ts`.
+- **Status:** owner decision taken (2026-12-27).
 - **Principal:** a project admin of project A.
 - **Scenario:** `PUT /resources/:id/repository {owner, repo}` searches every installation, including other teams' private repositories; a build and the terminal then reveal the source, and that repository's pushes fire A's triggers.
 - **Evidence:** `apps/api/src/control-plane/git.ts:131-156, 207-226`; `PROJECT_ADMIN_EXTRA_GRANTS` in `packages/permissions/src/grants.ts`.
@@ -290,7 +297,12 @@ L6 (CSR key type, renewal scheduled from the reported expiry) and L10 (webhook r
 
 ## Hardening (no reachable violation found)
 
-- **Edge socket:** `acorn-caddy` keeps root-equivalent Docker access. Use a socket proxy limited to reading containers and networks (see H5 and H6).
+- **Edge socket (done by lot J7):** `acorn-caddy` no longer mounts the Docker socket. Its caddy-docker-proxy reads Docker through `acorn-docker-proxy`, [wollomatic/socket-proxy](https://github.com/wollomatic/socket-proxy) 1.14.0 pinned by digest, in `compose.production.yaml`, `deploy/edge/compose.yaml` and `deploy/agent/compose.yaml` (kept equal by `packages/edge/caddy/tests/unit/compose.test.ts`):
+  - **why this proxy:** it filters each HTTP method with an anchored regular expression on the path, where tecnativa/docker-socket-proxy and its linuxserver fork only toggle whole sections: their `CONTAINERS=1` also opens `GET /containers/<id>/archive` and `/export` (the files of every container, the API's secrets included), `/logs` and `/attach/ws`. It is a static Go binary in a `scratch` image (no shell, nothing else to exploit), maintained (releases through 2026-11), with signed images, a per-client allowlist and a socket watchdog;
+  - **what it allows:** GET only, on `_ping`, `version`, `info`, `events`, `containers/json`, `containers/<64-hex id>/json` and `networks/<64-hex id>`, with or without the `/v1.N` prefix, and `HEAD /_ping`: exactly what caddy-docker-proxy 2.13.1 calls (its loader and generator, checked with the proxy's debug log). Every other request answers 403 (405 for other methods), from `acorn-caddy` only (`-allowfrom=acorn-caddy`);
+  - **where:** on `acorn-edge-docker`, an internal network of the two containers only, with no published port; the proxy runs as nobody in the socket's group (`DOCKER_GID`), read-only, without capabilities, and stops when the socket goes away so that Docker restarts it;
+  - **what is left:** a compromised edge still reads the configuration of every container (`containers/<id>/json` returns environment variables, `env` secrets included), since caddy-docker-proxy inspects its own container by id to find its networks and the proxy cannot tell that id from another. It can no longer write, exec, or read files, logs or images;
+  - **unchanged:** the API (LocalAgent) and the agents keep the real socket: they attach the edge to networks and write the manual certificates into it through the Docker API, as before (`apps/agent/tests/integration/edge-certificates.integration.test.ts` and `packages/edge/caddy/tests/integration/manual-certificates.test.ts` run the proxied edge).
 - **Image labels:** image labels under `re.neotamia.acorn.*` are inherited too (the Compose labels override the identity keys, not `probe` or `kind`). Consider refusing them like edge labels.
 - **Cookies and passkeys:** cookies use the `__Secure-` prefix, not `__Host-`, so a sibling subdomain of the platform can set a parent-domain cookie (login CSRF; the Origin checks still stop mutations). Passkey `userVerification` is `preferred`; `required` would keep a PIN-less key from being a single factor.
 - **Removed users** keep their sessions and tokens, with no roles. Revoke both on removal.
@@ -343,5 +355,5 @@ Not as `dev` stood at `3ab8232`: H1 to H7 let a project admin, a deployer or a r
 
 1. Merge this branch, and validate H7 and M10 on a lab caddy-docker-proxy (done by lot J6: both confirmed).
 2. Fix M1, M2, M4, M6 and M9 before the release: each is a small, local change (done by lot J6, with M3, M5, M7, M8, M10, M11 and M12).
-3. Take the owner decisions on M3 (implicit account linking), M7 and M8 (fork policy), M13 (repository access) and the customLabels allowlist of H6 (M3, M7 and M8 decided and fixed by lot J6; M13 and the allowlist, lot J7, remain).
-4. Move `acorn-caddy` to a read-only Docker socket proxy before offering NTAcorn to mutually untrusted tenants. Until then, document that a project admin is close to an instance administrator.
+3. Take the owner decisions on M3 (implicit account linking), M7 and M8 (fork policy), M13 (repository access) and the customLabels allowlist of H6 (M3, M7 and M8 decided and fixed by lot J6; M13 and the allowlist decided on 2026-12-27 and done by lot J7).
+4. Move `acorn-caddy` to a read-only Docker socket proxy before offering NTAcorn to mutually untrusted tenants (done by lot J7). A compromised edge still reads the configuration of every container, environment included (see Hardening); the nine low findings remain tickets.

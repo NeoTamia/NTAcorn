@@ -164,6 +164,10 @@ token node-2` issues a new one and revokes the previous. Treat the token as a se
    docker compose -f deploy/agent/compose.yaml up -d
    ```
 
+   `DOCKER_GID` puts the agent and the edge's read-only Docker proxy (`acorn-docker-proxy`, lot
+   J7) in the socket's group: `acorn-caddy` mounts no socket and reads its routes through that
+   proxy, while the agent keeps the real socket.
+
    `ACORN_AGENT_ENDPOINT` is the address the control plane calls; its host becomes the SAN of the
    agent certificate, so it must not change afterwards (a change means a new join). Set
    `ACORN_AGENT_IMAGE` to the published `agent` image digest of the release rather than `latest`.

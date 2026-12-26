@@ -3,13 +3,23 @@
 `install.sh` (NTA-35) installs a single-host NTAcorn instance with Docker and Compose v2, upgrades it
 and removes it. It runs `compose.production.yaml`, which holds the whole instance:
 
-| Service       | Role                                                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `api`         | The API, its deployment worker and the in-process LocalAgent that drives this host's Docker engine (server `local`)      |
-| `web`         | The web app                                                                                                              |
-| `postgres`    | PostgreSQL 18, the source of truth (volume `ntacorn-production_postgres-data`)                                           |
-| `redis`       | The deployment queue, without persistence                                                                                |
-| `acorn-caddy` | The edge: Caddy with caddy-docker-proxy, on ports 80 and 443, ACME certificates; it creates the `acorn-platform` network |
+| Service              | Role                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `api`                | The API, its deployment worker and the in-process LocalAgent that drives this host's Docker engine (server `local`)      |
+| `web`                | The web app                                                                                                              |
+| `postgres`           | PostgreSQL 18, the source of truth (volume `ntacorn-production_postgres-data`)                                           |
+| `redis`              | The deployment queue, without persistence                                                                                |
+| `acorn-caddy`        | The edge: Caddy with caddy-docker-proxy, on ports 80 and 443, ACME certificates; it creates the `acorn-platform` network |
+| `acorn-docker-proxy` | The edge's read-only view of Docker: `acorn-caddy` reads its routes through it and mounts no Docker socket (see below)   |
+
+**The edge mounts no Docker socket.** caddy-docker-proxy only needs to read the containers, their
+networks and the engine's events. `acorn-docker-proxy`
+([wollomatic/socket-proxy](https://github.com/wollomatic/socket-proxy), pinned by digest) mounts the
+socket read-only, runs as nobody in the socket's group (`DOCKER_GID`, written to the `.env`), and
+answers `acorn-caddy` alone, over an internal network of the two, with GET requests on those
+endpoints only; anything else, writes, container files and logs included, answers 403. A routing
+bug in the edge therefore no longer gives the Docker engine, so root on the host. The API keeps the
+real socket: it attaches the edge to the apps' networks and writes the manual certificates into it.
 
 **Why the LocalAgent and not an agent container.** The local server is driven by the API itself
 (`ACORN_LOCAL_AGENT=true`), as in M1 and M2. An `acorn-agent` container on the same host would need
@@ -161,7 +171,7 @@ refused there.
 sudo ./install.sh status
 ```
 
-It lists the services, checks that the five are running and healthy, and tells whether the owner
+It lists the services, checks that the six are running and healthy, and tells whether the owner
 exists yet. It exits with a non-zero status otherwise.
 
 ## Upgrade
@@ -176,6 +186,12 @@ dumps the database to `backups/acorn-<previous version>-<time>.dump`, installs t
 `compose.yaml`, then recreates the containers whose image changed. The API applies the pending
 migrations under an advisory lock before it serves traffic; PostgreSQL, its volume and the deployed
 apps are not touched. `--no-backup` skips the dump.
+
+Upgrading to the release of lot J7 adds `acorn-docker-proxy` and recreates `acorn-caddy` once (its
+socket mount goes): the edge is down for a few seconds, its certificates stay in their volume. The
+same release restricts repository links: only owners and admins link new repositories until they
+allow installations of the GitHub App per project (`acorn project installations allow`); the
+existing links keep working.
 
 Migrations stay compatible with the previous release, so going back is the same command with the
 previous version. They are not reversed: restore a dump with `pg_restore` only to undo the data.
@@ -247,7 +263,8 @@ it sent; a threshold already alerted is not sent again.
 throwaway Docker-in-Docker host (Compose project `ntacorn-loty`), and runs the installer there as on
 a fresh server, with the edge published on `127.0.0.1:18670` and `18671`. It checks the refusals,
 the non-interactive install, the secret files, `status`, the API and the web app through the edge in
-`tls internal`, the owner bootstrap (the route answers 501 until sign-in is implemented), an app
+`tls internal`, the edge's read-only Docker proxy (no socket in `acorn-caddy`, writes and files
+refused), the owner bootstrap (the route answers 501 until sign-in is implemented), an app
 deployed by the LocalAgent, a second run, `rotate-bootstrap`, the GitHub sign-in and SMTP password
 files (refusal of half a provider, copies and modes, what the API reads, a replaced secret, the
 provider on the login page), `upgrade` to `t2`, `uninstall`, a reinstall on the kept data and

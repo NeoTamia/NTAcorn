@@ -1328,3 +1328,51 @@ check` prints them. A pass already claimed by the daily run sends nothing again.
      backup, the policies that dump the chosen one and their succeeded runs (the latest by default);
      a snapshot source chosen from the CLI keeps its `resourceId`. The e2e fakes gain a backups
      service and `POST /__e2e/database`. Resolves item 2 of the M5 acceptance's open points.
+
+### Found during lot J7 (edge hardening)
+
+211. **acorn-caddy reads Docker through a read-only proxy** (security review H5, owner decision of
+     2026-12-27): `acorn-docker-proxy` (wollomatic/socket-proxy 1.14.0, pinned by digest; tecnativa's
+     proxy only toggles whole sections, and `CONTAINERS=1` opens the archive, export, logs and
+     attach of every container) answers GET only, on what caddy-docker-proxy 2.13.1 calls, to
+     `acorn-caddy` only, on the internal network `acorn-edge-docker`. The service is repeated in
+     `compose.production.yaml`, `deploy/edge/compose.yaml` and `deploy/agent/compose.yaml`, kept
+     equal by `packages/edge/caddy/tests/unit/compose.test.ts`. It runs as nobody in the socket's
+     group, so `deploy/edge/compose.yaml` now needs `DOCKER_GID` too (`up` and `down` alike); the
+     acceptance scripts set it from the local socket (`ensureDockerGid` in `tests/poc/harness.ts`).
+     Each stack gets one more network: on a host whose Docker address pool is nearly full, remove
+     the test stacks' networks. The API and the agents keep the real socket: attaching the edge to
+     networks and writing manual certificates go through their Docker API, unchanged. A compromised
+     edge still reads every container's configuration, environment included (`containers/<id>/json`).
+212. **Allowlist of custom edge labels** (H6 and M12, NTA-119; replaces the denylist and owner
+     decision Q11's "any other caddy key"): `validateCustomEdgeLabels` in
+     `packages/contracts/src/edge-labels.ts`, run by `validateResourceSpec`, so the API refuses such
+     a resource when it is stored (`VALIDATION_ERROR`; `EDGE_LABEL_CONFLICT` for the routing keys).
+     Allowed: `header`, `request_header`, `reverse_proxy.header_up` and `header_down` (the only
+     children of the generated `reverse_proxy`, with the exact segment, since `caddy.1_reverse_proxy`
+     would be a second block without upstream), `encode` (`gzip`, `zstd`), `redir`, `rewrite`, `uri`
+     (`strip_prefix`, `strip_suffix`, `replace`), `respond`, `request_body.max_size` and site
+     matchers (`path`, `method`, `header`, `query`, `protocol`, `remote_ip`, `client_ip`, `not`),
+     each with arguments Caddy 2.11.9 adapts and loads (checked with `caddy adapt` and on a live
+     acorn-caddy). Values keep to request and response placeholders (no `{env.*}`, `{$*}`, `{file.*}`,
+     `{system.*}`), refuse backslashes, backquotes, unquoted `#` and half-quoted arguments; at most 64
+     labels of 1024 characters. Regular expressions (`path_regexp`, `uri path_regexp`) stay out: RE2
+     only fails once Caddy loads them. Generated keys are never replaced (the basic auth, a
+     redirect's `redir`), so `explainLabels` no longer reports `user-override`. A spec stored before
+     the allowlist fails its own deployment at the configuration step. Lot J6's `caddy validate`
+     check (`edgeLabelCheck`) stays as a second barrier; its render now drops ordering prefixes too.
+213. **Repository links per project** (M13, NTA-120, owner decision of 2026-12-27): migration
+     `20261226225128_project_git_installations` (`project_git_installations`, cascading with the
+     project and the installation). Owners and admins (`manageGit` on `GitApp`, and the static
+     administrator token) link any repository; anyone else needs the installation in the project's
+     list, or keeps the repository the resource is already linked to. Routes `GET`, `PUT` and
+     `DELETE /projects/:projectId/git/installations[/:installationId]` (rules `read RepositoryLink`
+     and `manageGit GitApp`, audited `git.installation_allowed` and `git.installation_denied`),
+     contract `ProjectGitInstallation`, code `GIT_INSTALLATION_NOT_ALLOWED` (403), CLI `acorn project
+installations allow|deny|list`, and a Repository access panel on the project page; the link
+     dialog offers only the allowed installations below owners and admins. The list starts empty:
+     existing links stay valid, new ones need an owner, an admin or an allowed installation.
+     `GET /git/installations` stays readable by project admins (`PROJECT_ADMIN_EXTRA_GRANTS`).
+214. **Ports of J7**: Compose project `ntacorn-lotj7`, PostgreSQL 55700, Redis 56710, the test edge,
+     proxy and agent on 18960 to 18969; the install test ran as `ntacorn-lotj7-install` on 18970 and
+     18971 (`LOTY_*`). The edge tests reuse an image with `ACORN_CADDY_TEST_IMAGE`.

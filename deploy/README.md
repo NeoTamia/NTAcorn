@@ -24,7 +24,9 @@ same host: both run a container named `acorn-caddy`. Images are pinned by `ACORN
 refused); publishing them needs the owner's approval.
 
 The API mounts the Docker socket and drives the host's engine through the `LocalAgent`: it is
-root-equivalent access. Remote nodes run `acorn-agent` over mutual TLS instead (see
+root-equivalent access. `acorn-caddy` does not: it reads containers, networks and events through
+`acorn-docker-proxy`, a read-only proxy of the socket that answers it alone (lot J7, see
+[docs/install.md](../docs/install.md)). Remote nodes run `acorn-agent` over mutual TLS instead (see
 [docs/multi-node.md](../docs/multi-node.md)).
 
 Health checks report readiness; JSON API logs include a server-generated request ID also returned in
