@@ -1,4 +1,9 @@
-import { API_TOKEN_SCOPES, DEFAULT_ORGANIZATION_ID, LOCAL_SERVER_ID } from "@neotamia/ntacorn-contracts";
+import {
+  API_TOKEN_SCOPES,
+  DEFAULT_ORGANIZATION_ID,
+  LOCAL_SERVER_ID,
+  NOTIFICATION_EVENTS,
+} from "@neotamia/ntacorn-contracts";
 import type {
   Artifact,
   DeploymentError,
@@ -15,12 +20,20 @@ import type {
   ProjectRoleConditions,
   ProjectDefaults,
   ResourceSpec,
+  BackupRetention,
+  BackupTarget,
+  DeploymentError as BackupError,
+  NotificationFilter,
+  SecretProviderScope,
+  SecretRef,
+  SeedSource,
 } from "@neotamia/ntacorn-contracts";
 import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
   check,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -384,12 +397,21 @@ export const variables = pgTable(
     isSecret: boolean("is_secret").notNull().default(false),
     // M3 (NTA-25): `preview` variables apply over `default` ones in preview environments.
     profile: text("profile").notNull().default("default"),
+    // M5: a secret held by a secret provider (SecretRef); the variable then stores no value ('').
+    secretRef: jsonb("secret_ref").$type<SecretRef>(),
+    // M5-A: the secret is mounted as a file there instead of an environment variable.
+    mountPath: text("mount_path"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   t => [
     unique("variables_scope_key").on(t.environmentId, t.resourceId, t.profile, t.key).nullsNotDistinct(),
     check("variables_profile_valid", sql`${t.profile} in ('default', 'preview')`),
+    check(
+      "variables_secret_ref_secret",
+      sql`${t.secretRef} is null or (${t.isSecret} and ${t.value} = '' and jsonb_typeof(${t.secretRef}) = 'object')`
+    ),
+    check("variables_mount_path_secret", sql`${t.mountPath} is null or (${t.isSecret} and ${t.mountPath} ~ '^/')`),
     // I14
     check("variables_key_format", sql`${t.key} ~ '^[A-Za-z_][A-Za-z0-9_]*$'`),
     check("variables_key_not_reserved", sql`${t.key} !~ '^ACORN_'`),
@@ -889,5 +911,314 @@ export const auditEvents = pgTable(
     check("audit_events_outcome_valid", sql`${t.outcome} in ('success', 'denied', 'failure')`),
     check("audit_events_action_format", sql`${t.action} ~ ${AUDIT_ACTION}`),
     check("audit_events_target_consistent", sql`${t.targetId} is null or ${t.targetType} is not null`),
+  ]
+);
+
+// Production of M5 (spec M5 2): secret providers and the frozen secrets of each deployment,
+// notification channels and rules, backup destinations, policies and runs, preview seeds, manual
+// certificates and hourly edge statistics. Settings that hold credentials, frozen secret values and
+// certificate keys are `enc:v1:` ciphertexts of the instance key (Q8): the repositories encrypt them
+// with `productionSecretContext` as associated data.
+
+const ENCRYPTED = (column: AnyPgColumn) => sql`${column} like 'enc:v1:%'`;
+
+export const secretProviders = pgTable(
+  "secret_providers",
+  {
+    id: uuid("id").primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    // Non-secret address shown by the API (Infisical site, Doppler API, Vault address).
+    endpoint: text("endpoint"),
+    // Encrypted JSON SecretProviderSettings.
+    settings: text("settings").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    uniqueIndex("secret_providers_org_name_key").on(t.orgId, t.name),
+    check("secret_providers_kind_valid", sql`${t.kind} in ('builtin', 'infisical', 'doppler', 'vault')`),
+    check("secret_providers_name_length", sql`length(${t.name}) between 1 and 100`),
+    check("secret_providers_settings_encrypted", ENCRYPTED(t.settings)),
+  ]
+);
+
+// Where a provider reads the secrets of a project, or of one of its environments.
+export const secretProviderBindings = pgTable(
+  "secret_provider_bindings",
+  {
+    id: uuid("id").primaryKey(),
+    providerId: uuid("provider_id")
+      .notNull()
+      .references(() => secretProviders.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    // null = every environment of the project
+    environmentId: uuid("environment_id").references(() => environments.id, { onDelete: "cascade" }),
+    scope: jsonb("scope").$type<SecretProviderScope>().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    unique("secret_provider_bindings_scope_key").on(t.providerId, t.projectId, t.environmentId).nullsNotDistinct(),
+    index("secret_provider_bindings_project_idx").on(t.projectId),
+  ]
+);
+
+// M5-B: the secrets a deployment ran with, frozen once (a trigger refuses UPDATE, like the spec
+// snapshot, I6). Restart and rollback read them back; only a new deployment asks the providers.
+export const deploymentSecretSnapshots = pgTable(
+  "deployment_secret_snapshots",
+  {
+    deploymentId: uuid("deployment_id")
+      .notNull()
+      .references(() => deployments.id, { onDelete: "cascade" }),
+    // SecretMountSpec.key
+    key: text("key").notNull(),
+    ref: jsonb("ref").$type<SecretRef>().notNull(),
+    // Provider version, else `hmac:<16 hex>` of the value under the instance key.
+    version: text("version").notNull(),
+    value: text("value").notNull(),
+    createdAt: createdAt(),
+  },
+  t => [
+    primaryKey({ name: "deployment_secret_snapshots_pkey", columns: [t.deploymentId, t.key] }),
+    check("deployment_secret_snapshots_value_encrypted", ENCRYPTED(t.value)),
+    check("deployment_secret_snapshots_version_length", sql`length(${t.version}) between 1 and 128`),
+  ]
+);
+
+export const notificationChannels = pgTable(
+  "notification_channels",
+  {
+    id: uuid("id").primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    // Encrypted JSON NotificationChannelSettings.
+    settings: text("settings").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    lastSentAt: timestamp("last_sent_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    uniqueIndex("notification_channels_org_name_key").on(t.orgId, t.name),
+    check("notification_channels_kind_valid", sql`${t.kind} in ('apprise', 'pushover')`),
+    check("notification_channels_settings_encrypted", ENCRYPTED(t.settings)),
+  ]
+);
+
+const NOTIFICATION_EVENT_LIST = sql.raw(`array[${NOTIFICATION_EVENTS.map(event => `'${event}'`).join(", ")}]::text[]`);
+
+export const notificationRules = pgTable(
+  "notification_rules",
+  {
+    id: uuid("id").primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    // null = every project of the organization
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    channelId: uuid("channel_id")
+      .notNull()
+      .references(() => notificationChannels.id, { onDelete: "cascade" }),
+    events: text("events").array().notNull(),
+    filter: jsonb("filter")
+      .$type<NotificationFilter>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    index("notification_rules_org_idx").on(t.orgId),
+    index("notification_rules_project_idx").on(t.projectId),
+    check(
+      "notification_rules_events_valid",
+      sql`cardinality(${t.events}) > 0 and ${t.events} <@ ${NOTIFICATION_EVENT_LIST}`
+    ),
+  ]
+);
+
+export const backupDestinations = pgTable(
+  "backup_destinations",
+  {
+    id: uuid("id").primaryKey(),
+    orgId: uuid("org_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    // s3://<bucket>/<prefix> or the local path, shown by the API.
+    location: text("location").notNull(),
+    // Encrypted JSON BackupDestinationSettings.
+    settings: text("settings").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    uniqueIndex("backup_destinations_org_name_key").on(t.orgId, t.name),
+    check("backup_destinations_kind_valid", sql`${t.kind} in ('local', 's3')`),
+    check("backup_destinations_settings_encrypted", ENCRYPTED(t.settings)),
+  ]
+);
+
+export const backupPolicies = pgTable(
+  "backup_policies",
+  {
+    id: uuid("id").primaryKey(),
+    resourceId: uuid("resource_id")
+      .notNull()
+      .references(() => resources.id, { onDelete: "cascade" }),
+    source: jsonb("source").$type<BackupTarget>().notNull(),
+    // A destination still used by a policy cannot be removed.
+    destinationId: uuid("destination_id")
+      .notNull()
+      .references(() => backupDestinations.id, { onDelete: "restrict" }),
+    // Five-field cron, UTC (validateCronExpression).
+    schedule: text("schedule").notNull(),
+    retention: jsonb("retention").$type<BackupRetention>().notNull(),
+    encrypt: boolean("encrypt").notNull().default(false),
+    preDeploy: boolean("pre_deploy").notNull().default(false),
+    enabled: boolean("enabled").notNull().default(true),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    index("backup_policies_resource_idx").on(t.resourceId),
+    // The scheduler takes the policies that are due.
+    index("backup_policies_due_idx")
+      .on(t.nextRunAt)
+      .where(sql`${t.enabled}`),
+    check("backup_policies_source_valid", sql`${t.source}->>'kind' in ('volume', 'postgres')`),
+    check("backup_policies_schedule_length", sql`length(${t.schedule}) between 1 and 128`),
+  ]
+);
+
+export const backupRuns = pgTable(
+  "backup_runs",
+  {
+    id: uuid("id").primaryKey(),
+    policyId: uuid("policy_id")
+      .notNull()
+      .references(() => backupPolicies.id, { onDelete: "cascade" }),
+    resourceId: uuid("resource_id")
+      .notNull()
+      .references(() => resources.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("queued"),
+    trigger: text("trigger").notNull(),
+    // Object key in the destination.
+    key: text("key"),
+    sizeBytes: bigint("size_bytes", { mode: "number" }),
+    durationMs: integer("duration_ms"),
+    encrypted: boolean("encrypted").notNull().default(false),
+    error: jsonb("error").$type<BackupError>(),
+    createdAt: createdAt(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  t => [
+    index("backup_runs_policy_idx").on(t.policyId, t.createdAt.desc()),
+    // One backup of a policy at a time.
+    uniqueIndex("backup_runs_one_in_flight_per_policy")
+      .on(t.policyId)
+      .where(sql`${t.status} in ('queued', 'running')`),
+    check("backup_runs_status_valid", sql`${t.status} in ('queued', 'running', 'succeeded', 'failed')`),
+    check("backup_runs_trigger_valid", sql`${t.trigger} in ('schedule', 'manual', 'pre_deploy')`),
+    check("backup_runs_size_positive", sql`${t.sizeBytes} is null or ${t.sizeBytes} >= 0`),
+    check("backup_runs_succeeded_has_key", sql`${t.status} <> 'succeeded' or ${t.key} is not null`),
+  ]
+);
+
+// M5-K: one seed per preview policy, keyed like it by project.
+export const seedPolicies = pgTable(
+  "seed_policies",
+  {
+    projectId: uuid("project_id")
+      .primaryKey()
+      .references(() => previewPolicies.projectId, { onDelete: "cascade" }),
+    // The database resource, by its slug in the template and in every preview.
+    resourceSlug: text("resource_slug").notNull(),
+    source: jsonb("source").$type<SeedSource>().notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    check("seed_policies_resource_slug_format", sql`${t.resourceSlug} ~ ${SLUG}`),
+    check("seed_policies_source_valid", sql`${t.source}->>'kind' in ('s3', 'prod-snapshot')`),
+  ]
+);
+
+// M5-L: one uploaded certificate per domain. The certificate and its chain are public; the key is
+// encrypted.
+export const manualCertificates = pgTable(
+  "manual_certificates",
+  {
+    id: uuid("id").primaryKey(),
+    domainId: uuid("domain_id")
+      .notNull()
+      .references(() => domainAttachments.id, { onDelete: "cascade" }),
+    hosts: text("hosts").array().notNull(),
+    subject: text("subject").notNull(),
+    issuer: text("issuer").notNull(),
+    notBefore: timestamp("not_before", { withTimezone: true }).notNull(),
+    notAfter: timestamp("not_after", { withTimezone: true }).notNull(),
+    // SHA-256 of the leaf DER, hex.
+    fingerprint: text("fingerprint").notNull(),
+    // Leaf then chain, PEM.
+    certificatePem: text("certificate_pem").notNull(),
+    keyPem: text("key_pem").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  t => [
+    uniqueIndex("manual_certificates_domain_key").on(t.domainId),
+    // The daily expiry job reads them by date.
+    index("manual_certificates_expiry_idx").on(t.notAfter),
+    check("manual_certificates_key_encrypted", ENCRYPTED(t.keyPem)),
+    check("manual_certificates_fingerprint_format", sql`${t.fingerprint} ~ '^[0-9a-f]{64}$'`),
+    check("manual_certificates_dates", sql`${t.notBefore} < ${t.notAfter}`),
+    check("manual_certificates_hosts_present", sql`cardinality(${t.hosts}) > 0`),
+  ]
+);
+
+// M5-G: hourly aggregates of the edge's access logs, per server and host.
+export const edgeStatsHourly = pgTable(
+  "edge_stats_hourly",
+  {
+    serverId: uuid("server_id")
+      .notNull()
+      .references(() => servers.id, { onDelete: "cascade" }),
+    host: text("host").notNull(),
+    hour: timestamp("hour", { withTimezone: true }).notNull(),
+    requests: bigint("requests", { mode: "number" }).notNull().default(0),
+    status2xx: bigint("status_2xx", { mode: "number" }).notNull().default(0),
+    status3xx: bigint("status_3xx", { mode: "number" }).notNull().default(0),
+    status4xx: bigint("status_4xx", { mode: "number" }).notNull().default(0),
+    status5xx: bigint("status_5xx", { mode: "number" }).notNull().default(0),
+    bytesOut: bigint("bytes_out", { mode: "number" }).notNull().default(0),
+    p95Ms: doublePrecision("p95_ms"),
+  },
+  t => [
+    primaryKey({ name: "edge_stats_hourly_pkey", columns: [t.serverId, t.host, t.hour] }),
+    // Statistics of a domain, whatever the server.
+    index("edge_stats_hourly_host_idx").on(t.host, t.hour),
+    // On the hour in every time zone that matters (whole-hour offsets); immutable, unlike date_trunc.
+    check("edge_stats_hourly_hour_aligned", sql`extract(epoch from ${t.hour})::bigint % 3600 = 0`),
+    check(
+      "edge_stats_hourly_counts_positive",
+      sql`${t.requests} >= 0 and ${t.status2xx} >= 0 and ${t.status3xx} >= 0 and ${t.status4xx} >= 0 and ${t.status5xx} >= 0 and ${t.bytesOut} >= 0`
+    ),
   ]
 );

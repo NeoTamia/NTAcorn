@@ -1,6 +1,7 @@
 import {
   AcornError,
   isReservedEnvKey,
+  validateVariableInputs,
   type ConfigVariable,
   type Variable,
   type VariableProfile,
@@ -26,11 +27,18 @@ const scopeFilter = (scope: VariableScope) =>
     eq(variables.profile, scope.profile ?? "default")
   );
 
-/** Secret values never leave the repository through the API view (Q8). */
+/** Secret values never leave the repository through the API view (Q8); a provider reference does (M5). */
 function toVariable(row: VariableRow): Variable {
   const profile = row.profile as VariableProfile;
   return row.isSecret
-    ? { key: row.key, isSecret: true, profile, updatedAt: row.updatedAt }
+    ? {
+        key: row.key,
+        isSecret: true,
+        profile,
+        ...(row.secretRef ? { secretRef: row.secretRef } : {}),
+        ...(row.mountPath ? { mountPath: row.mountPath } : {}),
+        updatedAt: row.updatedAt,
+      }
     : { key: row.key, value: row.value, isSecret: false, profile, updatedAt: row.updatedAt };
 }
 
@@ -48,7 +56,10 @@ export function createVariableRepository(db: Database, cipher: SecretCipher | un
         if (seen.has(variable.key)) throw new AcornError("VALIDATION_ERROR", `${variable.key} is listed twice`);
         seen.add(variable.key);
       }
-      if (!cipher && input.some(variable => variable.isSecret && variable.value !== undefined))
+      const invalid = validateVariableInputs(input)[0];
+      if (invalid)
+        throw new AcornError("VALIDATION_ERROR", `${invalid.path}: ${invalid.message}`, { path: invalid.path });
+      if (!cipher && input.some(variable => variable.isSecret && variable.value !== undefined && !variable.secretRef))
         throw new AcornError("UNSUPPORTED", "Secret variables need an instance key (ACORN_SECRET_KEY_FILE)");
       await guarded(
         {
@@ -73,13 +84,17 @@ export function createVariableRepository(db: Database, cipher: SecretCipher | un
                 resourceId: scope.resourceId ?? null,
                 profile: scope.profile ?? "default",
                 key: variable.key,
-                isSecret: variable.isSecret ?? false,
+                // M5: a provider reference is a secret whatever `isSecret` says, and stores no value.
+                isSecret: (variable.isSecret ?? false) || variable.secretRef !== undefined,
+                secretRef: variable.secretRef ?? null,
+                mountPath: variable.mountPath ?? null,
               };
+              if (variable.secretRef) return { ...row, value: "" };
               if (variable.value === undefined) {
                 // The API never returns secret values: an absent value keeps the stored secret. The
                 // ciphertext stays valid because its associated data is the same scope and key.
                 const previous = stored.get(variable.key);
-                if (!row.isSecret || !previous?.isSecret)
+                if (!row.isSecret || !previous?.isSecret || previous.secretRef)
                   throw new AcornError(
                     "VALIDATION_ERROR",
                     `${variable.key}: a value is required unless the variable is an existing secret`
@@ -118,9 +133,12 @@ export function createVariableRepository(db: Database, cipher: SecretCipher | un
       }
       return [...chosen.values()].map((row): ConfigVariable => ({
         key: row.key,
-        value: row.isSecret ? decrypt(cipher, row) : row.value,
+        // A provider reference has no value here: the secrets step resolves it at apply time (M5-A).
+        value: row.secretRef ? "" : row.isSecret ? decrypt(cipher, row) : row.value,
         isSecret: row.isSecret,
         level: row.resourceId ? "resource" : "environment",
+        ...(row.secretRef ? { secretRef: row.secretRef } : {}),
+        ...(row.mountPath ? { mountPath: row.mountPath } : {}),
       }));
     },
     async copy(from, to) {
@@ -133,8 +151,10 @@ export function createVariableRepository(db: Database, cipher: SecretCipher | un
           profile: to.profile ?? "default",
           key: row.key,
           isSecret: row.isSecret,
+          secretRef: row.secretRef,
+          mountPath: row.mountPath,
         };
-        if (!row.isSecret) return { ...target, value: row.value };
+        if (!row.isSecret || row.secretRef) return { ...target, value: row.value };
         // The associated data names the scope: a secret is encrypted again for its new one.
         if (!cipher)
           throw new AcornError("UNSUPPORTED", "Secret variables need an instance key (ACORN_SECRET_KEY_FILE)");

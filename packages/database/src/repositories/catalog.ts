@@ -54,6 +54,7 @@ import {
   type WebhookDeliveryRepository,
 } from "./git";
 import { createDeploymentHistoryRepository } from "./history";
+import { createProductionRepositories, type ProductionRepositories } from "./production";
 import { createEnvironmentRepository, createInstanceRepository, createProjectRepository } from "./projects";
 import { createDomainRepository, createResourceRepository } from "./resources";
 import { createJoinTokenRepository, createServerRepository } from "./servers";
@@ -313,7 +314,7 @@ export interface DeploymentHistoryRepository {
   listEvents(deploymentId: string, afterId?: number): Promise<DeploymentEvent[]>;
 }
 
-export interface Repositories {
+export interface Repositories extends ProductionRepositories {
   instance: InstanceSettingsRepository;
   projects: ProjectRepository;
   environments: EnvironmentRepository;
@@ -342,12 +343,14 @@ export interface Repositories {
   /** Pending device codes of `acorn login` (in auth_verification). */
   deviceLogins: DeviceLoginRepository;
   auditEvents: AuditEventRepository;
+  // M5 (spec M5 2): see ProductionRepositories (production.ts).
 }
 
 export interface RepositoryOptions {
   /**
-   * Encrypts secret variables and the secrets of the Git integration (Q8, M3-C). Without it, they
-   * are refused with UNSUPPORTED.
+   * Encrypts secret variables, the secrets of the Git integration (Q8, M3-C) and those of M5
+   * (provider and channel settings, frozen secrets, certificate keys). Without it, they are refused
+   * with UNSUPPORTED.
    */
   cipher?: SecretCipher | undefined;
 }
@@ -366,5 +369,6 @@ export function createRepositories(db: Database, options: RepositoryOptions = {}
     ...createGitRepositories(db, options.cipher),
     ...createAuthRepositories(db),
     auditEvents: createAuditEventRepository(db),
+    ...createProductionRepositories(db, options.cipher),
   };
 }
