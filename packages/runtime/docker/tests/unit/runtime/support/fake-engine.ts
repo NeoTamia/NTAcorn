@@ -44,6 +44,8 @@ export interface FakeEngine extends EngineClient {
   containers: Map<string, FakeContainer>;
   volumes: Map<string, VolumeInspect & { Labels: Labels }>;
   images: Set<string>;
+  /** Labels of an image, which its containers inherit. */
+  imageLabels: Map<string, Labels>;
   calls: string[];
   /** Exit code and output of a started container, by command (probes). */
   onStart?: (container: FakeContainer) => { exitCode: number; output?: string } | undefined;
@@ -58,6 +60,7 @@ export function createFakeEngine(): FakeEngine {
     containers: new Map(),
     volumes: new Map(),
     images: new Set(),
+    imageLabels: new Map(),
     calls: [],
     reachable: true,
 
@@ -242,7 +245,9 @@ export function createFakeEngine(): FakeEngine {
     },
 
     async inspectImage(ref) {
-      return engine.images.has(ref) ? { Id: ref } : null;
+      if (!engine.images.has(ref)) return null;
+      const labels = engine.imageLabels.get(ref);
+      return labels ? { Id: ref, Config: { Labels: labels } } : { Id: ref };
     },
     async pullImage(ref) {
       engine.calls.push(`image pull ${ref}`);

@@ -102,6 +102,27 @@ const IDENTITY: LineRedactor = { redact: line => line };
 
 const DEFAULT_STARTUP_DELAY_MS = 10_000;
 
+/**
+ * Edge labels (caddy-docker-proxy's prefix, `caddy` and `caddy_<n>`). caddy-docker-proxy reads them on
+ * every container of the daemon, and a container inherits the labels of its image: only the labels
+ * the emitter writes may route (I10, security review).
+ */
+const EDGE_LABEL = /^caddy(?:$|[._])/;
+
+function foreignEdgeLabels(labels: Labels | null | undefined, emitted: Labels): string[] {
+  return Object.entries(labels ?? {})
+    .filter(([key, value]) => EDGE_LABEL.test(key) && emitted[key] !== value)
+    .map(([key]) => key)
+    .toSorted();
+}
+
+const edgeLabelConflict = (service: string, keys: string[]) =>
+  new AcornError(
+    "EDGE_LABEL_CONFLICT",
+    `The image of ${service} carries edge labels (${keys.slice(0, 5).join(", ")}): only NTAcorn routes traffic`,
+    { service }
+  );
+
 const step = (ctx: RuntimeContext, name: string, message: string) =>
   ctx.emit({ type: "step", message, data: { step: name } });
 
@@ -359,6 +380,18 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
 
       const emitted = await prepareSecrets(spec, secrets);
       const file = emitter.emit(spec, { edge, ...(emitted ? { secrets: emitted } : {}) });
+      // An image is refused before it runs when it carries edge labels; the builders pulled or built
+      // it on this node, so it is normally present (else the containers are checked below).
+      for (const [key, service] of Object.entries(file.services)) {
+        const image = await engineStep(
+          "RUNTIME_APPLY_FAILED",
+          `Could not inspect the image of ${key}`,
+          { project },
+          () => engine.inspectImage(service.image)
+        );
+        const inherited = foreignEdgeLabels(image?.Config?.Labels, {});
+        if (inherited.length > 0) throw edgeLabelConflict(key, inherited);
+      }
       if (ctx.signal.aborted) throw ctx.signal.reason;
       step(ctx, "compose", `Starting ${project}`);
       await compose.up({
@@ -369,6 +402,16 @@ export function createDockerRuntime(options: DockerRuntimeOptions): RuntimeAdapt
       });
 
       const after = (await projectContainers(engine, project)).filter(container => owns(container.Labels ?? undefined));
+      for (const container of after) {
+        const key = serviceOf(container);
+        const foreign = foreignEdgeLabels(container.Labels, file.services[key]?.labels ?? {});
+        if (foreign.length === 0) continue;
+        await removeContainers(
+          after.map(entry => entry.Id),
+          project
+        );
+        throw edgeLabelConflict(key, foreign);
+      }
       const byService = new Map(after.map(container => [serviceOf(container), container]));
       const networkNames = new Map(spec.networks.map(network => [network.key, network.name]));
       for (const service of spec.services) {
