@@ -1,3 +1,5 @@
+import { createAuditService } from "../audit/service";
+import { createAuthService } from "../auth/service";
 import { createStatusReporting } from "../git/reporting";
 import { createCatalogService } from "./catalog";
 import { createDeletionService } from "./deletion";
@@ -38,6 +40,9 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     servers: createServerService(dependencies),
     git: createGitService(dependencies, find, { engine, previews }),
     previews,
+    // M4: users, invitations, API tokens and sign-in (lot U), the audit log (lot V).
+    auth: createAuthService(dependencies),
+    audit: createAuditService(dependencies),
     /** Resolves once the background deletions and the GitHub reports are done (tests, shutdown). */
     async idle() {
       await tasks.idle();
