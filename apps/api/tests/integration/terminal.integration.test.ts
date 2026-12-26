@@ -24,7 +24,7 @@ import {
   TEST_ADMIN_PRINCIPAL,
   TEST_PRINCIPALS,
   createFakeAuditLog,
-  createFakeAuthorizer,
+  TEST_PROJECT_ID,
 } from "@neotamia/ntacorn-test-utils";
 import {
   createCsr,
@@ -36,6 +36,8 @@ import {
 } from "@neotamia/ntacorn-transport-mtls";
 import { createLocalAgent } from "@/agent/local";
 import { createApp } from "@/app";
+import { createAuditService } from "@/audit/service";
+import { createAuthzService } from "@/authz/service";
 import type { ControlPlane } from "@/control-plane";
 import type { Lookups } from "@/control-plane/types";
 import { createDockerTerminals as createLocalDockerTerminals, createTerminalService } from "@/terminal";
@@ -61,7 +63,7 @@ const instanceId = Bun.randomUUIDv7();
 const serverId = Bun.randomUUIDv7();
 const now = new Date();
 const project: Project = {
-  id: Bun.randomUUIDv7(),
+  id: TEST_PROJECT_ID,
   orgId: Bun.randomUUIDv7(),
   slug: "lotx",
   name: "Lot X",
@@ -136,23 +138,42 @@ function docker$(...args: string[]): string {
 async function startApi(options: { idleTimeoutMs?: number; agent?: AgentClient } = {}) {
   const agent = options.agent ?? remote;
   const agents: AgentRegistry = { forServer: () => agent, forEnvironment: async () => agent };
-  const audit = createFakeAuditLog();
-  // `terminal` for the administrator only: the viewer is refused, as V's abilities will (M4-E).
-  const authorizer = createFakeAuthorizer(principal => principal.kind === "admin");
+  // Lot V's guard and abilities, as in the API: the administrator may, the viewer may not (M4-E).
+  const auditLog = createFakeAuditLog();
+  const audit = createAuditService({ repositories: { auditEvents: auditLog }, log: () => undefined } as never);
+  const authz = createAuthzService({
+    repositories: {
+      environments: { findById: async (id: string) => (id === environment.id ? environment : null) },
+      resources: { findById: async (id: string) => (id === resource.id ? resource : null) },
+    },
+    store: {},
+  } as never);
   const terminal = createTerminalService(
-    { agents, log: recordLog, terminal: { idleTimeoutMs: options.idleTimeoutMs, authorizer, audit } },
+    {
+      agents,
+      log: recordLog,
+      terminal: { idleTimeoutMs: options.idleTimeoutMs, authorizer: authz.authorizer, audit },
+    },
     find
   );
   const app = createApp({
     corsOrigins: [],
     isDatabaseReady: async () => true,
     authenticator,
-    controlPlane: { terminal } as unknown as ControlPlane,
+    controlPlane: { terminal, authz, audit } as unknown as ControlPlane,
   });
   await new Promise<void>(resolve => app.listen({ hostname: "127.0.0.1", port: 0 }, () => resolve()));
   const port = app.server?.port;
   if (!port) throw new Error("The test API did not listen");
-  return { app, audit, authorizer, origin: `http://127.0.0.1:${port}`, stop: () => app.stop() };
+  return {
+    app,
+    audit: auditLog,
+    origin: `http://127.0.0.1:${port}`,
+    stop: async () => {
+      await audit.idle();
+      await app.stop();
+    },
+  };
 }
 
 async function createSession(origin: string, token = ADMIN_TOKEN, body: object = { cols: 80, rows: 24 }) {
@@ -319,13 +340,16 @@ describe.skipIf(!docker)("browser terminal over the agent (M4-E)", () => {
         // Audited, with no byte of the session.
         await Bun.sleep(50);
         expect(api.audit.events.map(event => event.action)).toEqual(["terminal.opened", "terminal.closed"]);
+        // `terminal.opened` by the guard when the session was issued, `terminal.closed` by the terminal.
         expect(api.audit.events[0]).toMatchObject({
           actor: { subject: "admin", kind: "admin" },
           target: { type: "Resource", id: resource.id },
-          data: { sessionId: session.sessionId, serverId },
+          outcome: "success",
         });
-        expect(api.audit.events[1]?.data).toMatchObject({ reason: "exited", exitCode: 3 });
-        expect(api.authorizer.checks.at(-1)).toMatchObject({ action: "terminal", allowed: true });
+        expect(api.audit.events[1]).toMatchObject({
+          target: { type: "Resource", id: resource.id },
+          data: { sessionId: session.sessionId, reason: "exited", exitCode: 3 },
+        });
         const logged = logLines.join("\n");
         expect(logged).toContain("terminal.opened");
         expect(logged).not.toContain("lotx-42");
@@ -363,13 +387,15 @@ describe.skipIf(!docker)("browser terminal over the agent (M4-E)", () => {
     async () => {
       const api = await startApi();
       try {
+        // The viewer of the project reads the resource but has no `terminal` (V's abilities).
         const denied = await createSession(api.origin, VIEWER_TOKEN);
         expect(denied.status).toBe(403);
         expect(await denied.json()).toMatchObject({ code: "FORBIDDEN" });
-        expect(api.authorizer.checks.at(-1)).toMatchObject({
-          action: "terminal",
-          allowed: false,
-          subject: { type: "Resource", id: resource.id, environment: { kind: "permanent", serverId } },
+        await Bun.sleep(50);
+        expect(api.audit.events.at(-1)).toMatchObject({
+          action: "authz.denied",
+          outcome: "denied",
+          data: { capability: "terminal" },
         });
         const anonymous = await createSession(api.origin, "nobody");
         expect(anonymous.status).toBe(401);
@@ -390,6 +416,9 @@ describe.skipIf(!docker)("browser terminal over the agent (M4-E)", () => {
         await forged.until(() => forged.state.closeCode !== undefined, "the refusal");
         expect(forged.state.closeCode).toBe(TERMINAL_CLOSE_CODES.expired);
         expect(api.audit.events.filter(event => event.action === "terminal.opened")).toHaveLength(1);
+        // Only the session that opened is recorded closed: the refused sockets opened nothing.
+        await Bun.sleep(50);
+        expect(api.audit.events.filter(event => event.action === "terminal.closed")).toHaveLength(1);
       } finally {
         await api.stop();
       }

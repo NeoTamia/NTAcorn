@@ -30,8 +30,9 @@ import { createTerminalTokenSigner, type TerminalTokenSigner } from "./token";
 // the resource and keeps a pending session for TERMINAL_SESSION_TTL_MS behind a signed token;
 // `connect` relays one WebSocket: it waits for the `open` frame with that token (single use), opens
 // the exec on the agent of the resource's server, then copies input, resizes and output until the
-// process exits, the browser goes, or TERMINAL_IDLE_TIMEOUT_MS pass without input. Opening and
-// closing are audited; what goes through the session is never logged nor recorded.
+// process exits, the browser goes, or TERMINAL_IDLE_TIMEOUT_MS pass without input. The guard of
+// routes/v1.ts audits `terminal.opened` when it issues the session; this service records
+// `terminal.closed`. What goes through the session is never logged nor recorded.
 
 export interface TerminalOptions {
   /** Without input for this long, a session closes. Default TERMINAL_IDLE_TIMEOUT_MS (15 min). */
@@ -39,13 +40,13 @@ export interface TerminalOptions {
   /** How long a session token stays valid. Default TERMINAL_SESSION_TTL_MS. */
   sessionTtlMs?: number | undefined;
   /**
-   * The CASL authorizer (lot V). Absent: only the static administrator token (`admin`, treated as an
-   * owner) may open a terminal, until V wires the authorizer.
+   * The CASL authorizer (lot V's, as the guard uses it). Absent: only the static administrator
+   * token (`admin`, treated as an owner) may open a terminal.
    */
   authorizer?: Authorizer | undefined;
   /**
-   * Where `terminal.opened` and `terminal.closed` go. Default `repositories.auditEvents` (lot V).
-   * A failed record is logged and never ends the session.
+   * Where `terminal.closed` goes: lot V's audit service. Default `repositories.auditEvents`. A
+   * failed record is logged and never ends the session.
    */
   audit?: AuditLog | undefined;
   /** Signing key of the session tokens. Default 32 random bytes per process. */
@@ -130,7 +131,7 @@ export function createTerminalService(dependencies: TerminalServiceDependencies,
 
   async function audit(
     session: PendingSession,
-    action: "terminal.opened" | "terminal.closed",
+    action: "terminal.closed",
     data: Record<string, string | number | boolean>
   ): Promise<void> {
     if (!auditLog) return;
@@ -286,8 +287,8 @@ export function createTerminalService(dependencies: TerminalServiceDependencies,
         state = "open";
         startedAt = performance.now();
         touch();
+        // `terminal.opened` is audited by the guard when the session is issued (authz/routes.ts).
         log("info", "terminal.opened", { resourceId: found.resourceId, serverId: found.serverId });
-        void audit(found, "terminal.opened", found.serverId ? { serverId: found.serverId } : {});
         sink.text({ type: "ready", sessionId: found.sessionId, idleTimeoutMs });
         const live = channel;
         void (async () => {

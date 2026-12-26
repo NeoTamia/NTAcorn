@@ -1,5 +1,5 @@
 export { createDockerTerminals, type DockerTerminalOptions, type OpenTerminal } from "./docker";
-export { terminalRoutes } from "./routes";
+export { terminalSessionRoutes, terminalSocketRoutes } from "./routes";
 export {
   createTerminalService,
   type RequestOrigin,
