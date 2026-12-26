@@ -1,0 +1,32 @@
+# Test-only additions to the instance install.sh wrote in /opt/acorn of the `host` Docker-in-Docker
+# (tests/m5/run.ts). install.sh itself runs unchanged; the run then applies this file once with
+#   docker compose --project-directory /opt/acorn -f compose.yaml -f <this file> --env-file .env up -d
+# Nothing here exists on a real server:
+#
+# - the outside services (Vault, the S3 server, Infisical, Loki, OTLP, Apprise, Pushover, GitHub)
+#   listen on the machine's loopback; the run relays them on the gateway of the Compose network,
+#   which the API container reaches by these names. `*.localhost` would not do: Bun maps it to the
+#   loopback in any container, whatever /etc/hosts says;
+# - the log forwarders of the local server (M5-F): ACORN_LOG_FORWARD_FILE, a file since an OTLP
+#   header may hold a credential, here the fake Loki and the fake OTLP collector;
+# - the fake GitHub clones over file://: its repositories are mounted at the path of their clone URL,
+#   and ACORN_GIT_ALLOW_FILE_URLS lets the git fetcher accept it (never set on a real server).
+services:
+  api:
+    environment:
+      ACORN_LOG_FORWARD_FILE: /etc/acorn-m5/log-forward.json
+      ACORN_GITHUB_API_URL: ${M5_GITHUB_URL:?set M5_GITHUB_URL}
+      ACORN_GITHUB_WEB_URL: ${M5_GITHUB_URL:?set M5_GITHUB_URL}
+      ACORN_GIT_ALLOW_FILE_URLS: "true"
+    extra_hosts:
+      - "vault.m5.test:${M5_GATEWAY:?set M5_GATEWAY}"
+      - "infisical.m5.test:${M5_GATEWAY:?set M5_GATEWAY}"
+      - "loki.m5.test:${M5_GATEWAY:?set M5_GATEWAY}"
+      - "otlp.m5.test:${M5_GATEWAY:?set M5_GATEWAY}"
+      - "apprise.m5.test:${M5_GATEWAY:?set M5_GATEWAY}"
+      - "pushover.m5.test:${M5_GATEWAY:?set M5_GATEWAY}"
+      - "s3.m5.test:${M5_GATEWAY:?set M5_GATEWAY}"
+      - "github.m5.test:${M5_GATEWAY:?set M5_GATEWAY}"
+    volumes:
+      - /m5/log-forward.json:/etc/acorn-m5/log-forward.json:ro
+      - ${M5_GIT_ROOT:?set M5_GIT_ROOT}:${M5_GIT_ROOT:?set M5_GIT_ROOT}:ro

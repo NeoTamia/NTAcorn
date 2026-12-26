@@ -73,11 +73,12 @@
     "test:acceptance:m2": "bun tests/poc/m2.ts",
     "test:acceptance:m3": "bun tests/poc/m3.ts",
     "test:acceptance:m4": "bun tests/m4/run.ts",
+    "test:acceptance:m5": "bun tests/m5/run.ts",
     "test:coverage": "turbo run test:coverage --env-mode=loose",
     "test:e2e": "bun --env-file=.env tooling/assert-test-database.ts && bun --env-file=.env playwright test",
     "test:integration": "bun --env-file=.env tooling/assert-test-database.ts && bun --env-file=.env turbo run test:integration --concurrency=1 --env-mode=loose",
     "test:unit": "turbo run test:unit",
-    "typecheck": "turbo run typecheck && tsc -p tests/poc && tsc -p tests/m4",
+    "typecheck": "turbo run typecheck && tsc -p tests/poc && tsc -p tests/m4 && tsc -p tests/m5",
     "test:install": "sh deploy/install/tests/run.sh"
   },
   "devDependencies": {
