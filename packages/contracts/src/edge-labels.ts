@@ -106,16 +106,25 @@ function tokenProblem(token: Token): string | undefined {
 type Matchers = ReadonlySet<string>;
 type Check = (tokens: readonly Token[], matchers: Matchers) => string | undefined;
 
+/** Children named by a predicate rather than listed: the fields of a header block. */
+interface FieldChildren {
+  accepts: (name: string) => boolean;
+  rule: (name: string) => Rule;
+  what: string;
+}
+
 interface Rule {
   value: Check;
   /** Allowed children by name, or one rule per name a predicate accepts (header fields). */
-  children?:
-    Readonly<Record<string, Rule>> | { accepts: (name: string) => boolean; rule: (name: string) => Rule; what: string };
+  children?: Readonly<Record<string, Rule>> | FieldChildren;
   /** A block that is empty without children: a matcher, `not`. */
   needsChild?: boolean;
   /** With children, the value may only name a matcher (`header /api/*` and its fields). */
   matcherOnlyWithChildren?: boolean;
 }
+
+const isFieldChildren = (children: Rule["children"]): children is FieldChildren =>
+  typeof (children as Partial<FieldChildren> | undefined)?.accepts === "function";
 
 const isMatcherToken = (token: Token | undefined): boolean =>
   token !== undefined && !token.quoted && (token.text === "*" || /^[/@]/.test(token.text));
@@ -335,7 +344,7 @@ function ruleOf(key: string, hasChildren: boolean): Rule | string {
     const name = edgeDirectiveName(segment);
     const children = rule.children;
     if (!children) return `${path} takes no sub-directive`;
-    if ("accepts" in children) {
+    if (isFieldChildren(children)) {
       if (!children.accepts(name)) return `${segment} is not ${children.what} of ${path}`;
       rule = children.rule(name);
     } else {
