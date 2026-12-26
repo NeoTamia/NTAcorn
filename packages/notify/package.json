@@ -1,0 +1,28 @@
+{
+  "name": "@neotamia/ntacorn-notify",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Notifiers: Apprise through apprise-api, Pushover through its REST API.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./apprise": "./src/apprise/index.ts",
+    "./pushover": "./src/pushover/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
+    "test:integration": "bun test --pass-with-no-tests tests/integration",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@neotamia/ntacorn-contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@neotamia/ntacorn-config": "workspace:*",
+    "@neotamia/ntacorn-test-utils": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}
