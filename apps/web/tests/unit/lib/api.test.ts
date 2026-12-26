@@ -27,7 +27,7 @@ describe("API failures", () => {
     expect(toApiFailure({ status: 503, value: new TypeError("Failed to fetch") }).status).toBe(0);
     expect(toApiFailure(new Error("boom")).status).toBe(0);
     expect(toApiFailure({ status: 502, value: "Bad gateway" })).toEqual({ status: 502, title: "Request failed (502)" });
-    expect(toApiFailure({ status: 401, value: "" }).title).toBe("The API rejected the token");
+    expect(toApiFailure({ status: 401, value: "" }).title).toBe("Sign in again");
   });
 });
 

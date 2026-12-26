@@ -1,7 +1,7 @@
 import { mountSuspended } from "@nuxt/test-utils/runtime";
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import LoginPage from "~/pages/login.vue";
+import LoginPage from "~/pages/auth/login.vue";
 import ProjectsPage from "~/pages/index.vue";
 import ResourcePage from "~/pages/resources/[resourceId].vue";
 import DeploymentPage from "~/pages/deployments/[deploymentId].vue";
@@ -72,23 +72,26 @@ describe("projects page", () => {
 });
 
 describe("login page", () => {
+  // These fakes serve no GET /auth-config (an API before lot U): the token form is the only one.
   test("refuses a token that is too short without calling the API", async () => {
     useToken().clearToken();
     const fake = serve();
     const wrapper = await mountSuspended(LoginPage);
-    await wrapper.get("input").setValue("short");
-    await wrapper.get("form").trigger("submit");
+    await settle();
+    await wrapper.get("#token").setValue("short");
+    await wrapper.get("#token-form").trigger("submit");
     await settle();
     expect(wrapper.get('[role="alert"]').text()).toContain("at least 32 characters");
-    expect(fake.calls).toHaveLength(0);
+    expect(fake.calls.filter(call => call.url.endsWith("/projects"))).toHaveLength(0);
   });
 
   test("stores a token the API accepts, even before the routes are implemented", async () => {
     useToken().clearToken();
     serve({ "GET /projects": problem(501, "NOT_IMPLEMENTED", "Not implemented yet") });
     const wrapper = await mountSuspended(LoginPage);
-    await wrapper.get("input").setValue(`  ${TOKEN}  `);
-    await wrapper.get("form").trigger("submit");
+    await settle();
+    await wrapper.get("#token").setValue(`  ${TOKEN}  `);
+    await wrapper.get("#token-form").trigger("submit");
     await settle();
     expect(useToken().token.value).toBe(TOKEN);
     expect(sessionStorage.getItem("ntacorn:admin-token")).toBe(TOKEN);
@@ -98,8 +101,9 @@ describe("login page", () => {
     useToken().clearToken();
     serve({ "GET /projects": problem(401, "UNAUTHORIZED", "Authentication required") });
     const wrapper = await mountSuspended(LoginPage);
-    await wrapper.get("input").setValue(TOKEN);
-    await wrapper.get("form").trigger("submit");
+    await settle();
+    await wrapper.get("#token").setValue(TOKEN);
+    await wrapper.get("#token-form").trigger("submit");
     await settle();
     expect(wrapper.get('[role="alert"]').text()).toContain("rejected this token");
     expect(useToken().token.value).toBeNull();
