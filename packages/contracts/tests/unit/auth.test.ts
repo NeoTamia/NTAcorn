@@ -259,6 +259,7 @@ describe("M4 error codes", () => {
     ["INVITATION_INVALID", 410],
     ["TWO_FACTOR_REQUIRED", 401],
     ["TOKEN_EXPIRED", 401],
+    ["RATE_LIMITED", 429],
   ] as const)("%s answers %d", (code, status) => {
     expect(ERROR_DETAILS[code].status).toBe(status);
   });
