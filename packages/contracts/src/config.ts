@@ -157,12 +157,6 @@ export interface LinkedResource {
   slug: string;
   environmentId: string;
   spec: ResourceSpec;
-  /**
-   * M5-J: the decrypted connection URL of a postgres target (its DATABASE_URL_VARIABLE), for the
-   * apply-time delivery of the binding's secrets only, like the decrypted `variables`. Absent for
-   * other targets.
-   */
-  databaseUrl?: string | undefined;
 }
 
 export interface MergeResult {
