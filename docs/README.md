@@ -1258,3 +1258,7 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      status misses a queued deployment. It reads them again when the variables editor opens and
      follows them while one runs; the `preview` profile says nothing, since previews copy the
      variables when they deploy. Resolves item 7 of the M4 acceptance's open points.
+202. **The resource page opens the terminal** (NTA-102) in the palette's `TerminalDialog`, behind
+     `useCan("terminal", ...)` on the resource with its environment's attributes, and not while the
+     resource is being deleted, as the palette does. Resolves item 9 of the M4 acceptance's open
+     points.

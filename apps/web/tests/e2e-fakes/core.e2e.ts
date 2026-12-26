@@ -215,7 +215,7 @@ test("a viewer sees the same screens without any action", async ({ page, request
     "Revision 4, deploying now"
   );
   await expect(page.getByRole("list", { name: "Deployment history" })).toContainText("rev 4");
-  for (const name of ["Deploy", "Restart", "Stop", "Edit"]) {
+  for (const name of ["Deploy", "Restart", "Stop", "Edit", "Terminal"]) {
     // oxlint-disable-next-line no-await-in-loop -- one assertion per button
     await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   }

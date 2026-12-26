@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { Pencil } from "@lucide/vue";
+  import { Pencil, SquareTerminal } from "@lucide/vue";
   import { TabsContent } from "reka-ui";
   import { subjectIn } from "~/lib/authz";
   import { describeResourceSource, exposedPort } from "~/lib/format";
@@ -43,6 +43,17 @@
   const subject = computed(() => subjectIn("Resource", env.value, resourceId.value));
   const canManage = useCan("manage", () => subject.value);
   const editOpen = ref(false);
+
+  // NTA-102: the terminal of the resource, as the palette opens it, for whoever holds the terminal
+  // capability on it. A resource being deleted has nothing left to attach to.
+  const canTerminal = useCan("terminal", () => subject.value);
+  const terminalOpen = ref(false);
+  const terminalWhere = computed(() =>
+    trail.value
+      .slice(1)
+      .map(item => item.label)
+      .join(" / ")
+  );
 
   const tabs = [
     { value: "deployments", label: "Deployments" },
@@ -108,6 +119,13 @@
           <template #actions>
             <AppRefreshButton :pending="resource.pending.value" @refresh="refreshAll" />
             <UiButton v-if="canManage" variant="outline" size="sm" @click="editOpen = true"><Pencil /> Edit</UiButton>
+            <UiButton
+              v-if="canTerminal && resource.data.value.status !== 'deleting'"
+              variant="outline"
+              size="sm"
+              @click="terminalOpen = true"
+              ><SquareTerminal /> Terminal</UiButton
+            >
             <AppResourceActions :resource="resource.data.value" :subject="subject" @changed="afterAction" />
           </template>
         </AppPageHeader>
@@ -195,6 +213,13 @@
           :resource="resource.data.value"
           @saved="afterEdit"
           @reload="refreshAll"
+        />
+        <TerminalDialog
+          v-if="canTerminal"
+          v-model:open="terminalOpen"
+          :resource-id="resource.data.value.id"
+          :resource-name="resource.data.value.name"
+          :where="terminalWhere"
         />
       </template>
     </template>

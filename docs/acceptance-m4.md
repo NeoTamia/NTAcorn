@@ -202,6 +202,7 @@ Left open, to turn into tickets:
    `https://api-production-shop.apps.acorn.m4.localhost/` while this edge listens on 18681. Only an
    edge on another port than 443 is concerned.
 9. **The terminal is reachable from the command palette only**, not from the resource page.
+   **Resolved (NTA-102)**: the resource page has a Terminal button for whoever may open one.
 
 Notes on the test world, not defects: the run reports the CI of a pushed commit as pending before
 it delivers the `push`, as a workflow starting would, so that the CI gate is what releases the

@@ -95,3 +95,19 @@ test("opens the terminal of a resource and echoes a command", async ({ page }, t
   await expect(dialog.getByTestId("terminal-status")).toContainText("The shell exited. Exit code 0.");
   await expect(dialog.getByRole("button", { name: "Reconnect" })).toBeVisible();
 });
+
+test("opens the terminal from the resource page (NTA-102)", async ({ page }, testInfo) => {
+  await signIn(page);
+  await page.goto(`/resources/${ids.web}`);
+  await expect(page.getByRole("heading", { name: "Web", level: 1 })).toBeVisible();
+  await shot(page, testInfo, "resource-page-terminal-button");
+  await page.getByRole("button", { name: "Terminal" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Terminal: Web" });
+  await expect(dialog).toContainText("Shop / Production");
+  await expect(dialog.getByTestId("terminal-status")).toContainText("Connected to Web.");
+  await page.keyboard.type("echo from-the-resource-page");
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByTestId("terminal")).toContainText("from-the-resource-page");
+  await shot(page, testInfo, "resource-terminal");
+});
