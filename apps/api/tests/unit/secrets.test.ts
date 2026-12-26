@@ -61,6 +61,44 @@ describe("builtin provider (M5-C)", () => {
     });
   });
 
+  test("resolves the DATABASE_URL of a postgres database the resource binds to, nothing else of it (M5-J)", async () => {
+    const DB = "0194d2f0-0000-7000-8000-0000000000d1";
+    const UNBOUND = "0194d2f0-0000-7000-8000-0000000000d2";
+    const database = { type: "database", engine: "postgres", version: "18" };
+    const resources = new Map<string, object>([
+      [RESOURCE, { environmentId: ENV, spec: { type: "container", bindings: [{ resourceId: DB }] } }],
+      [DB, { environmentId: ENV, spec: database }],
+      [UNBOUND, { environmentId: ENV, spec: database }],
+    ]);
+    const bound = createBuiltinProvider(
+      {
+        variables: {
+          resolve: async ({ resourceId }: { resourceId: string }) =>
+            resourceId === DB
+              ? [
+                  {
+                    key: "DATABASE_URL",
+                    value: "postgres://postgres:pw@db.production:5432/postgres",
+                    isSecret: true,
+                    level: "resource",
+                  },
+                  { key: "POSTGRES_PASSWORD", value: "pw", isSecret: true, level: "resource" },
+                ]
+              : stored,
+        },
+        environments: { findById: async () => ({ kind: "permanent" }) },
+        resources: { findById: async (id: string) => resources.get(id) ?? null },
+      } as never,
+      true
+    );
+    // The deployment's own variables are in its context; the database's come from the store.
+    const ctx = { environmentId: ENV, resourceId: RESOURCE, variables: stored };
+    const [url] = await bound.resolve([ref(`resource/${DB}/DATABASE_URL`)], ctx);
+    expect(url?.value).toBe("postgres://postgres:pw@db.production:5432/postgres");
+    for (const key of [`resource/${DB}/POSTGRES_PASSWORD`, `resource/${UNBOUND}/DATABASE_URL`])
+      await expect(bound.resolve([ref(key)], ctx)).rejects.toMatchObject({ code: "SECRET_NOT_FOUND" });
+  });
+
   test("test() needs the instance key", async () => {
     expect((await builtin.test()).ok).toBe(true);
     expect((await createBuiltinProvider(repositories, false).test()).ok).toBe(false);
