@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { KeyRound, Mail, ShieldCheck } from "@lucide/vue";
   import type { UpdateInstanceSettings } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import { SETTINGS_SECTIONS } from "~/lib/ops/settings";
 
   // Instance settings (PATCH /instance/settings, field by field): domains, and the authentication
@@ -50,11 +49,11 @@
   });
   const dirty = computed(() => Object.keys(changes.value).length > 0);
 
-  const save = useAction();
+  const save = useMutation(api => api.api.v1.instance.settings.patch(changes.value as UpdateInstanceSettings));
   const saved = ref(false);
   async function submit() {
     saved.value = false;
-    const result = await save.run(api => api.api.v1.instance.settings.patch(changes.value as UpdateInstanceSettings));
+    const result = await save.run();
     if (!result) return;
     saved.value = true;
     void settings.refresh();

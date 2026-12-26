@@ -12,7 +12,7 @@ test("removes the App, then creates one through the manifest flow", async ({ pag
   await page.goto("/git");
   await page.getByRole("button", { name: "Remove App" }).click();
   await page
-    .getByRole("dialog", { name: "Remove the GitHub App?" })
+    .getByRole("alertdialog", { name: "Remove the GitHub App?" })
     .getByRole("button", { name: "Remove App" })
     .click();
   await expect(page.getByText("No GitHub App yet")).toBeVisible();
@@ -54,7 +54,7 @@ test("links a resource to a repository and unlinks another", async ({ page }, te
   await shot(page, testInfo, "git-repository-links");
 
   await page.getByRole("button", { name: "Unlink Orders API" }).click();
-  await page.getByRole("dialog", { name: "Unlink Orders API?" }).getByRole("button", { name: "Unlink" }).click();
+  await page.getByRole("alertdialog", { name: "Unlink Orders API?" }).getByRole("button", { name: "Unlink" }).click();
   await expect(links.filter({ hasText: "Orders API" })).toContainText("not linked");
 });
 
@@ -85,7 +85,7 @@ test("creates, disables and deletes triggers", async ({ page }, testInfo) => {
 
   await page.getByRole("button", { name: "Delete trigger main" }).click();
   await page
-    .getByRole("dialog", { name: "Delete the trigger main?" })
+    .getByRole("alertdialog", { name: "Delete the trigger main?" })
     .getByRole("button", { name: "Delete trigger" })
     .click();
   await expect(triggers).toHaveCount(2);

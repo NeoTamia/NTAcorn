@@ -6,8 +6,8 @@
     BackupRun,
     CreateBackupPolicy,
     ResourceSpec,
+    RestoreBackup,
   } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
 
   // Backups of a resource (lot AD, M5-I): its policies (source, destination, cron schedule in UTC,
   // retention, client-side encryption, backup before production deployments), their runs with
@@ -104,7 +104,9 @@
     ...(isDatabase.value ? [{ value: "postgres" as const, label: "PostgreSQL dump (pg_dump)" }] : []),
     { value: "volume" as const, label: "Volume archive (tar)" },
   ]);
-  const add = useAction();
+  const add = useMutation((api, body: CreateBackupPolicy) =>
+    api.api.v1.resources({ resourceId: props.resourceId })["backup-policies"].post(body)
+  );
   function openAdd() {
     Object.assign(form, {
       source: isDatabase.value ? "postgres" : "volume",
@@ -132,17 +134,32 @@
       encrypt: form.encrypt,
       preDeploy: form.preDeploy,
     };
-    const result = await add.run(api =>
-      api.api.v1.resources({ resourceId: props.resourceId })["backup-policies"].post(body)
-    );
+    const result = await add.run(body);
     if (!result) return;
     adding.value = false;
     void policies.refresh();
   }
 
-  const action = useAction();
+  // One request at a time on the policies: run now, enable or disable, remove.
+  const start = useMutation((api, policy: BackupPolicy) =>
+    api.api.v1["backup-policies"]({ policyId: policy.id }).run.post()
+  );
+  const change = useMutation((api, policy: BackupPolicy) =>
+    api.api.v1["backup-policies"]({ policyId: policy.id }).patch({ enabled: !policy.enabled })
+  );
+  const removal = useMutation((api, policy: BackupPolicy) =>
+    api.api.v1["backup-policies"]({ policyId: policy.id }).delete()
+  );
+  // The panel shows the failure of the last of them only.
+  const policyFailure = computed(() => start.failure.value ?? change.failure.value ?? removal.failure.value);
+  function resetPolicyActions() {
+    start.reset();
+    change.reset();
+    removal.reset();
+  }
   async function runNow(policy: BackupPolicy) {
-    const result = await action.run(api => api.api.v1["backup-policies"]({ policyId: policy.id }).run.post());
+    resetPolicyActions();
+    const result = await start.run(policy);
     if (!result) return;
     notify({
       tone: "success",
@@ -152,21 +169,21 @@
     void runs.refresh();
   }
   async function toggle(policy: BackupPolicy) {
-    const result = await action.run(api =>
-      api.api.v1["backup-policies"]({ policyId: policy.id }).patch({ enabled: !policy.enabled })
-    );
-    if (result) void policies.refresh();
+    resetPolicyActions();
+    if (await change.run(policy)) void policies.refresh();
   }
   async function remove(policy: BackupPolicy) {
-    if (await action.run(api => api.api.v1["backup-policies"]({ policyId: policy.id }).delete()))
-      void policies.refresh();
+    resetPolicyActions();
+    if (await removal.run(policy)) void policies.refresh();
   }
 
   // Restoring a run.
   const restoring = ref(false);
   const restoreTarget = ref<BackupRun>();
   const restoreVolume = ref("");
-  const restore = useAction();
+  const restore = useMutation((api, run: BackupRun, body: RestoreBackup) =>
+    api.api.v1["backup-runs"]({ runId: run.id }).restore.post(body)
+  );
   function openRestore(run: BackupRun) {
     restoreTarget.value = run;
     restoreVolume.value = "";
@@ -177,9 +194,7 @@
     const run = restoreTarget.value;
     if (!run) return;
     const volume = restoreVolume.value.trim();
-    const result = await restore.run(api =>
-      api.api.v1["backup-runs"]({ runId: run.id }).restore.post(volume ? { volume } : {})
-    );
+    const result = await restore.run(run, volume ? { volume } : {});
     if (!result) return;
     restoring.value = false;
     notify({
@@ -251,8 +266,8 @@
           </div>
         </li>
       </ul>
-      <div v-if="action.failure.value" class="px-4 pb-3">
-        <OpsFormError :failure="action.failure.value" />
+      <div v-if="policyFailure" class="px-4 pb-3">
+        <OpsFormError :failure="policyFailure" />
       </div>
     </AppPanel>
 
@@ -359,29 +374,25 @@
       </template>
     </OpsDialog>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="restoring"
       title="Restore this backup?"
-      confirm-label="Restore"
+      :description="
+        policyOf(restoreTarget as BackupRun)?.source.kind === 'postgres'
+          ? 'The dump replaces the objects it holds in the database.'
+          : 'The archive replaces the content of the volume. Leave the name empty to restore into the volume itself, or name a new volume.'
+      "
+      action="Restore"
+      destructive
       :pending="restore.pending.value"
       :failure="restore.failure.value"
       @confirm="confirmRestore"
     >
-      <p>
-        {{
-          policyOf(restoreTarget as BackupRun)?.source.kind === "postgres"
-            ? "The dump replaces the objects it holds in the database."
-            : "The archive replaces the content of the volume. Leave the name empty to restore into the volume itself, or name a new volume."
-        }}
-      </p>
-      <OpsField
-        v-if="policyOf(restoreTarget as BackupRun)?.source.kind === 'volume'"
-        id="restore-volume"
-        label="New volume"
-        optional
-      >
-        <UiInput id="restore-volume" v-model="restoreVolume" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" />
-      </OpsField>
-    </OpsConfirmDialog>
+      <template v-if="policyOf(restoreTarget as BackupRun)?.source.kind === 'volume'" #body>
+        <OpsField id="restore-volume" label="New volume" optional>
+          <UiInput id="restore-volume" v-model="restoreVolume" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" />
+        </OpsField>
+      </template>
+    </AppConfirm>
   </div>
 </template>

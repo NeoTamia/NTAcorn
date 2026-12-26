@@ -172,7 +172,8 @@ No criterion needed a fix outside the acceptance. Left open, to turn into ticket
 2. **The CLI cannot create a database resource** (lot AD): `acorn resource create --type` accepts
    `application` and `container` only, and backup destinations, policies and the preview seed policy
    have no CLI either (the web UI covers destinations and policies, the seed policy is API only).
-   Criteria 5 and 6 use the API for them.
+   Criteria 5 and 6 use the API for them. **Resolved (NTA-104)**: the CLI covers them, and the
+   seed policy has a panel on the project's previews page.
 3. **The daily certificate expiry job cannot be run on demand** (lot AE): it runs when the API
    starts, then every day. Criterion 7 restarts the API to trigger it. **Resolved (NTA-105)**:
    `acorn domain certificates check` (`POST /certificates/expiry-check`, owners) runs a pass now.

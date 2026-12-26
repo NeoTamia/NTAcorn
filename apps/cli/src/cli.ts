@@ -1,5 +1,6 @@
 import { version } from "../package.json";
 import { parseCommandArgs, splitCommand } from "./args";
+import { BACKUP_SETTINGS_COMMANDS } from "./commands/backup-settings";
 import { backupList, backupRestore, backupRun } from "./commands/backups";
 import { deploy, logs, rollback, status } from "./commands/deployments";
 import { domainCertificate, domainCertificatesCheck } from "./commands/certificates";
@@ -100,6 +101,7 @@ export const COMMANDS: readonly Command[] = [
   backupRun,
   backupList,
   backupRestore,
+  ...BACKUP_SETTINGS_COMMANDS,
 ];
 
 const byName = new Map(COMMANDS.map(command => [command.name, command]));

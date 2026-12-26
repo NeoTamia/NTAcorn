@@ -884,7 +884,13 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 135. **`docker exec` is duplicated** in `apps/agent/src/terminal/docker.ts` and `apps/api/src/terminal/docker.ts`: the Engine client of `runtime/docker` is internal to that package. **Resolved (NTA-96)**: `createDockerTerminals` (and its `createByteQueue`) is exported by `@neotamia/ntacorn-runtime-docker` (`src/exec`), which both apps use; their copies are gone.
 136. **Terminal sessions are in memory** with a per-process signing key (several API replicas would need session affinity); idleness counts input only (keystrokes, resizes), so an untouched `top` still closes after 15 min.
 137. **GitHub manifest from the UI**: the web rewrites `redirect_url` to `/git/callback`, which forwards `code` and `state` to the API; the CSP `form-action` allows `https://github.com` (a GitHub Enterprise origin must be added).
+     **Resolved (NTA-98)**: `form-action` allows the origin of `ACORN_GITHUB_WEB_URL` instead, through
+     the web's server runtime config `githubWebUrl` (`NUXT_GITHUB_WEB_URL` in a built image), else
+     `https://github.com` (see 207).
 138. **Lot X keeps its own `useAction` and `OpsConfirmDialog`** next to W's `useMutation` and `AppConfirm`: a duplication to remove.
+     **Resolved (NTA-97)**: the operations pages, the palette and the terminal use `useMutation` (its
+     `keepSessionOn401` option keeps the GitHub App callback's refused state from signing out) and
+     `AppConfirm` (a `body` slot for the restore's volume field); both doubles are gone (see 206).
 
 ### Found during the M5 foundation (S7)
 
@@ -1221,6 +1227,10 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      destinations through the web UI or the API. Web: `/settings/backups` (destinations) and the
      Backups tab of a resource (policies, run now, history with size, duration and error, restore).
      The seed policy has no page yet (API only).
+     **Resolved (NTA-104)**: the CLI manages databases, destinations, policies and the seed
+     (`acorn resource create --type database`, `acorn backup destination|policy ...`,
+     `acorn preview seed show|set|remove`), and the project's previews page has a Database seed
+     panel (see 210).
 197. **Files outside the lot**: `apps/api/src/control-plane/{deployments,previews,triggers,types,index}.ts`,
      `apps/api/src/{env,index,logger}.ts`, `apps/api/src/agent/local.ts`, `apps/agent/src/{bootstrap.ts,operations/*}`,
      `packages/agent-client/src/remote.ts`, `apps/api/src/secrets/builtin.ts` (lot AA, see 189), the API test harness, the
@@ -1272,3 +1282,41 @@ check` prints them. A pass already claimed by the daily run sends nothing again.
      on 18920 to 18927. The install test takes `LOTY_PROJECT`, `LOTY_HTTP_PORT` and
      `LOTY_HTTPS_PORT` (J4 ran `ntacorn-lotj4-install` on 18930 and 18931); its image tags follow
      the project (`<project>.local/ntacorn-*`), so that two runs never remove each other's images.
+
+### Found during lot J5 (M4 and M5 UI and CLI follow-ups)
+
+206. **`AppConfirm` closed on every click of its action**: reka's `AlertDialogAction` is a
+     `DialogClose`, which closes whatever the click handler does, so a refused request never showed
+     its problem in the dialog. The action is now a plain button and the caller closes the dialog
+     once the request succeeds, as every caller already did. `useAction` also sent a 401 to
+     `/login`, which no longer exists; `useMutation` follows `followUnauthenticated`.
+207. **The GitHub origin of the CSP is read when the web starts**: `nuxt.config.ts` takes
+     `ACORN_GITHUB_WEB_URL` when the server starts (`nuxt dev`) or builds; a built image only reads
+     `NUXT_*` variables, so `compose.production.yaml` gives the web `NUXT_GITHUB_WEB_URL` from
+     `ACORN_GITHUB_WEB_URL`. A value that is not an http(s) URL falls back to github.com rather than
+     break every page (the API refuses to start with it). `compose.production.yaml` still passes
+     neither GitHub URL to the API, and the M4 acceptance keeps its `bypassCSP` step: its overlay gives
+     the API the fake GitHub but not the web.
+208. **The environment page reads the deployments of each of its resources** to name those in flight
+     (NTA-100): the API has no deployment listing per environment, and a resource's `deploying`
+     status misses a queued deployment. It reads them again when the variables editor opens and
+     follows them while one runs; the `preview` profile says nothing, since previews copy the
+     variables when they deploy. Resolves item 7 of the M4 acceptance's open points.
+209. **The resource page opens the terminal** (NTA-102) in the palette's `TerminalDialog`, behind
+     `useCan("terminal", ...)` on the resource with its environment's attributes, and not while the
+     resource is being deleted, as the palette does. Resolves item 9 of the M4 acceptance's open
+     points.
+210. **NTA-104 choices.** `acorn resource create --type database` takes `--engine postgres` (the only
+     engine NTAcorn runs) and `--version`, by default the newest major of `POSTGRES_IMAGES`; the
+     pipeline gives the database its `data` volume, so `--volume`, `--port` and the sources are
+     refused. An S3 destination's secret key is read from `--secret-key-file`, its access key id is
+     an argument; `destination update` replaces the settings as a whole, of the same kind, or only
+     renames. `backup policy add` dumps a postgres database by default and needs `--volume` for any
+     other resource; the schedule (`0 3 * * *`) and the retention (7 runs) default to what the web UI
+     proposes, and `policy update` keeps the retention bound it is not given. `preview seed set`
+     names its source `--from snapshot|backup` (the contract's `prod-snapshot` and `s3`) and keeps
+     the fields it is not given. The web panel (`components/ops/PreviewSeed.vue`, on
+     `/previews/:projectId`) offers the template environment's postgres databases and, for a
+     backup, the policies that dump the chosen one and their succeeded runs (the latest by default);
+     a snapshot source chosen from the CLI keeps its `resourceId`. The e2e fakes gain a backups
+     service and `POST /__e2e/database`. Resolves item 2 of the M5 acceptance's open points.

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-  import type { GitInstallation, RepositoryLink } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
+  import type { GitInstallation, PutRepositoryLink, RepositoryLink } from "@neotamia/ntacorn-contracts";
 
   // Links a resource to a repository the GitHub App can reach (PUT /resources/:id/repository). The
   // repositories come from the installations' cache, refreshed by GitHub's webhooks.
@@ -29,7 +28,9 @@
   );
   const selected = ref("");
   const path = ref("");
-  const link = useAction();
+  const link = useMutation((api, body: PutRepositoryLink) =>
+    api.api.v1.resources({ resourceId: props.resourceId }).repository.put(body)
+  );
 
   watch(open, value => {
     if (!value) return;
@@ -44,14 +45,12 @@
   async function submit() {
     const choice = choices.value.find(item => item.value === selected.value);
     if (!choice) return;
-    const result = await link.run(api =>
-      api.api.v1.resources({ resourceId: props.resourceId }).repository.put({
-        owner: choice.owner,
-        repo: choice.repo,
-        installationId: choice.installationId,
-        ...(path.value.trim() ? { path: path.value.trim().replace(/^\/+|\/+$/g, "") } : {}),
-      })
-    );
+    const result = await link.run({
+      owner: choice.owner,
+      repo: choice.repo,
+      installationId: choice.installationId,
+      ...(path.value.trim() ? { path: path.value.trim().replace(/^\/+|\/+$/g, "") } : {}),
+    });
     if (!result) return;
     open.value = false;
     emit("linked", result);

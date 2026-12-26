@@ -3,7 +3,6 @@
   import type { RepositoryLink } from "@neotamia/ntacorn-contracts";
   import { toApiFailure } from "~/lib/api-error";
   import { isAppMissing, isUnlinked } from "~/lib/git";
-  import { useAction } from "~/lib/ops/action";
   import { loadCatalog, type CatalogEntry } from "~/lib/ops/catalog";
   import { GIT_SECTIONS } from "~/lib/ops/git";
 
@@ -42,7 +41,7 @@
   }
 
   const unlinking = ref(false);
-  const unlink = useAction();
+  const unlink = useMutation((api, resourceId: string) => api.api.v1.resources({ resourceId }).repository.delete());
   function openUnlink(item: { entry: CatalogEntry; link: RepositoryLink | null }) {
     target.value = item;
     unlink.reset();
@@ -51,7 +50,7 @@
   async function confirmUnlink() {
     const resourceId = target.value?.entry.resource.id;
     if (!resourceId) return;
-    if (!(await unlink.run(api => api.api.v1.resources({ resourceId }).repository.delete()))) return;
+    if (!(await unlink.run(resourceId))) return;
     unlinking.value = false;
     void rows.refresh();
   }
@@ -141,15 +140,15 @@
       :current="target.link ?? undefined"
       @linked="rows.refresh()"
     />
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="unlinking"
       :title="`Unlink ${target?.entry.resource.name ?? 'the resource'}?`"
-      confirm-label="Unlink"
+      description="Pushes to the repository stop deploying it. Its current deployment keeps running."
+      action="Unlink"
+      destructive
       :pending="unlink.pending.value"
       :failure="unlink.failure.value"
       @confirm="confirmUnlink"
-    >
-      Pushes to the repository stop deploying it. Its current deployment keeps running.
-    </OpsConfirmDialog>
+    />
   </div>
 </template>

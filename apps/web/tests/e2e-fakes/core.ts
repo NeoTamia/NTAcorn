@@ -308,6 +308,24 @@ export function finishDeployment(deploymentId: string) {
   resourceOf(deployment.resourceId).status = "running";
 }
 
+/** Test control (NTA-104): a postgres database in production, the template of the previews. */
+export function addDatabase() {
+  if (state.resources.some(item => item.id === fixtures.ids.database)) return;
+  state.resources.push({
+    id: fixtures.ids.database,
+    environmentId: fixtures.ids.production,
+    slug: "db",
+    name: "Database",
+    type: "database",
+    status: "running",
+    spec: { type: "database", engine: "postgres", version: "17" },
+    specVersion: 1,
+    lastRevision: 1,
+    createdAt: new Date("2026-12-26T09:00:00Z"),
+    updatedAt: new Date("2026-12-26T09:00:00Z"),
+  });
+}
+
 export function requireTwoFactor() {
   state.requireTwoFactor = true;
 }

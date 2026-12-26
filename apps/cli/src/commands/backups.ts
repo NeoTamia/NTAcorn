@@ -6,8 +6,8 @@ import { CliError, usageError } from "../errors";
 import { emit, formatDate, renderFields, renderTable } from "../output";
 import { isUuid, resolveResource } from "../scope";
 
-// Backups of a resource (lot AD, M5-I): run a policy now, list the runs, restore one. Policies and
-// destinations are set through the API or the web UI; the CLI drives what operators do by hand.
+// Backups of a resource (lot AD, M5-I): run a policy now, list the runs, restore one. Destinations
+// and policies are managed by `acorn backup destination|policy` (backup-settings.ts, NTA-104).
 
 const POLL_INTERVAL_MS = 1000;
 const POLL_LIMIT = 3600;
@@ -44,7 +44,8 @@ function choosePolicy(policies: BackupPolicy[], slug: string, policyId: string |
     if (!policy) throw new CliError(`No backup policy ${policyId} on ${slug}.`);
     return policy;
   }
-  if (policies.length === 0) throw new CliError(`${slug} has no backup policy. Add one in the web UI or the API.`);
+  if (policies.length === 0)
+    throw new CliError(`${slug} has no backup policy. Add one with \`acorn backup policy add ${slug}\`.`);
   if (policies.length > 1)
     throw usageError(`${slug} has ${policies.length} backup policies: pass --policy <id> (see \`acorn backup list\`).`);
   return policies[0] as BackupPolicy;

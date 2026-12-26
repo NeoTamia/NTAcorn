@@ -1,8 +1,11 @@
 <script setup lang="ts">
   import { Pencil, Plus } from "@lucide/vue";
+  import { unwrap } from "@neotamia/ntacorn-api-client";
   import type { Resource } from "@neotamia/ntacorn-contracts";
   import { TabsContent } from "reka-ui";
   import { subjectIn } from "~/lib/authz";
+  import { isDeploymentLive } from "~/lib/status";
+  import type { LiveDeployment } from "~/lib/variables";
 
   // One environment: its resources, its variables (and the `preview` profile of the template
   // environment, M3) and its defaults. Saving variables only changes the next deployment of each
@@ -87,6 +90,28 @@
       (resources.data.value?.items ?? []).map(resource => `resource:${resource.id}:effective-config`)
     );
   }
+
+  // NTA-100: the deployments in flight of the environment's resources, which a change of the
+  // variables does not affect, as the resource page says for its own (NTA-44). Read again when the
+  // editor opens, and followed while one runs.
+  const live = useApiData(
+    () => `environment:${environmentId.value}:live-deployments`,
+    async api => {
+      const { items } = await unwrap(api.api.v1.environments({ environmentId: environmentId.value }).resources.get());
+      const lists = await Promise.all(
+        items.map(async resource => {
+          const deployments = await unwrap(api.api.v1.resources({ resourceId: resource.id }).deployments.get());
+          return deployments.items
+            .filter(deployment => isDeploymentLive(deployment.status))
+            .map((deployment): LiveDeployment => ({ resource: resource.name, revision: deployment.revision }));
+        })
+      );
+      const flat = lists.flat().toSorted((a, b) => (a.resource ?? "").localeCompare(b.resource ?? ""));
+      return { data: { items: flat }, error: null };
+    }
+  );
+  const liveDeployments = computed(() => live.data.value?.items ?? []);
+  usePolling(() => liveDeployments.value.length > 0, live.refresh);
 </script>
 
 <template>
@@ -152,6 +177,8 @@
                   :environment-id="env.id"
                   :profile="tab.value === 'preview' ? 'preview' : 'default'"
                   :subject="subjectIn('Variable', env)"
+                  :live-deployments="tab.value === 'preview' ? undefined : liveDeployments"
+                  @editing="live.refresh()"
                   @saved="afterVariables"
                 />
               </AppPanel>

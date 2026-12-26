@@ -20,6 +20,7 @@ import {
   triggers,
 } from "../fixtures/api";
 import {
+  addDatabase,
   authzRepositories,
   authzStore,
   catalog,
@@ -130,6 +131,10 @@ function control(request: Request): Response | undefined {
   if (request.method === "POST" && finish) {
     finishDeployment(finish[1]!);
     return Response.json({ status: "finished" });
+  }
+  if (request.method === "POST" && url.pathname === "/__e2e/database") {
+    addDatabase();
+    return Response.json({ status: "added" });
   }
   if (request.method === "POST" && url.pathname === "/__e2e/require-two-factor") {
     requireTwoFactor();

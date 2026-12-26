@@ -5,7 +5,6 @@
   import type { Terminal } from "@xterm/xterm";
   // oxlint-disable-next-line import/no-unassigned-import -- xterm's stylesheet
   import "@xterm/xterm/css/xterm.css";
-  import { useAction } from "~/lib/ops/action";
 
   // Browser terminal of a resource (M4-E, NTA-30) on xterm.js: a short signed session from
   // POST /resources/:id/terminal, then the API's WebSocket. The token goes in the first frame, never
@@ -19,7 +18,12 @@
   const status = ref<"connecting" | "open" | "closed">("connecting");
   const message = ref("Opening a session...");
   const screenReader = ref(false);
-  const session = useAction();
+  const session = useMutation(api =>
+    api.api.v1.resources({ resourceId: props.resourceId }).terminal.post({
+      ...size(),
+      ...(props.service ? { service: props.service } : {}),
+    })
+  );
 
   let terminal: Terminal | undefined;
   let fit: FitAddon | undefined;
@@ -62,12 +66,7 @@
     status.value = "connecting";
     message.value = "Opening a session...";
     terminal?.reset();
-    const created = await session.run(api =>
-      api.api.v1.resources({ resourceId: props.resourceId }).terminal.post({
-        ...size(),
-        ...(props.service ? { service: props.service } : {}),
-      })
-    );
+    const created = await session.run();
     if (!created) {
       status.value = "closed";
       message.value = session.failure.value?.title ?? "The session could not be opened.";

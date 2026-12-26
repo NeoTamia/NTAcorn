@@ -14,10 +14,11 @@ export default defineNitroPlugin(nitroApp => {
     html.body = html.body.map(withNonce);
     html.bodyAppend = html.bodyAppend.map(withNonce);
 
+    const config = useRuntimeConfig(event);
     setResponseHeader(
       event,
       "Content-Security-Policy",
-      contentSecurityPolicy(nonce, useRuntimeConfig(event).public.apiBaseUrl)
+      contentSecurityPolicy(nonce, config.public.apiBaseUrl, config.githubWebUrl)
     );
   });
 });

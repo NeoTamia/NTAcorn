@@ -1,6 +1,5 @@
 <script setup lang="ts">
   import type { PrincipalProjectRole } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import { ORGANIZATION_ROLE_HINTS, organizationRoleLabel } from "~/lib/ops/users";
 
   // Project roles of one member (spec M4 2), replaced as a whole by PUT. An owner or admin already
@@ -34,13 +33,13 @@
     },
     { immediate: true }
   );
-  const save = useAction();
+  const save = useMutation(api =>
+    api.api.v1.users({ userId: userId.value })["project-roles"].put({ items: draft.value })
+  );
   const saved = ref(false);
   async function submit() {
     saved.value = false;
-    const result = await save.run(api =>
-      api.api.v1.users({ userId: userId.value })["project-roles"].put({ items: draft.value })
-    );
+    const result = await save.run();
     if (!result) return;
     saved.value = true;
     void projectRoles.refresh();

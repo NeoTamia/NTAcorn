@@ -1,9 +1,8 @@
 <script setup lang="ts">
   import { KeyRound, Layers, Pencil, Trash2 } from "@lucide/vue";
   import { unwrap } from "@neotamia/ntacorn-api-client";
-  import { LOCAL_SERVER_ID, type RotateJoinTokenResult } from "@neotamia/ntacorn-contracts";
+  import { LOCAL_SERVER_ID, type RotateJoinTokenResult, type UpdateServer } from "@neotamia/ntacorn-contracts";
   import { shortHash } from "~/lib/format";
-  import { useAction } from "~/lib/ops/action";
 
   const route = useRoute();
   const serverId = computed(() => String(route.params.serverId));
@@ -49,11 +48,11 @@
 
   const rotation = ref<RotateJoinTokenResult>();
   const rotating = ref(false);
-  const rotate = useAction();
+  const rotate = useMutation(api => api.api.v1.servers({ serverId: serverId.value })["join-token"].post());
   async function newToken() {
     rotation.value = undefined;
     rotating.value = true;
-    const result = await rotate.run(api => api.api.v1.servers({ serverId: serverId.value })["join-token"].post());
+    const result = await rotate.run();
     if (result) rotation.value = result;
   }
   watch(rotating, open => {
@@ -62,7 +61,7 @@
 
   const editing = ref(false);
   const editForm = reactive({ name: "", baseDomain: "" });
-  const edit = useAction();
+  const edit = useMutation((api, body: UpdateServer) => api.api.v1.servers({ serverId: serverId.value }).patch(body));
   function openEdit() {
     editForm.name = server.data.value?.name ?? "";
     editForm.baseDomain = server.data.value?.baseDomain ?? "";
@@ -71,21 +70,16 @@
   }
   async function saveEdit() {
     const baseDomain = editForm.baseDomain.trim().toLowerCase();
-    const result = await edit.run(api =>
-      api.api.v1.servers({ serverId: serverId.value }).patch({
-        name: editForm.name.trim(),
-        baseDomain: baseDomain === "" ? null : baseDomain,
-      })
-    );
+    const result = await edit.run({ name: editForm.name.trim(), baseDomain: baseDomain === "" ? null : baseDomain });
     if (!result) return;
     editing.value = false;
     void server.refresh();
   }
 
   const removing = ref(false);
-  const removal = useAction();
+  const removal = useMutation(api => api.api.v1.servers({ serverId: serverId.value }).delete());
   async function remove() {
-    const result = await removal.run(api => api.api.v1.servers({ serverId: serverId.value }).delete());
+    const result = await removal.run();
     if (!result) return;
     removing.value = false;
     await navigateTo("/servers");
@@ -172,17 +166,16 @@
           </template>
         </OpsDialog>
 
-        <OpsConfirmDialog
+        <AppConfirm
           v-model:open="removing"
           :title="`Remove ${server.data.value.name}?`"
-          confirm-label="Remove server"
+          description="The control plane forgets this node and its certificate. A server that still hosts environments cannot be removed: move them first."
+          action="Remove server"
+          destructive
           :pending="removal.pending.value"
           :failure="removal.failure.value"
           @confirm="remove"
-        >
-          The control plane forgets this node and its certificate. A server that still hosts environments cannot be
-          removed: move them first.
-        </OpsConfirmDialog>
+        />
 
         <dl
           class="grid grid-cols-2 gap-x-6 gap-y-3 rounded-lg border border-slate-200 bg-white px-4 py-3.5 md:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]"

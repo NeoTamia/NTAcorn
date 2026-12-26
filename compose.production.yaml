@@ -178,6 +178,8 @@ services:
       NITRO_PORT: 3000
       NUXT_API_BASE_URL: http://api:8080
       NUXT_PUBLIC_API_BASE_URL: ${ACORN_API_URL:?set ACORN_API_URL}
+      # The CSP's form-action allows this GitHub (Enterprise Server) for the App manifest; empty: github.com.
+      NUXT_GITHUB_WEB_URL: ${ACORN_GITHUB_WEB_URL:-}
     labels:
       caddy: ${ACORN_WEB_HOST:?set ACORN_WEB_HOST}
       caddy.reverse_proxy: "{{upstreams 3000}}"

@@ -6,7 +6,6 @@
     type ApiTokenScope,
     type CreateApiTokenResult,
   } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import { USER_SECTIONS } from "~/lib/ops/users";
 
   // Personal API tokens of the signed-in user (M4-C): for the CLI and scripts. The secret is shown
@@ -38,7 +37,13 @@
   const creating = ref(false);
   const form = reactive({ name: "", full: true, scopes: ["read"] as ApiTokenScope[], expiry: "90" });
   const created = ref<CreateApiTokenResult>();
-  const create = useAction();
+  const create = useMutation((api, days: number | undefined) =>
+    api.api.v1.tokens.post({
+      name: form.name.trim(),
+      scopes: form.full ? ["*"] : form.scopes,
+      ...(days ? { expiresAt: new Date(Date.now() + days * 86_400_000).toISOString() } : {}),
+    })
+  );
   function openCreate() {
     Object.assign(form, { name: "", full: true, scopes: ["read"], expiry: "90" });
     created.value = undefined;
@@ -47,13 +52,7 @@
   }
   async function submit() {
     const days = form.expiry === "never" ? undefined : Number(form.expiry);
-    const result = await create.run(api =>
-      api.api.v1.tokens.post({
-        name: form.name.trim(),
-        scopes: form.full ? ["*"] : form.scopes,
-        ...(days ? { expiresAt: new Date(Date.now() + days * 86_400_000).toISOString() } : {}),
-      })
-    );
+    const result = await create.run(days);
     if (!result) return;
     created.value = result;
     void tokens.refresh();
@@ -68,7 +67,7 @@
 
   const doomed = ref<ApiToken>();
   const revoking = ref(false);
-  const revocation = useAction();
+  const revocation = useMutation((api, tokenId: string) => api.api.v1.tokens({ tokenId }).delete());
   function openRevoke(token: ApiToken) {
     doomed.value = token;
     revocation.reset();
@@ -77,7 +76,7 @@
   async function revoke() {
     const tokenId = doomed.value?.id;
     if (!tokenId) return;
-    if (!(await revocation.run(api => api.api.v1.tokens({ tokenId }).delete()))) return;
+    if (!(await revocation.run(tokenId))) return;
     revoking.value = false;
     void tokens.refresh();
   }
@@ -184,15 +183,15 @@
       </template>
     </OpsDialog>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="revoking"
       :title="`Revoke ${doomed?.name ?? 'this token'}?`"
-      confirm-label="Revoke token"
+      description="Anything using it is refused from now on."
+      action="Revoke token"
+      destructive
       :pending="revocation.pending.value"
       :failure="revocation.failure.value"
       @confirm="revoke"
-    >
-      Anything using it is refused from now on.
-    </OpsConfirmDialog>
+    />
   </div>
 </template>

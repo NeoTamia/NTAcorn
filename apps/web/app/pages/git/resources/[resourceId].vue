@@ -2,7 +2,6 @@
   import { GitBranch, Link2, Plus, Trash2 } from "@lucide/vue";
   import type { DeployTrigger, TriggerKind } from "@neotamia/ntacorn-contracts";
   import { isUnlinked, repositoryUrl } from "~/lib/git";
-  import { useAction } from "~/lib/ops/action";
 
   // The repository of one resource and the triggers that deploy it on push (spec M3 2): create,
   // enable or disable, delete. A trigger deploys the resource's own environment (deviation 66).
@@ -38,34 +37,35 @@
 
   const adding = ref(false);
   const form = reactive({ kind: "branch" as TriggerKind, pattern: "", requireCiPass: true });
-  const create = useAction();
+  const create = useMutation(api =>
+    api.api.v1.resources({ resourceId: resourceId.value }).triggers.post({
+      kind: form.kind,
+      pattern: form.pattern.trim(),
+      requireCiPass: form.requireCiPass,
+    })
+  );
   function openAdd() {
     Object.assign(form, { kind: "branch", pattern: "", requireCiPass: true });
     create.reset();
     adding.value = true;
   }
   async function submit() {
-    const result = await create.run(api =>
-      api.api.v1.resources({ resourceId: resourceId.value }).triggers.post({
-        kind: form.kind,
-        pattern: form.pattern.trim(),
-        requireCiPass: form.requireCiPass,
-      })
-    );
+    const result = await create.run();
     if (!result) return;
     adding.value = false;
     void triggers.refresh();
   }
 
-  const toggle = useAction();
+  const toggle = useMutation((api, trigger: DeployTrigger, enabled: boolean) =>
+    api.api.v1.triggers({ triggerId: trigger.id }).patch({ enabled })
+  );
   async function setEnabled(trigger: DeployTrigger, enabled: boolean) {
-    if (await toggle.run(api => api.api.v1.triggers({ triggerId: trigger.id }).patch({ enabled })))
-      void triggers.refresh();
+    if (await toggle.run(trigger, enabled)) void triggers.refresh();
   }
 
   const doomed = ref<DeployTrigger>();
   const removing = ref(false);
-  const removal = useAction();
+  const removal = useMutation((api, triggerId: string) => api.api.v1.triggers({ triggerId }).delete());
   function openRemove(trigger: DeployTrigger) {
     doomed.value = trigger;
     removal.reset();
@@ -74,7 +74,7 @@
   async function remove() {
     const triggerId = doomed.value?.id;
     if (!triggerId) return;
-    if (!(await removal.run(api => api.api.v1.triggers({ triggerId }).delete()))) return;
+    if (!(await removal.run(triggerId))) return;
     removing.value = false;
     void triggers.refresh();
   }
@@ -212,15 +212,15 @@
       </template>
     </OpsDialog>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="removing"
       :title="`Delete the trigger ${doomed?.pattern ?? ''}?`"
-      confirm-label="Delete trigger"
+      description="Matching pushes stop deploying this resource."
+      action="Delete trigger"
+      destructive
       :pending="removal.pending.value"
       :failure="removal.failure.value"
       @confirm="remove"
-    >
-      Matching pushes stop deploying this resource.
-    </OpsConfirmDialog>
+    />
   </div>
 </template>

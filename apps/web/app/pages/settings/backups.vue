@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { Archive, Plus, Trash2 } from "@lucide/vue";
   import type { BackupDestinationConfig, BackupDestinationSettings } from "@neotamia/ntacorn-contracts";
-  import { useAction } from "~/lib/ops/action";
   import { SETTINGS_SECTIONS } from "~/lib/ops/settings";
 
   // Backup destinations (M5-I, NTA-29): a folder of the node that runs the backup, or an
@@ -30,7 +29,9 @@
     secretAccessKey: "",
     virtualHostedStyle: false,
   });
-  const add = useAction();
+  const add = useMutation(api =>
+    api.api.v1["backup-destinations"].post({ name: form.name.trim(), settings: settingsOf() })
+  );
   function openAdd() {
     Object.assign(form, {
       name: "",
@@ -66,9 +67,7 @@
     };
   }
   async function submit() {
-    const result = await add.run(api =>
-      api.api.v1["backup-destinations"].post({ name: form.name.trim(), settings: settingsOf() })
-    );
+    const result = await add.run();
     if (!result) return;
     adding.value = false;
     notify({ tone: "success", title: `Destination ${result.name} added`, description: result.location });
@@ -77,7 +76,9 @@
 
   const doomed = ref<BackupDestinationConfig>();
   const removing = ref(false);
-  const removal = useAction();
+  const removal = useMutation((api, destinationId: string) =>
+    api.api.v1["backup-destinations"]({ destinationId }).delete()
+  );
   function openRemove(destination: BackupDestinationConfig) {
     doomed.value = destination;
     removal.reset();
@@ -86,7 +87,7 @@
   async function remove() {
     const destinationId = doomed.value?.id;
     if (!destinationId) return;
-    if (!(await removal.run(api => api.api.v1["backup-destinations"]({ destinationId }).delete()))) return;
+    if (!(await removal.run(destinationId))) return;
     removing.value = false;
     void destinations.refresh();
   }
@@ -207,15 +208,15 @@
       </template>
     </OpsDialog>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="removing"
       :title="`Remove ${doomed?.name ?? 'this destination'}?`"
-      confirm-label="Remove destination"
+      description="A destination still used by a backup policy cannot be removed. The backups it holds stay where they are."
+      action="Remove destination"
+      destructive
       :pending="removal.pending.value"
       :failure="removal.failure.value"
       @confirm="remove"
-    >
-      A destination still used by a backup policy cannot be removed. The backups it holds stay where they are.
-    </OpsConfirmDialog>
+    />
   </div>
 </template>

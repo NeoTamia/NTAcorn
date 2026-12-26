@@ -16,7 +16,6 @@
   import type { Server as ServerRecord } from "@neotamia/ntacorn-contracts";
   import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
   import type { Component } from "vue";
-  import { useAction } from "~/lib/ops/action";
   import { loadCatalog, type Catalog, type CatalogEntry } from "~/lib/ops/catalog";
   import {
     buildCommands,
@@ -45,7 +44,16 @@
   const announcement = ref("");
   const terminal = ref<CatalogEntry>();
   const terminalOpen = ref(false);
-  const action = useAction();
+  // Deploy and restart: the palette shows the failure of the last one.
+  const deploy = useMutation((api, resourceId: string) =>
+    api.api.v1.resources({ resourceId }).deployments.post({ trigger: "manual" })
+  );
+  const restart = useMutation((api, resourceId: string) => api.api.v1.resources({ resourceId }).restart.post());
+  const actionFailure = computed(() => deploy.failure.value ?? restart.failure.value);
+  function resetActions() {
+    deploy.reset();
+    restart.reset();
+  }
   const input = useTemplateRef<HTMLInputElement>("input");
   function focusInput(event: Event) {
     event.preventDefault();
@@ -97,7 +105,7 @@
     active.value = 0;
     confirming.value = undefined;
     announcement.value = "";
-    action.reset();
+    resetActions();
     void load();
   });
   watch(query, () => {
@@ -138,13 +146,12 @@
   async function run(target: { action: ResourceAction; entry: CatalogEntry }) {
     const resourceId = target.entry.resource.id;
     const name = target.entry.resource.name;
+    resetActions();
     if (target.action === "deploy") {
-      const deployment = await action.run(api =>
-        api.api.v1.resources({ resourceId }).deployments.post({ trigger: "manual" })
-      );
+      const deployment = await deploy.run(resourceId);
       if (deployment) announcement.value = `Deployment ${deployment.revision} of ${name} queued.`;
     } else {
-      const done = await action.run(api => api.api.v1.resources({ resourceId }).restart.post());
+      const done = await restart.run(resourceId);
       if (done) announcement.value = `${name} is restarting.`;
     }
     confirming.value = undefined;
@@ -170,7 +177,7 @@
     }
     confirming.value = { action: target.action, entry: target.entry };
     announcement.value = "";
-    action.reset();
+    resetActions();
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -249,8 +256,8 @@
             confirm, Escape to cancel.
           </p>
         </div>
-        <div v-if="action.failure.value" class="border-b border-slate-200 px-3 py-2">
-          <OpsFormError :failure="action.failure.value" />
+        <div v-if="actionFailure" class="border-b border-slate-200 px-3 py-2">
+          <OpsFormError :failure="actionFailure" />
         </div>
 
         <ul id="palette-listbox" role="listbox" aria-label="Commands" class="min-h-0 flex-1 overflow-y-auto py-1">

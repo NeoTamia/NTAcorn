@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { ExternalLink, FolderGit2, Lock, Trash2, Webhook } from "@lucide/vue";
   import { isAppMissing } from "~/lib/git";
-  import { useAction } from "~/lib/ops/action";
   import { GIT_SECTIONS, submitManifest } from "~/lib/ops/git";
 
   // The GitHub App of the instance and its installations (spec M3 4). The API never returns the App's
@@ -31,21 +30,21 @@
   // browser posts it to GitHub, and GitHub comes back to /git/callback with the code.
   const canManage = useCan("manageGit", "GitApp");
   const setupForm = reactive({ organization: "", name: "" });
-  const setup = useAction();
+  const setup = useMutation(api =>
+    api.api.v1.git.github.app.manifest.post({
+      ...(setupForm.organization.trim() ? { organization: setupForm.organization.trim() } : {}),
+      ...(setupForm.name.trim() ? { name: setupForm.name.trim() } : {}),
+    })
+  );
   async function startSetup() {
-    const result = await setup.run(api =>
-      api.api.v1.git.github.app.manifest.post({
-        ...(setupForm.organization.trim() ? { organization: setupForm.organization.trim() } : {}),
-        ...(setupForm.name.trim() ? { name: setupForm.name.trim() } : {}),
-      })
-    );
+    const result = await setup.run();
     if (result) submitManifest(result, `${window.location.origin}/git/callback`);
   }
 
   const removing = ref(false);
-  const removal = useAction();
+  const removal = useMutation(api => api.api.v1.git.github.app.delete());
   async function removeApp() {
-    if (!(await removal.run(api => api.api.v1.git.github.app.delete()))) return;
+    if (!(await removal.run())) return;
     removing.value = false;
     refreshAll();
   }
@@ -143,17 +142,16 @@
       </div>
     </AppPanel>
 
-    <OpsConfirmDialog
+    <AppConfirm
       v-model:open="removing"
       title="Remove the GitHub App?"
-      confirm-label="Remove App"
+      description="NTAcorn forgets the App, its installations and every repository link: pushes stop deploying. The App stays on GitHub until you delete it there."
+      action="Remove App"
+      destructive
       :pending="removal.pending.value"
       :failure="removal.failure.value"
       @confirm="removeApp"
-    >
-      NTAcorn forgets the App, its installations and every repository link: pushes stop deploying. The App stays on
-      GitHub until you delete it there.
-    </OpsConfirmDialog>
+    />
 
     <section v-if="!missing" aria-labelledby="installations-heading" class="space-y-3">
       <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">

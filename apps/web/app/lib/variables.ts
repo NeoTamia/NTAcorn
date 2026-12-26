@@ -96,3 +96,35 @@ export function draftsChanged(drafts: readonly VariableDraft[], variables: reado
     return draft.isSecret ? !keepsStoredSecret(draft) : stored.value !== draft.value;
   });
 }
+
+/** A deployment in flight that a change of variables does not affect (NTA-44). */
+export interface LiveDeployment {
+  /** The resource it deploys; left out on that resource's own page. */
+  resource?: string;
+  revision: number;
+}
+
+function listNames(names: readonly string[]): string {
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/**
+ * What the variables editor says about the deployments in flight, while editing (`editing`) and
+ * once the change is saved (`saved`). Empty without any.
+ */
+export function liveDeploymentNotice(live: readonly LiveDeployment[], moment: "editing" | "saved"): string {
+  const [first] = live;
+  if (!first) return "";
+  if (live.length === 1 && first.resource === undefined)
+    return moment === "editing"
+      ? `Revision ${first.revision} is deploying. It keeps the configuration it started with: this change waits for the next deployment.`
+      : `Revision ${first.revision} keeps deploying with the configuration it started with. Deploy again to apply this change.`;
+  if (live.length === 1)
+    return moment === "editing"
+      ? `${first.resource} is deploying revision ${first.revision}. It keeps the configuration it started with: this change waits for its next deployment.`
+      : `${first.resource} keeps deploying revision ${first.revision} with the configuration it started with. Deploy it again to apply this change.`;
+  const names = listNames(live.map(entry => `${entry.resource ?? "a resource"} (revision ${entry.revision})`));
+  return moment === "editing"
+    ? `${names} are deploying. They keep the configuration they started with: this change waits for their next deployments.`
+    : `${names} keep deploying with the configuration they started with. Deploy them again to apply this change.`;
+}

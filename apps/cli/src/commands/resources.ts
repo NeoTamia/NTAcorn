@@ -1,5 +1,7 @@
 import { unwrap } from "@neotamia/ntacorn-api-client";
 import {
+  DATABASE_ENGINES_EXECUTABLE,
+  POSTGRES_IMAGES,
   TLS_STRATEGIES,
   isReservedEnvKey,
   type CreateDomain,
@@ -16,11 +18,18 @@ import { emit, formatDate, renderTable } from "../output";
 import { resolveEnvironment, resolveResource } from "../scope";
 import { resolveProvider } from "./secrets";
 
+/** The newest postgres major NTAcorn pins (POSTGRES_IMAGES), the default version of a database. */
+export const DEFAULT_POSTGRES_VERSION =
+  Object.keys(POSTGRES_IMAGES).toSorted((a, b) => Number(b) - Number(a))[0] ?? "17";
+
 export const resourceCreate: Command = {
   name: "resource create",
   usage:
-    "acorn resource create <slug> (--image <ref> | --git <url> [--ref <ref>]) [--port <port>] [--type application|container] [--name <name>] [--volume <name>:<path>[:retain|delete]]...",
-  summary: "Create an application from an image or a Git repository, exposed over HTTP with --port",
+    "acorn resource create <slug> (--image <ref> | --git <url> [--ref <ref>]) [--port <port>] [--type application|container] [--name <name>] [--volume <name>:<path>[:retain|delete]]...\n" +
+    `       acorn resource create <slug> --type database [--engine postgres] [--version <version>] [--name <name>]`,
+  summary:
+    "Create an application from an image or a Git repository, exposed over HTTP with --port, " +
+    `or a PostgreSQL database (--type database, version ${DEFAULT_POSTGRES_VERSION} by default)`,
   options: {
     image: { type: "string" },
     git: { type: "string" },
@@ -29,12 +38,17 @@ export const resourceCreate: Command = {
     type: { type: "string" },
     name: { type: "string" },
     volume: { type: "string", multiple: true },
+    engine: { type: "string" },
+    version: { type: "string" },
   },
   async run(context) {
     const { values, positionals } = context.args;
     const [slug, ...extra] = positionals;
     if (!slug) throw usageError("Missing <slug> of the resource.");
     if (extra.length > 0) throw usageError(`Unexpected argument: ${extra[0]}`);
+    if (stringOption(values, "type") === "database") return createDatabase(context, slug);
+    if (stringOption(values, "engine") !== undefined || stringOption(values, "version") !== undefined)
+      throw usageError("--engine and --version only apply to --type database.");
     const image = stringOption(values, "image");
     const git = stringOption(values, "git");
     const ref = stringOption(values, "ref");
@@ -42,7 +56,7 @@ export const resourceCreate: Command = {
     if (ref !== undefined && git === undefined) throw usageError("--ref only applies to --git.");
     const type = stringOption(values, "type") ?? "application";
     if (type !== "application" && type !== "container")
-      throw usageError("--type must be application or container (the only types M1 runs).");
+      throw usageError("--type must be application, container or database.");
     const port = integerOption(values, "port", 1, 65535);
     const volumeValues = values.volume;
     const volumes = (Array.isArray(volumeValues) ? volumeValues : []).map(entry => parseVolume(String(entry)));
@@ -65,6 +79,38 @@ export const resourceCreate: Command = {
     emit(context, resource, () => `Created resource ${resource.slug} (${resource.id}) in ${environment.slug}.\n`);
   },
 };
+
+/**
+ * A database resource (M5-J): the engine's official image at `--version`, pinned by digest for the
+ * releases NTAcorn knows, never exposed. The pipeline gives it its retained `data` volume, and the
+ * API generates its POSTGRES_PASSWORD and DATABASE_URL as secret variables (lot AD).
+ */
+async function createDatabase(context: Context, slug: string): Promise<void> {
+  const { values } = context.args;
+  for (const flag of ["image", "git", "ref", "port", "volume"])
+    if (values[flag] !== undefined) throw usageError(`--${flag} does not apply to a database.`);
+  const engine = stringOption(values, "engine") ?? "postgres";
+  if (!(DATABASE_ENGINES_EXECUTABLE as readonly string[]).includes(engine))
+    throw usageError(`--engine must be ${DATABASE_ENGINES_EXECUTABLE.join(" or ")}, the engines NTAcorn runs.`);
+  const version = stringOption(values, "version") ?? DEFAULT_POSTGRES_VERSION;
+  if (!/^[0-9][0-9A-Za-z.-]{0,63}$/.test(version))
+    throw usageError(`--version expects a ${engine} version such as 17 or 17.2, got "${version}".`);
+  const spec: ResourceSpec = { type: "database", engine: "postgres", version };
+  const { environment } = await resolveEnvironment(context);
+  const client = await context.client();
+  const resource = await unwrap(
+    client.api.v1
+      .environments({ environmentId: environment.id })
+      .resources.post({ slug, name: stringOption(values, "name") ?? slug, spec })
+  );
+  emit(
+    context,
+    resource,
+    () =>
+      `Created database ${resource.slug} (${engine} ${version}, ${resource.id}) in ${environment.slug}. ` +
+      `Its POSTGRES_PASSWORD and DATABASE_URL are secret variables; deploy it with \`acorn deploy ${resource.slug}\`.\n`
+  );
+}
 
 /** `<name>:<mountPath>[:retain|delete]`; without a retention, the platform default applies. */
 function parseVolume(text: string): ResourceVolume {

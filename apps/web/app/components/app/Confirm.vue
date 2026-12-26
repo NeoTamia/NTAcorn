@@ -1,7 +1,6 @@
 <script setup lang="ts">
   import { LoaderCircle } from "@lucide/vue";
   import {
-    AlertDialogAction,
     AlertDialogCancel,
     AlertDialogDescription,
     AlertDialogRoot,
@@ -11,7 +10,8 @@
   import type { ApiFailure } from "~/lib/api-error";
 
   // Confirmation of an action that changes what runs (stop, rollback, restart, removal). The trigger
-  // goes in the default slot; `confirm` returns whether the dialog may close.
+  // goes in the default slot, form fields the action needs in `body`; the caller closes the dialog
+  // once its request succeeds.
   const props = defineProps<{
     title: string;
     description?: string;
@@ -22,12 +22,6 @@
   }>();
   const emit = defineEmits<{ confirm: [] }>();
   const open = defineModel<boolean>("open", { default: false });
-
-  function onConfirm(event: Event) {
-    // The caller closes the dialog once the request succeeds; a failure stays visible inside.
-    event.preventDefault();
-    emit("confirm");
-  }
 </script>
 
 <template>
@@ -41,15 +35,20 @@
       >
         <slot name="description">{{ props.description }}</slot>
       </AlertDialogDescription>
+      <div v-if="$slots.body" class="mt-4 space-y-3 text-[0.8125rem] text-slate-700"><slot name="body" /></div>
       <AppProblem v-if="props.failure" :failure="props.failure" class="mt-4" />
       <div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <AlertDialogCancel as-child><UiButton variant="outline">Cancel</UiButton></AlertDialogCancel>
-        <AlertDialogAction as-child @click="onConfirm">
-          <UiButton :variant="props.destructive ? 'destructive' : 'default'" :disabled="props.pending">
-            <LoaderCircle v-if="props.pending" class="animate-spin" />
-            {{ props.action }}
-          </UiButton>
-        </AlertDialogAction>
+        <!-- Not an AlertDialogAction: that is a DialogClose, which closes on every click, so a
+             failure would never show. The caller closes the dialog once the request succeeds. -->
+        <UiButton
+          :variant="props.destructive ? 'destructive' : 'default'"
+          :disabled="props.pending"
+          @click="emit('confirm')"
+        >
+          <LoaderCircle v-if="props.pending" class="animate-spin" />
+          {{ props.action }}
+        </UiButton>
       </div>
     </UiAlertDialogContent>
   </AlertDialogRoot>
