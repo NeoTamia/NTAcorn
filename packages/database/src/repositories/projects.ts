@@ -12,6 +12,7 @@ import {
   InstanceDefaultsSchema,
   PreviewInfoSchema,
   ProjectDefaultsSchema,
+  ProjectTagsSchema,
   type Environment,
   type EnvironmentKind,
   type InstanceSettingsView,
@@ -72,6 +73,7 @@ export function toProject(row: ProjectRow): Project {
     defaults: fromJsonb(ProjectDefaultsSchema, row.defaults, at("defaults")) ?? {},
     source: fromJsonb(GitSourceSchema, row.source, at("source")),
     orgId: row.orgId,
+    tags: row.tags.length > 0 ? row.tags : undefined,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   });
@@ -255,6 +257,7 @@ export function createProjectRepository(db: Database): ProjectRepository {
               ? { defaults: toJsonb(ProjectDefaultsSchema, input.defaults, "defaults") }
               : {}),
             ...(input.source !== undefined ? { source: toJsonb(GitSourceSchema, input.source, "source") } : {}),
+            ...(input.tags !== undefined ? { tags: toJsonb(ProjectTagsSchema, input.tags, "tags") } : {}),
             updatedAt: sql`now()`,
           })
           .where(eq(projects.id, projectId))

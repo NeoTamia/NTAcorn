@@ -171,6 +171,10 @@ export interface ApiTokenRepository {
   touch(tokenId: string): Promise<void>;
   /** Deletes the token of the user. False when the user has no such token. */
   revoke(userId: string, tokenId: string): Promise<boolean>;
+  /** A token by its id, whoever owns it: the guard reads its owner (`ownerId`). */
+  get(tokenId: string): Promise<ApiToken | null>;
+  /** Deletes a token whoever owns it (an admin revoking another user's token). */
+  revokeById(tokenId: string): Promise<boolean>;
 }
 
 type OrganizationRow = typeof organizations.$inferSelect;
@@ -282,6 +286,16 @@ export function createApiTokenRepository(db: Database): ApiTokenRepository {
         .delete(apiTokens)
         .where(and(eq(apiTokens.id, tokenId), eq(apiTokens.userId, userId)))
         .returning({ id: apiTokens.id });
+      return rows.length > 0;
+    },
+
+    async get(tokenId) {
+      const [row] = await db.select().from(apiTokens).where(eq(apiTokens.id, tokenId)).limit(1);
+      return row ? toApiToken(row) : null;
+    },
+
+    async revokeById(tokenId) {
+      const rows = await db.delete(apiTokens).where(eq(apiTokens.id, tokenId)).returning({ id: apiTokens.id });
       return rows.length > 0;
     },
   };

@@ -460,3 +460,28 @@ describe("device logins (lot U)", () => {
     expect(await repositories.deviceLogins.poll(codes.deviceCodeHash)).toEqual({ status: "unknown" });
   });
 });
+
+describe("project tags (lot V's ABAC condition)", () => {
+  test("projects have no tags by default and keep the ones given", async () => {
+    const { projectId } = await seedResource(database.db);
+    expect((await repositories.projects.findById(projectId))?.tags).toBeUndefined();
+    const updated = await repositories.projects.update(projectId, { tags: ["pci", "team-a"] });
+    expect(updated?.tags).toEqual(["pci", "team-a"]);
+    expect((await repositories.projects.update(projectId, { tags: [] }))?.tags).toBeUndefined();
+    await expect(repositories.projects.update(projectId, { tags: ["has space"] })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+  });
+});
+
+describe("API tokens by id (lot V)", () => {
+  test("get and revokeById work whoever owns the token", async () => {
+    const userId = await seedUser();
+    const { token, secret } = await repositories.apiTokens.create({ userId, name: "laptop", scopes: ["*"] });
+    expect(await repositories.apiTokens.get(token.id)).toEqual(token);
+    expect(await repositories.apiTokens.revokeById(token.id)).toBe(true);
+    expect(await repositories.apiTokens.verify(secret)).toBeNull();
+    expect(await repositories.apiTokens.get(token.id)).toBeNull();
+    expect(await repositories.apiTokens.revokeById(token.id)).toBe(false);
+  });
+});
