@@ -107,6 +107,10 @@
       "component": "git-github",
       "release-type": "node"
     },
+    "packages/permissions": {
+      "component": "permissions",
+      "release-type": "node"
+    },
     "packages/process": {
       "component": "process",
       "release-type": "node"

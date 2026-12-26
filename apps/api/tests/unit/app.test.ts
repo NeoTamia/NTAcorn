@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { AcornError, ERROR_DETAILS } from "@neotamia/ntacorn-contracts";
+import { AcornError, DEFAULT_ORGANIZATION_ID, ERROR_DETAILS } from "@neotamia/ntacorn-contracts";
 import { createFakeAgentRegistry, createFakeCertificateAuthority } from "@neotamia/ntacorn-test-utils";
 import { createApp } from "@/app";
+import { createAuditService } from "@/audit/service";
+import { createAuthService } from "@/auth/service";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import type { ControlPlane } from "@/control-plane";
 import { createServerService } from "@/control-plane/servers";
@@ -23,8 +25,37 @@ const webhooks: { event: string | null; body: string }[] = [];
 /** Variable scopes the catalog was asked for. */
 const variableScopes: unknown[] = [];
 
+const ORGANIZATION = {
+  id: DEFAULT_ORGANIZATION_ID,
+  slug: "default",
+  name: "Default",
+  createdAt: new Date("2026-12-26T10:00:00.000Z"),
+  updatedAt: new Date("2026-12-26T10:00:00.000Z"),
+};
+// The M4 skeleton services on repositories that know the default organization only.
+const authService = createAuthService({
+  repositories: {
+    organizations: { getDefault: async () => ORGANIZATION, get: async () => ORGANIZATION },
+  },
+} as never);
+
 /** Only what these tests reach; anything else fails loudly. */
 const controlPlane = {
+  auth: {
+    ...authService,
+    inspectInvitation: async () => {
+      throw new AcornError("INVITATION_INVALID", "The invitation is unknown, expired or already used");
+    },
+  },
+  audit: createAuditService({
+    repositories: {
+      auditEvents: {
+        list: async () => {
+          throw new AcornError("NOT_IMPLEMENTED", "auditEvents.list is not implemented yet");
+        },
+      },
+    },
+  } as never),
   catalog: {
     async createProject(input: { slug: string }) {
       if (input.slug === "taken") throw new AcornError("SLUG_TAKEN", 'The project slug "taken" is already used');
@@ -164,7 +195,96 @@ describe("API v1", () => {
       "/api/v1/projects/{projectId}/previews/{pr}",
     ])
       expect(paths).toContain(path);
-    expect(paths).toHaveLength(39);
+    // M4 (spec M4 4.2).
+    for (const path of [
+      "/api/v1/auth/*",
+      "/api/v1/auth-config",
+      "/api/v1/bootstrap",
+      "/api/v1/users/me",
+      "/api/v1/users",
+      "/api/v1/users/{userId}",
+      "/api/v1/users/{userId}/project-roles",
+      "/api/v1/invitations",
+      "/api/v1/invitations/inspect",
+      "/api/v1/invitations/accept",
+      "/api/v1/invitations/{invitationId}",
+      "/api/v1/tokens",
+      "/api/v1/tokens/{tokenId}",
+      "/api/v1/tokens/device",
+      "/api/v1/tokens/device/token",
+      "/api/v1/tokens/device/approve",
+      "/api/v1/audit",
+    ])
+      expect(paths).toContain(path);
+    expect(paths).toHaveLength(56);
+  });
+
+  test("the M4 public routes need no token and answer 501 until lot U", async () => {
+    const post = (path: string, body: unknown) =>
+      new Request(`http://localhost/api/v1${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    for (const request of [
+      new Request("http://localhost/api/v1/auth/get-session"),
+      post("/auth/sign-in/email", { email: "ada@example.com", password: "x" }),
+      new Request("http://localhost/api/v1/auth-config"),
+      post("/tokens/device", {}),
+      post("/tokens/device/token", { deviceCode: "d".repeat(43) }),
+    ])
+      expect(await problemFor(request)).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
+    expect(await problemFor(post("/bootstrap", { token: "short" }))).toMatchObject({ status: 422 });
+    // A route-level 410: the invitation link is dead, whatever the reason.
+    expect(await problemFor(post("/invitations/inspect", { token: "i".repeat(43) }))).toMatchObject({
+      status: 410,
+      body: { code: "INVITATION_INVALID", type: "invitation-invalid", title: "Invalid invitation" },
+    });
+  });
+
+  test("the M4 users, tokens and audit routes are guarded", async () => {
+    for (const path of ["/users", "/users/me", "/invitations", "/tokens", "/audit"])
+      expect(await problemFor(new Request(`http://localhost/api/v1${path}`))).toMatchObject({
+        status: 401,
+        body: { code: "UNAUTHORIZED" },
+      });
+    for (const path of ["/users", "/invitations", "/tokens", "/audit?limit=10"])
+      expect(await problemFor(new Request(`http://localhost/api/v1${path}`, { headers: authorized }))).toMatchObject({
+        status: 501,
+        body: { code: "NOT_IMPLEMENTED" },
+      });
+    expect(
+      await problemFor(new Request("http://localhost/api/v1/audit?limit=1000", { headers: authorized }))
+    ).toMatchObject({ status: 422 });
+  });
+
+  test("an authenticator that throws answers with its problem (an expired API token)", async () => {
+    const expiring = createApp({
+      corsOrigins: [],
+      isDatabaseReady: async () => true,
+      authenticator: {
+        async authenticate() {
+          throw new AcornError("TOKEN_EXPIRED", "The API token expired");
+        },
+      },
+      controlPlane,
+    });
+    const response = await expiring.handle(new Request("http://localhost/api/v1/projects", { headers: authorized }));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "TOKEN_EXPIRED", type: "token-expired" });
+  });
+
+  test("/users/me describes the administrator token in the default organization", async () => {
+    const response = await app().handle(new Request("http://localhost/api/v1/users/me", { headers: authorized }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      principal: { subject: "admin", kind: "admin", scopes: ["*"] },
+      organization: {
+        ...ORGANIZATION,
+        createdAt: ORGANIZATION.createdAt.toISOString(),
+        updatedAt: ORGANIZATION.updatedAt.toISOString(),
+      },
+    });
   });
 
   test("server routes are guarded", async () => {

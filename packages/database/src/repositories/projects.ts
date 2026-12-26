@@ -1,6 +1,9 @@
 import {
   AcornError,
   DEFAULT_ENVIRONMENT,
+  DEFAULT_INSTANCE_AUTH_SETTINGS,
+  InstanceAuthSettingsSchema,
+  UpdateInstanceAuthSettingsSchema,
   DEFAULT_INSTANCE_DEFAULTS,
   EnvironmentDefaultsSchema,
   IN_FLIGHT_STATUSES,
@@ -48,6 +51,12 @@ function toInstance(row: InstanceRow): InstanceSettingsView {
     baseDomain: row.baseDomain,
     previewDomain: opt(row.previewDomain),
     defaults: defaults ?? DEFAULT_INSTANCE_DEFAULTS,
+    auth:
+      fromJsonb(InstanceAuthSettingsSchema, row.auth, {
+        table: "instance_settings",
+        column: "auth",
+        id: row.instanceId,
+      }) ?? DEFAULT_INSTANCE_AUTH_SETTINGS,
     updatedAt: row.updatedAt,
   });
 }
@@ -62,6 +71,7 @@ export function toProject(row: ProjectRow): Project {
     status: row.status as LifecycleStatus,
     defaults: fromJsonb(ProjectDefaultsSchema, row.defaults, at("defaults")) ?? {},
     source: fromJsonb(GitSourceSchema, row.source, at("source")),
+    orgId: row.orgId,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   });
@@ -145,6 +155,12 @@ export function createInstanceRepository(db: Database): InstanceSettingsReposito
       return row ? toInstance(row) : null;
     },
     async update(input) {
+      // `auth` is patched field by field in one statement: the stored rules not given stay.
+      const auth =
+        input.auth === undefined
+          ? undefined
+          : // A text parameter: postgres.js would encode a jsonb-typed string parameter a second time.
+            sql`${instanceSettings.auth} || ${JSON.stringify(toJsonb(UpdateInstanceAuthSettingsSchema, input.auth, "auth"))}::text::jsonb`;
       if (input.defaults?.network.scope === "project") {
         // Projects without their own scope inherit this one: none may span servers (I21).
         const [spanning] = await db
@@ -165,6 +181,7 @@ export function createInstanceRepository(db: Database): InstanceSettingsReposito
           ...(input.defaults !== undefined
             ? { defaults: toJsonb(InstanceDefaultsSchema, input.defaults, "defaults") }
             : {}),
+          ...(auth !== undefined ? { auth } : {}),
           updatedAt: sql`now()`,
         })
         .where(eq(instanceSettings.id, 1))

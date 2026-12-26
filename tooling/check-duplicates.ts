@@ -1,7 +1,8 @@
 // Fails when a catalog package is installed more than once. With the isolated linker, two copies of
 // the same package (for example Elysia or Drizzle resolved against different peers) make their types
 // incompatible and surface as unreadable type errors far from the cause.
-import { readdirSync } from "node:fs";
+import { readdirSync, readlinkSync } from "node:fs";
+import { basename, dirname } from "node:path";
 
 interface Workspaces {
   catalog?: Record<string, string>;
@@ -32,17 +33,57 @@ for (const [catalogName, catalog] of Object.entries(workspaces.catalogs ?? {})) 
     if (name !== alias) allow(alias, `catalog:${catalogName}`);
   }
 }
-const installed = readdirSync("node_modules/.bun");
+const store = "node_modules/.bun";
+const installed = readdirSync(store);
+
+// Bun keeps one copy per resolution of a package's peers. A copy whose only difference is the
+// TypeScript it resolved (TypeScript 7, or the TypeScript 6 alias of the Vue compiler) holds the
+// same code: an optional `vue` peer resolved from a TypeScript 7 workspace, as Better Auth's in the
+// API, must not count as a second Vue. Such copies share one signature below.
+const TYPESCRIPT_ENTRY = /^(typescript|@typescript\+typescript6)@/;
+const signatures = new Map<string, string>();
+function signature(entry: string, visiting = new Set<string>()): string {
+  const known = signatures.get(entry);
+  if (known) return known;
+  // A peer cycle: the entry name alone identifies it within the cycle.
+  if (visiting.has(entry)) return entry.replace(/\+[0-9a-f]+$/, "");
+  visiting.add(entry);
+  const links: string[] = [];
+  const modules = `${store}/${entry}/node_modules`;
+  for (const child of readdirSync(modules, { withFileTypes: true })) {
+    const paths = child.name.startsWith("@")
+      ? readdirSync(`${modules}/${child.name}`).map(name => `${child.name}/${name}`)
+      : [child.name];
+    for (const path of paths) {
+      let target: string;
+      try {
+        target = readlinkSync(`${modules}/${path}`);
+      } catch {
+        continue; // the package itself, not a link
+      }
+      // ../../<entry>/node_modules/<name>: the entry is the directory above node_modules.
+      const parts = target.split("/");
+      const linked = parts[parts.indexOf("node_modules") - 1] ?? basename(dirname(target));
+      links.push(`${path}=${TYPESCRIPT_ENTRY.test(linked) ? "typescript" : signature(linked, visiting)}`);
+    }
+  }
+  visiting.delete(entry);
+  const value = `${entry.replace(/\+[0-9a-f]+$/, "")}{${links.toSorted().join(",")}}`;
+  signatures.set(entry, value);
+  return value;
+}
 
 const duplicates = [...versions]
   .map(([name, declared]) => {
     const prefix = `${name.replace("/", "+")}@`;
-    return { name, allowed: declared.size, copies: installed.filter(entry => entry.startsWith(prefix)) };
+    const copies = installed.filter(entry => entry.startsWith(prefix));
+    const distinct = new Set(copies.map(entry => signature(entry))).size;
+    return { name, allowed: declared.size, copies, distinct };
   })
-  .filter(({ allowed, copies }) => copies.length > allowed);
+  .filter(({ allowed, distinct }) => distinct > allowed);
 
-for (const { name, allowed, copies } of duplicates) {
-  console.error(`${name} is installed ${copies.length} times (expected ${allowed}): ${copies.join(", ")}`);
+for (const { name, allowed, copies, distinct } of duplicates) {
+  console.error(`${name} is installed ${distinct} times (expected ${allowed}): ${copies.join(", ")}`);
 }
 if (duplicates.length > 0) {
   console.error("Stale copies after a version change? Reinstall with: rm -rf node_modules && bun install");

@@ -15,7 +15,7 @@ setupTypebox();
 export interface AppDependencies {
   corsOrigins: (string | RegExp)[];
   isDatabaseReady: () => Promise<boolean>;
-  /** Guards /api/v1. M1: StaticTokenAuthenticator. */
+  /** Guards /api/v1: `firstOf(...)` of the authenticators (M4); the StaticTokenAuthenticator alone until lot U. */
   authenticator: Authenticator;
   /** Services behind /api/v1. */
   controlPlane: ControlPlane;

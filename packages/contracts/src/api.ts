@@ -9,6 +9,7 @@ import {
   ResourceTypeSchema,
   SlugSchema,
 } from "./common";
+import { InstanceAuthSettingsSchema, UpdateInstanceAuthSettingsSchema } from "./auth";
 import { EffectiveConfigSchema } from "./config";
 import { DeploymentSpecSchema } from "./deployment-spec";
 import {
@@ -57,6 +58,9 @@ export const API_TIMESTAMP_KEYS = [
   "lastSeenAt",
   // M3: Git installations.
   "suspendedAt",
+  // M4: API tokens and invitations.
+  "lastUsedAt",
+  "acceptedAt",
 ] as const;
 
 // Path parameters.
@@ -76,6 +80,8 @@ export const InstanceSettingsViewSchema = Type.Object(
     baseDomain: HostnameSchema,
     previewDomain: Type.Optional(HostnameSchema),
     defaults: InstanceDefaultsSchema,
+    /** M4: sign-up and second factor rules (M4-B). Absent from an API older than M4. */
+    auth: Type.Optional(InstanceAuthSettingsSchema),
     updatedAt: DateTimeSchema,
   },
   strict
@@ -85,6 +91,7 @@ export const UpdateInstanceSettingsSchema = Type.Object(
     baseDomain: Type.Optional(HostnameSchema),
     previewDomain: Type.Optional(HostnameSchema),
     defaults: Type.Optional(InstanceDefaultsSchema),
+    auth: Type.Optional(UpdateInstanceAuthSettingsSchema),
   },
   { ...strict, minProperties: 1 }
 );
@@ -99,6 +106,8 @@ export const ProjectSchema = Type.Object(
     status: LifecycleStatusSchema,
     defaults: ProjectDefaultsSchema,
     source: Type.Optional(GitSourceSchema),
+    /** M4-A: the organization of the project, `default` (DEFAULT_ORGANIZATION_ID) in M4. */
+    orgId: Type.Optional(IdSchema),
     createdAt: DateTimeSchema,
     updatedAt: DateTimeSchema,
   },

@@ -26,6 +26,7 @@ COPY --chown=bun:bun packages/database/package.json ./packages/database/
 COPY --chown=bun:bun packages/edge/caddy/package.json ./packages/edge/caddy/
 COPY --chown=bun:bun packages/git/cli/package.json ./packages/git/cli/
 COPY --chown=bun:bun packages/git/github/package.json ./packages/git/github/
+COPY --chown=bun:bun packages/permissions/package.json ./packages/permissions/
 COPY --chown=bun:bun packages/process/package.json ./packages/process/
 COPY --chown=bun:bun packages/project-config/package.json ./packages/project-config/
 COPY --chown=bun:bun packages/runtime/docker/package.json ./packages/runtime/docker/

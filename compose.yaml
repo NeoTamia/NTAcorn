@@ -26,6 +26,7 @@ x-workspace: &workspace
     - edge-caddy-node-modules:/workspace/packages/edge/caddy/node_modules
     - git-cli-node-modules:/workspace/packages/git/cli/node_modules
     - git-github-node-modules:/workspace/packages/git/github/node_modules
+    - permissions-node-modules:/workspace/packages/permissions/node_modules
     - process-node-modules:/workspace/packages/process/node_modules
     - project-config-node-modules:/workspace/packages/project-config/node_modules
     - runtime-docker-node-modules:/workspace/packages/runtime/docker/node_modules
@@ -154,6 +155,7 @@ volumes:
   edge-caddy-node-modules:
   git-cli-node-modules:
   git-github-node-modules:
+  permissions-node-modules:
   process-node-modules:
   project-config-node-modules:
   runtime-docker-node-modules:

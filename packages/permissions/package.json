@@ -1,0 +1,26 @@
+{
+  "name": "@neotamia/ntacorn-permissions",
+  "version": "0.0.0",
+  "private": true,
+  "description": "CASL abilities of NTAcorn: roles and their inheritance, ABAC conditions, the Authorizer port.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outdir dist --target browser --format esm",
+    "test:coverage": "bun test --pass-with-no-tests --coverage tests/unit",
+    "test:unit": "bun test --pass-with-no-tests tests/unit",
+    "typecheck": "bun check"
+  },
+  "dependencies": {
+    "@casl/ability": "catalog:",
+    "@neotamia/ntacorn-contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@neotamia/ntacorn-config": "workspace:*",
+    "@neotamia/ntacorn-test-utils": "workspace:*",
+    "@types/bun": "catalog:",
+    "typescript": "catalog:"
+  }
+}

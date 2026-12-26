@@ -277,6 +277,104 @@ project, baseDomain })` already gives the M3-G host `<resource>-pr-<n>-<project>
   `redeliver` signed with the App webhook secret, and `payloads` builders.
 - **Timestamps.** `suspendedAt` joins `API_TIMESTAMP_KEYS`.
 
+## M4: integration MVP (foundation S6)
+
+The M4 spec (`ntacorn-m4-spec.md`, kept outside the repository) makes NTAcorn usable end to end from
+the UI: Better Auth per instance (email and password, OAuth GitHub, Google and Microsoft, a generic
+OIDC provider such as NTAuth, TOTP, passkeys, invitations), CASL permissions on every v1 route, an
+audit log, personal API tokens for the CLI, the full Nuxt UI with a browser terminal, and
+`install.sh`. The foundation S6 (`lot/s6-m4-foundation`) froze its contracts and set up every file
+the parallel lots U, V, W, X and Y would otherwise all touch.
+
+| Area             | What S6 provides                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contracts        | `auth.ts`: organizations (`DEFAULT_ORGANIZATION_ID`), memberships, project roles and their ABAC conditions, users, invitations, API tokens and the `acorn login` device flow, audit events, `CAPABILITIES`, `SUBJECT_TYPES` and `CAPABILITY_SUBJECTS`, `AuthzSubject`, instance auth settings, the M4 API bodies. `Principal.userId`, `roles`, `projectRoles` and `tokenId`; the `Authorizer` and `AuditLog` ports; the M4 error codes; `Project.orgId`; `auth` on the instance settings.             |
+| Database         | Migration `20261226112606_auth_and_organizations`: `organizations` with `default`, `projects.org_id` (NOT NULL, default the `default` organization), `memberships`, `project_roles`, `invitations`, `api_tokens`, append-only `audit_events`, `instance_settings.auth`, and the Better Auth tables `auth_user`, `auth_session`, `auth_account`, `auth_verification`, `auth_two_factor`, `auth_passkey`. `authSchema` for Better Auth's Drizzle adapter. Organizations and API tokens are implemented. |
+| Permissions      | `packages/permissions` (`@neotamia/ntacorn-permissions`, on `@casl/ability`): `ROLE_PARENT` and `inheritedRoles` (real), `defineAbilityFor(principal, context)` (stub), `toAbilitySubject`, `createAuthorizer`.                                                                                                                                                                                                                                                                                       |
+| `apps/api`       | `firstOf(...)` around the `StaticTokenAuthenticator`, still the only one; public `/auth/*` (Better Auth placeholder), `/auth-config`, `/bootstrap`, `/invitations/inspect`, `/tokens/device` and `/tokens/device/token`; guarded `/users`, `/invitations`, `/tokens` and `/audit`, all answering 501 except `GET /users/me` for the administrator token. Route modules in their lot's files (`auth/routes.ts`, `routes/users.ts`, `routes/tokens.ts`, `audit/routes.ts`).                             |
+| `test-utils`     | `createFakeAuthorizer` (records each check, `assert` throws `FORBIDDEN`), `createFakeAuditLog`, `TEST_PRINCIPALS` per role (`owner`, `admin`, `project_admin`, `deployer`, `viewer`, `service`), `projectMember(role, { conditions })`, `TEST_ADMIN_PRINCIPAL`.                                                                                                                                                                                                                                       |
+| `apps/web`       | `useCan(action, subject)` (stub that allows everything).                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Integrator files | `better-auth` and `@better-auth/passkey` in the API, `@xterm/xterm` and `@xterm/addon-fit` in the web, the permissions package in both; its manifest in both Dockerfiles, its `node_modules` volume in `compose.yaml`, its Release Please component (`permissions`). `bun run deps:check` compares copies by what they link to (deviation 113). No new image.                                                                                                                                         |
+
+### M4 lots and file ownership
+
+The root and integrator files stay the integrator's, and `packages/contracts` is frozen again:
+additions go through a small `contracts:` change. In M4 the schema and the migrations belong to lot U;
+a lot that needs a column asks U. Ports and Compose projects follow spec M4 4.5 (U: `ntacorn-lotu`,
+PostgreSQL 55560, Redis 56480, API 18630, fake OIDC 18631, Mailpit shared; V: `ntacorn-lotv`, 55570,
+56490, API 18640; W: E2E 18650 and 18651; X: `ntacorn-lotx`, E2E 18660 and 18661, agent 18662; Y:
+`ntacorn-loty` in Docker-in-Docker, edge 18670 and 18671).
+
+| Lot                          | Owns                                                                                                                                                                                                                                                                | Provides                                                                                                                                                                                                                                        | Ready                                                                                                             | First step                                                                                                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| U authentication             | `apps/api/src/auth/**`, `apps/api/src/routes/users*`, `apps/api/src/routes/tokens*`, `packages/database/src/repositories/auth.ts`, the schema and migrations, `.env.example`, `apps/cli/**` (`acorn login`), `packages/test-utils/src/oidc/**` (fake OIDC provider) | Better Auth on Drizzle, OAuth and generic OIDC (explicit issuer, PKCE), TOTP, passkeys, the sign-up switch, the bootstrap owner, mailed invitations, API tokens, the device flow, `sessionAuth` and `apiTokenAuth` in `firstOf`                 | Yes                                                                                                               | `betterAuth({ database: drizzleAdapter(db, { provider: "pg", schema: authSchema }), basePath: "/api/v1/auth", ... })` behind `AuthService.handle`, then the email and password integration test on the `auth_` tables     |
+| V permissions and audit      | `packages/permissions/**`, `apps/api/src/authz/**`, `apps/api/src/audit/**`, `packages/database/src/repositories/audit.ts`, `apps/web/app/composables/useCan.ts`, the guard lines of `apps/api/src/routes/v1.ts`                                                    | `defineAbilityFor` with inheritance and ABAC, the guard on every v1 route and the test that enumerates them, audit of the auth and sensitive actions, `GET /audit`, `useCan()`                                                                  | Yes, with `TEST_PRINCIPALS` and `createFakeAuditLog`                                                              | `defineAbilityFor` and the role x capability x subject matrix test on `TEST_PRINCIPALS`, then `createAuditEventRepository` on `audit_events`                                                                              |
+| W core UI                    | `apps/web/app/pages/{auth,projects,environments,resources,deployments}/**` and their components, the shell (`layouts/**`, `components/app/**`, `lib/navigation.ts`) and `components/ui/**` (shadcn-vue copies on Reka UI)                                           | Login, OAuth, 2FA, passkeys and invitation pages; projects, environments, resources with provenance and pending changes; variables, domains, deployment history, live logs; deploy, rollback, restart and stop behind `useCan`                  | Yes against the route types; the auth routes answer 501 until U merges, `useCan` allows everything until V merges | The shell and navigation, then the login page on `GET /auth-config` and the bootstrap page on `POST /bootstrap`, tested with Playwright against fakes (`apps/web/playwright.config.ts`)                                   |
+| X operations UI and terminal | `apps/web/app/pages/{servers,git,previews,settings,users}/**`, `apps/web/app/components/palette/**` (Cmd+K), `apps/api/src/terminal/**`, `apps/agent/src/terminal/**`, its one `.use(...)` line in `apps/api/src/routes/v1.ts`                                      | Servers with the copyable join command and live status, the GitHub App and repository links, triggers, preview policy and list, users, roles, invitations and tokens, instance settings (`auth` included), the audit log, the palette, xterm.js | Yes against the route types (501 until U and V merge); the terminal first needs its contracts                     | The users, invitations and tokens pages on `/users`, `/invitations` and `/tokens`, then a small `contracts:` change with the terminal session and frames (M4-E: signed short session, `terminal` capability, 15 min idle) |
+| Y installation               | `deploy/install/**`, `install.sh`, `compose.production.yaml`, `deploy/production.env.example`, `docs/install.md`                                                                                                                                                    | Idempotent `install.sh` (prerequisites, secrets in 0600 files, production `.env`, `docker compose up`, local agent and `acorn-caddy`, bootstrap link), `install.sh upgrade` and uninstall keeping the data, its Docker-in-Docker CI test        | Yes                                                                                                               | Prerequisites and the secret files (administrator token, secret key, auth secret, bootstrap token), then `docker compose up` in a throwaway Docker-in-Docker on 18670 and 18671                                           |
+
+Shared files: `apps/web/app/components/ui/**` is W's; X adds a missing shadcn component there as a new
+file and tells W, never editing an existing one. `apps/api/src/routes/v1.ts` gets V's guard and X's
+terminal line only. Lot Z (M4 acceptance) starts once U to Y are merged.
+
+### M4 contracts worth knowing
+
+- **Principal.** `kind: "admin"` is the static administrator token (bootstrap, may be disabled, M4-C):
+  treat it as an owner. A `user` carries `userId`, `orgId`, `roles` (its membership) and
+  `projectRoles`, and `tokenId` when it came with a personal API token; `scopes` other than `*` keep
+  only the listed capabilities. A `service` (NTSites, Q12) has its scopes only. `auditActor(principal)`
+  keeps the identity for the audit log, never the scopes or roles.
+- **Roles.** `owner` > `admin` > `project_admin` > `deployer` > `viewer` (`ROLE_PARENT`); `member`
+  grants nothing alone. Organization roles apply to every project of the organization, project roles to
+  their project. ABAC conditions live on the project role (`conditions.environmentKinds`,
+  `conditions.serverIds`): a deployer limited to previews is
+  `{ role: "deployer", conditions: { environmentKinds: ["preview"] } }`.
+- **Authorization subjects.** An `AuthzTarget` is a subject type (`"Server"`), or an `AuthzSubject`
+  `{ type, id, project: { id, tags }, environment: { kind, serverId }, ownerId }`, read by CASL through
+  `toAbilitySubject` (conditions such as `"environment.kind": "preview"`). `CAPABILITY_SUBJECTS` lists
+  the subjects of each capability; `read` covers all of them.
+- **Authenticators.** `firstOf(sessionAuth, apiTokenAuth, staticTokenAuth)`: null lets the next one
+  try; throwing an `AcornError` (`TOKEN_EXPIRED`, `TWO_FACTOR_REQUIRED`) stops the request with that
+  problem (tested in `apps/api/tests/unit/app.test.ts`). The 401 guard still answers `UNAUTHORIZED`.
+- **Better Auth.** Its tables carry the `auth_` prefix; `authSchema` (database) keys them by model name,
+  so the configuration sets `user: { modelName: "auth_user" }` (and `session`, `account`,
+  `verification`), `twoFactor({ schema: { twoFactor: { modelName: "auth_two_factor" } } })`,
+  `passkey({ schema: { passkey: { modelName: "auth_passkey" } } })` and
+  `advanced: { database: { generateId: "uuid" } }` (ids come from PostgreSQL). Better Auth 1.7.32's own
+  Drizzle schema check finds no difference with that configuration. Mount its handler under
+  `/api/v1/auth` (`basePath`). The NTAuth issuer is configured explicitly, never derived from the
+  request behind Caddy (spec 1.4).
+- **Default organization.** `DEFAULT_ORGANIZATION_ID` is a constant shared by the contracts and the
+  migration, and the default of `projects.org_id`; project slugs stay unique on the instance.
+- **API tokens (M4-C).** `acorn_pat_` then 43 base64url characters; only the SHA-256 is stored, with
+  the prefix and 8 characters for lists. `apiTokens.verify(secret)` gives `valid`, `expired` (database
+  clock) or null (malformed, unknown, revoked); `touch` writes `lastUsedAt` at most once a minute;
+  `revoke` deletes the row. Scopes are `*` or capabilities (`API_TOKEN_SCOPES`, checked in SQL).
+- **Invitations.** The token is in the link only (SHA-256 stored), valid 7 days (`INVITATION_TTL_MS`);
+  one pending invitation per organization and email (inviting again replaces it); `accept` is one
+  conditional update that also creates the membership and the invitation's project roles. Every dead
+  link answers `INVITATION_INVALID` (410).
+- **Bootstrap (U and Y).** `install.sh` writes a random token to `ACORN_BOOTSTRAP_TOKEN_FILE` (0600) and
+  prints `<public URL>/auth/bootstrap#token=<token>` (a fragment, so the token never reaches a log);
+  the page posts it to `POST /bootstrap` with the owner's email, name and password. Refused once an
+  owner exists; `GET /auth-config` says `bootstrapRequired` until then.
+- **Device flow.** `POST /tokens/device` (public) gives a device code, a user code `ABCD-EFGH` and the
+  verification URL; the UI calls `POST /tokens/device/approve` signed in; the CLI polls
+  `POST /tokens/device/token` every 5 s until `approved` (with a personal API token), `denied`, or
+  `TOKEN_EXPIRED` after 10 minutes. Where pending codes live (Redis, or `auth_verification`) is U's
+  choice; only their hash is kept.
+- **Audit.** Record through `AuditLog.record(event)` (`repositories.auditEvents`); a failed record is
+  logged and never fails the request. `data` holds scalars only, never a secret, token, password or
+  variable value. `audit_events` refuses UPDATE; ids are UUIDv7 and `GET /audit` pages with `before`.
+  `AUDIT_ACTIONS` lists the action names (`deployment.created`, `authz.denied`, `terminal.opened`...).
+- **Instance auth settings.** `InstanceSettingsView.auth` (`registrationEnabled` false by default,
+  `requireTwoFactorForAdmins`), patched field by field through `PATCH /instance/settings`.
+- **Route modules.** Each lot's routes are an Elysia plugin that uses `principalPlugin(authenticator)`
+  (deduplicated by name, so a request is authenticated once) and `responses()` from
+  `routes/responses.ts`; registered after the guard in `v1.ts` they inherit it. `invitationResponses`
+  adds 410.
+- **Timestamps.** `lastUsedAt` and `acceptedAt` join `API_TIMESTAMP_KEYS`.
+
 ## Deviations from the spec (Écarts avec la spec)
 
 1. **Queue on Redis (owner decision Q2)**: the spec body describes a PostgreSQL queue. Redis only
@@ -569,3 +667,74 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     trigger by a later CI success on the same commit that deploys nothing.
 96. **Acceptance names** (spec M3 6.4): criterion 9 replays M1 through `acorn-caddy-m3` and M2 in the
     Compose projects `ntacorn-m3-m2*` on ports 18620 to 18627, its edge `acorn-caddy-m3-m2`.
+
+### Found during the M4 foundation (S6)
+
+97. **API bodies live in `auth.ts`**, like the servers' and Git ones, and follow the `api.ts` names
+    (`CreateInvitationSchema`, `CreateApiTokenResultSchema`, `UpdateUserSchema`...).
+98. **Contract additions beyond spec M4 3**: `OrganizationSchema`, `DEFAULT_ORGANIZATION_ID` and its
+    slug, `ORGANIZATION_ROLES`, `PROJECT_ROLES` and `ROLES`, `ProjectRoleConditions`,
+    `PrincipalProjectRole`, `AuthzSubject` and `AuthzTarget`, `CAPABILITY_SUBJECTS`, the subjects
+    `Deployment`, `ApiToken` and `AuditEvent` (absent from the table of spec M4 2, needed to guard
+    deployments, a user's own tokens and the audit log), `InstanceAuthSettings` and `auth` on the
+    instance settings, `AuthConfig`, `BootstrapOwner`, `CurrentPrincipal` (`GET /users/me`),
+    `InvitationPreview`, the device flow bodies, `InvitationRecord` and `ApiTokenRecord`,
+    `API_TOKEN_SCOPES`, `AUDIT_ACTIONS`, `AuditQuery`, `Principal.tokenId`, `Project.orgId`, and
+    `lastUsedAt` and `acceptedAt` in `API_TIMESTAMP_KEYS`.
+99. **The audit actor is not the whole Principal** (spec M4 2): `AuditActor` keeps `subject`, `kind`
+    (or `anonymous` before authentication), `userId`, `orgId` and `tokenId`, stored as plain columns
+    without foreign keys so that the trail outlives users and tokens. Scopes and roles change and are
+    not evidence of what happened.
+100.  **`UNAUTHENTICATED` joins `UNAUTHORIZED`** (both 401): the M1 to M3 clients dispatch on
+      `UNAUTHORIZED`, which the guard still answers. Moving the guard to `UNAUTHENTICATED` is left to U
+      and V, together with the web and the CLI. `FORBIDDEN` already existed.
+101.  **HTTP 410** (`INVITATION_INVALID`) joins `ERROR_STATUSES`, but only the invitation routes declare
+      it (`invitationResponses`): each status repeated on every route weighs on the App declarations
+      (deviation 71).
+102.  **Better Auth tables written by hand** from the schema Better Auth 1.7.32 generates for Drizzle
+      (its CLI is the separate `@better-auth/cli`, not approved): timestamps with time zone, UUID ids
+      generated by PostgreSQL (`generateId: "uuid"`), the index names of this schema, and the plugin
+      tables named `auth_two_factor` and `auth_passkey`. Better Auth's Drizzle schema check reports no
+      difference for the configuration given above.
+103.  **Project slugs stay unique on the instance**, not per organization: Docker names and platform
+      hostnames derive from them.
+104.  **`project.tags` has no column yet**: `AuthzSubject.project.tags` is accepted and absent until a
+      `projects.tags` column is added (additive, through U), so the tags condition can only be unit
+      tested in M4.
+105.  **ABAC conditions are stored on project roles** (`project_roles.conditions`, JSONB checked against
+      `ProjectRoleConditionsSchema`); organization roles carry none.
+106.  **API token revocation deletes the row** (no `revokedAt`), and `verify` tells `expired` from
+      unknown so that U can answer `TOKEN_EXPIRED`. Scopes are capabilities or `*`, which narrow the
+      user's own rights.
+107.  **Invitations**: one pending invitation per organization and lowercased email (partial unique
+      index), the project roles granted on acceptance stored with it (`project_roles` JSONB),
+      `accepted_by` set null if the user goes.
+108.  **`audit_events` is append-only** through a trigger that refuses UPDATE (`audit_events_immutable`);
+      DELETE stays allowed for a retention purge.
+109.  **Instance auth settings** live in `instance_settings.auth` (JSONB), patched in one statement with
+      `||`, read back through `InstanceAuthSettingsSchema` and defaulted for older rows.
+110.  **Repositories**: `organizations` and `apiTokens` are implemented (`generateApiToken`,
+      `hashToken`, `isApiTokenSecret` exported); `memberships`, `projectRoles`, `users`, `invitations`
+      (U) and `auditEvents` (V) are typed proxies that throw `NOT_IMPLEMENTED` (`notImplemented` moved to
+      `repositories/support.ts`).
+111.  **Routes beyond spec M4 4.2**: `/auth-config`, `/bootstrap`, `/users/me`,
+      `/users/:userId/project-roles`, `/invitations/inspect`, `/invitations/accept` and the device flow
+      under `/tokens/device`. Users and invitations share `routes/users.ts` (U); the public routes are in
+      `auth/routes.ts`, registered before the guard. `/auth/*` reads no body (`parse: "none"`) and
+      delegates to `AuthService.handle(request)`, where U puts Better Auth's `auth.handler`.
+      `GET /users/me` already answers for principals without a user (the administrator token).
+112.  **Route modules and `principalPlugin`**: the guard of `v1.ts` now derives `principal` through the
+      named plugin (Elysia 2 scope `"plugin"`) shared with the lot modules, instead of an inline
+      `derive`. The behaviour is unchanged.
+113.  **`bun run deps:check` compares copies by what they link to**: Better Auth's optional `vue` peer
+      resolves TypeScript 7 in the API while the web resolves the TypeScript 6 alias, so Bun keeps two
+      copies of the same Vue. Copies that differ only by their TypeScript now count once; any other
+      difference (such as a Drizzle copy resolving `zod`) still fails.
+114.  **`packages/permissions`**: role inheritance, `toAbilitySubject` and `createAuthorizer` are real;
+      `defineAbilityFor` is the stub. It builds for the browser like the contracts, since `useCan` uses
+      it. The API and the web depend on it already, so V changes no manifest.
+115.  **`useCan` is a stub that allows everything** (`apps/web/app/composables/useCan.ts`): the API
+      decides anyway, and the pages of W and X keep showing their actions until V.
+116.  **Ports of S6**: Compose project `ntacorn-s6`, PostgreSQL 55550, Redis 56470; the pilot moved the
+      test API from 18620 (spec M4 4.5, now used by the M3 acceptance) to 18695. S6 starts no API
+      listener in its tests.

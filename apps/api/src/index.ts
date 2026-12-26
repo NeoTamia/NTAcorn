@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { reconcileAtStart } from "./agent/reconcile";
 import { createServerSupervisor, syncLocalServer } from "./agent/supervisor";
+import { firstOf } from "./auth/compose";
 import { createStaticTokenAuthenticator } from "./auth/static-token";
 import { bootstrap } from "./bootstrap";
 import { createControlPlane, createDeploymentContextPort } from "./control-plane";
@@ -114,7 +115,9 @@ const controlPlane = createControlPlane({
 
 const app = createApp({
   corsOrigins: env.corsOrigins,
-  authenticator: createStaticTokenAuthenticator(env.adminToken),
+  // M4 (spec M4 3): lot U puts the Better Auth session and the personal API tokens before the
+  // static administrator token, which stays a bootstrap means.
+  authenticator: firstOf(createStaticTokenAuthenticator(env.adminToken)),
   controlPlane,
   isDatabaseReady: async () => {
     try {

@@ -1,6 +1,5 @@
 import {
   AcceptedSchema,
-  ApiProblemSchema,
   CreateDeploymentSchema,
   CreateDeployTriggerSchema,
   CreateGitAppManifestSchema,
@@ -71,8 +70,14 @@ import {
   type Principal,
 } from "@neotamia/ntacorn-contracts";
 import { Elysia } from "elysia";
+import { auditRoutes } from "../audit/routes";
+import { principalPlugin } from "../auth/principal";
+import { authRoutes } from "../auth/routes";
 import type { ControlPlane } from "../control-plane";
 import type { ProblemOf } from "../problem";
+import { responses } from "./responses";
+import { tokenRoutes } from "./tokens";
+import { userRoutes } from "./users";
 
 // API v1 (lot F): every route declares its params, body and response schemas, which drive validation,
 // the OpenAPI document and the Eden types. Handlers delegate to the control plane services; their
@@ -86,21 +91,6 @@ function subject(principal: Principal | null): Principal {
   return principal;
 }
 
-/** Success schema plus the problems every v1 route can answer. */
-const responses = <const Success extends Record<number, unknown>>(success: Success) => ({
-  ...success,
-  401: ApiProblemSchema,
-  404: ApiProblemSchema,
-  403: ApiProblemSchema,
-  409: ApiProblemSchema,
-  412: ApiProblemSchema,
-  422: ApiProblemSchema,
-  500: ApiProblemSchema,
-  501: ApiProblemSchema,
-  502: ApiProblemSchema,
-  503: ApiProblemSchema,
-});
-
 export function v1Routes({
   authenticator,
   problemOf,
@@ -110,7 +100,7 @@ export function v1Routes({
   problemOf: ProblemOf;
   controlPlane: ControlPlane;
 }) {
-  const { catalog, deployments, deletion, servers, git } = controlPlane;
+  const { catalog, deployments, deletion, servers, git, auth, audit } = controlPlane;
 
   return (
     new Elysia({ name: "api-v1", prefix: "/api/v1" })
@@ -145,10 +135,19 @@ export function v1Routes({
         ({ query }) => git.completeAppManifest(query)
       )
 
-      .derive(async ({ request }) => ({ principal: await authenticator.authenticate(request) }))
+      // M4 (lot U): Better Auth under /auth/*, the login and bootstrap pages, the invitation preview
+      // and the CLI side of the device flow, each authenticated by its own token.
+      .use(authRoutes({ auth }))
+
+      .use(principalPlugin(authenticator))
       .onBeforeHandle(({ principal, request }) =>
         principal ? undefined : problemOf(request, 401, UNAUTHORIZED, { detail: "Send Authorization: Bearer <token>" })
       )
+
+      // M4: users and invitations, personal API tokens (lot U), the audit log (lot V).
+      .use(userRoutes({ authenticator, auth }))
+      .use(tokenRoutes({ authenticator, auth }))
+      .use(auditRoutes({ authenticator, audit }))
 
       // Instance
       .get("/instance/settings", { response: responses({ 200: InstanceSettingsViewSchema }) }, async () =>
