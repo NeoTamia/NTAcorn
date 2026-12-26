@@ -40,6 +40,8 @@ export interface ApiEnv {
   githubWebUrl: string | undefined;
   /** ACORN_PREVIEW_SWEEP_MS: period of the preview TTL sweeper. */
   previewSweepMs: number;
+  /** ACORN_SECRETS_DIR (M5-A): tmpfs of the local server's secret files. Default /run/acorn/secrets. */
+  secretsDir: string | undefined;
 }
 
 /** `host:port`, `[ipv6]:port` included. */
@@ -166,6 +168,7 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     githubApiUrl: baseUrl("ACORN_GITHUB_API_URL", ["https:", "http:"]),
     githubWebUrl: baseUrl("ACORN_GITHUB_WEB_URL", ["https:", "http:"]),
     previewSweepMs: milliseconds("ACORN_PREVIEW_SWEEP_MS", 60_000, 1_000, 3_600_000),
+    secretsDir: process.env.ACORN_SECRETS_DIR || undefined,
     reattachTimeoutMs: milliseconds(
       "ACORN_AGENT_REATTACH_TIMEOUT",
       DEFAULT_AGENT_REATTACH_TIMEOUT_MS,
