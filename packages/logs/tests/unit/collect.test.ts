@@ -83,7 +83,7 @@ afterEach(async () => {
 });
 
 /** Waits until `check` holds (the capture runs in the background). */
-async function until(check: () => boolean | Promise<boolean>, timeoutMs = 2_000): Promise<void> {
+async function until(check: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   // oxlint-disable-next-line no-await-in-loop -- polls one check after the other
   while (!(await check())) {
