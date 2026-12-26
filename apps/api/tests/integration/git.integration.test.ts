@@ -487,6 +487,8 @@ describe("previews (NTA-15, M3-F, M3-G, I32, I33)", () => {
         url: `https://${host}`,
       }),
     ]);
+    // The GitHub status follows the activation asynchronously.
+    await until(() => githubStates(repository).at(-1)?.states.at(-1) === "success");
     expect(githubStates(repository).at(-1)).toEqual({
       environment: "preview/pr-7",
       transient: true,

@@ -43,6 +43,7 @@ import {
 import { deriveDeploymentSpec, parsePaasYaml, resolveInheritance, specHash } from "@neotamia/ntacorn-project-config";
 import { Value } from "typebox/value";
 import type { EventBus } from "./bus";
+import { materializeVariableSecrets } from "./secrets";
 
 // Deployment pipeline (spec 4.4): claim, fetch, resolve, build, snapshot, secrets, seed, apply,
 // verify, activate. It drives ports only; the composition root (apps/api) provides the
@@ -462,7 +463,8 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       await context.setResourceStatus(record.resourceId, "deploying");
       let superseded =
         spec.strategy === "recreate" ? await store.supersedeActive(record.resourceId, deploymentId) : null;
-      const result = await agent.deploy(spec, {
+      // Without the M5 secrets dependency, secret variables are injected from the context (M4-D).
+      const result = await agent.deploy(resolveSecret ? spec : materializeVariableSecrets(spec, ctx), {
         signal: lease.signal,
         emit: onRuntimeEvent,
         ...(resolveSecret ? { resolveSecret } : {}),
