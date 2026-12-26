@@ -68,7 +68,15 @@ beforeAll(async () => {
   git("add", "FEATURE");
   git("commit", "--quiet", "--message", "feature");
   shas.feature = git("rev-parse", "HEAD");
+  // A pull request from a fork: its head is reachable from refs/pull/1/head only, as on GitHub.
+  git("switch", "--quiet", "--create", "fork", "main");
+  await writeFile(join(repo, "FORK"), "fork\n");
+  git("add", "FORK");
+  git("commit", "--quiet", "--message", "fork");
+  shas.fork = git("rev-parse", "HEAD");
+  git("update-ref", "refs/pull/1/head", shas.fork);
   git("switch", "--quiet", "main");
+  git("branch", "--quiet", "-D", "fork");
   url = pathToFileURL(repo).href;
 });
 
@@ -114,6 +122,15 @@ describe("createGitCliFetcher on a file:// repository", () => {
       expect(source.commitSha).toBe(sha);
       expect(Bun.file(join(source.path, "FEATURE")).size).toBeGreaterThan(0);
     }
+  });
+
+  test("fetches a sha outside the cloned branches and tags, as a fork's pull request head", async () => {
+    const result = await fetcher.fetch(
+      { url, ref: shas.fork as string },
+      { workdir: workdir(), signal: new AbortController().signal, log: memoryLog() }
+    );
+    expect(result.commitSha).toBe(shas.fork as string);
+    expect(await readFile(join(result.path, "FORK"), "utf8")).toBe("fork\n");
   });
 
   test("applies GitSource.path", async () => {

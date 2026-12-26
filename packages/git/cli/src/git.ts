@@ -59,6 +59,18 @@ export function cloneArgs(git: string, url: string, directory: string): string[]
   return [git, "clone", "--no-checkout", "--quiet", "--", url, directory];
 }
 
+/** A full commit sha: the only ref fetched on its own after the clone (see fetchShaArgs). */
+export const isFullSha = (ref: string | undefined): ref is string =>
+  ref !== undefined && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref);
+
+/**
+ * Fetches one commit the clone did not bring: a clone gets branches and tags only, while the head of
+ * a pull request from a fork lives at `refs/pull/<n>/head` (GitHub serves a fetch by its sha).
+ */
+export function fetchShaArgs(git: string, directory: string, sha: string): string[] {
+  return [git, "-C", directory, "fetch", "--quiet", "--no-tags", "origin", "--end-of-options", sha];
+}
+
 export function revParseArgs(git: string, directory: string, revision: string): string[] {
   return [git, "-C", directory, "rev-parse", "--verify", "--quiet", "--end-of-options", `${revision}^{commit}`];
 }

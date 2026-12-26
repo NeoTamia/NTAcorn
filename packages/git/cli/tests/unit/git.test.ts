@@ -4,7 +4,9 @@ import {
   checkoutArgs,
   classifyCloneFailure,
   cloneArgs,
+  fetchShaArgs,
   gitEnvironment,
+  isFullSha,
   isSafeRef,
   redact,
   refCandidates,
@@ -97,6 +99,23 @@ describe("arguments", () => {
       "--end-of-options",
       "refs/tags/v1^{commit}",
     ]);
+    expect(fetchShaArgs("git", "/w", "a".repeat(40))).toEqual([
+      "git",
+      "-C",
+      "/w",
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      "origin",
+      "--end-of-options",
+      "a".repeat(40),
+    ]);
+    expect([
+      isFullSha("a".repeat(40)),
+      isFullSha("a".repeat(64)),
+      isFullSha("a".repeat(10)),
+      isFullSha("main"),
+    ]).toEqual([true, true, false, false]);
     expect(checkoutArgs("git", "/w", "a".repeat(40))).toEqual([
       "git",
       "-C",
