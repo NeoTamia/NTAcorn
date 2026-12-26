@@ -80,6 +80,7 @@ let vault: VaultServer;
 let doppler: FakeDoppler;
 let infisical: FakeInfisical;
 let secretsDir: string;
+let runtimeState: string;
 /** Every API answer, to check that none carries a value. */
 const answers: string[] = [];
 
@@ -113,6 +114,7 @@ async function seen(resourceId: string) {
 beforeAll(async () => {
   if (!docker) return;
   // The tmpfs of the test: /dev/shm is one, and the local Docker daemon sees the same paths.
+  runtimeState = mkdtempSync(join("/tmp", "acorn-lotaa-state-"));
   secretsDir = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : "/tmp", "acorn-lotaa-secrets-"));
   vault = await startVault({ port: port("TEST_VAULT_PORT") });
   await vault.write("shop/production", { DB_PASSWORD: V1.db });
@@ -136,7 +138,7 @@ beforeAll(async () => {
           instanceId,
           edge: createFakeEdge("acorn-caddy-lotaa-it"),
           emitter: createComposeEmitter(),
-          stateDir: mkdtempSync(join("/tmp", "acorn-lotaa-state-")),
+          stateDir: runtimeState,
           serverId: LOCAL_SERVER_ID,
           startupDelayMs: 1500,
           secretFiles: createSecretFileStore({ root: secretsDir }),
@@ -160,6 +162,7 @@ afterAll(async () => {
   await doppler?.stop();
   await infisical?.stop();
   rmSync(secretsDir, { recursive: true, force: true });
+  rmSync(runtimeState, { recursive: true, force: true });
 });
 
 describe.skipIf(!docker)("secrets end to end on Docker (M5-A, M5-B, M5-D)", () => {
