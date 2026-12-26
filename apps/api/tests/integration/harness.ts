@@ -5,6 +5,7 @@ import { RedisClient } from "bun";
 import {
   AcornError,
   EVENT_NAMES,
+  type AgentClient,
   type AcornEvent,
   type Authenticator,
   type Builder,
@@ -156,6 +157,8 @@ export interface HarnessOptions {
    * backups and for the routes. Transfers go to `agent.transferBackup`, which the test sets.
    */
   backups?: { key?: Uint8Array | undefined } | undefined;
+  /** The agent of the local server, a real LocalAgent for Docker tests. Default: the fake agent (`agent`). */
+  localAgent?: AgentClient | undefined;
   /** M5 (lot AC): the notification queue and burst guard. Default: the bus is not followed for notifications. */
   notifications?: NotificationDependencies | undefined;
 }
@@ -202,7 +205,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     return remote;
   };
   const agents = createAgentRegistry({
-    local: agent,
+    local: options.localAgent ?? agent,
     directory: repositories,
     createRemote:
       options.createRemote?.({ instanceId: instance.instanceId, ca }) ??
