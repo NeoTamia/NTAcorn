@@ -8,6 +8,11 @@ import { createAuthzService } from "@/authz/service";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import type { ControlPlane } from "@/control-plane";
 import { createServerService } from "@/control-plane/servers";
+import { createBackupService } from "@/backups/service";
+import { createCertificateService } from "@/certificates/service";
+import { createNotificationService } from "@/notifications/service";
+import { createObservabilityService } from "@/observability/service";
+import { createSecretService } from "@/secrets/service";
 import { ERROR_STATUSES } from "@/problem";
 
 const TOKEN = "t".repeat(40);
@@ -97,6 +102,12 @@ const controlPlane = {
       return { status: "accepted" as const };
     },
   },
+  // M5 (spec M5 3.1): the skeleton services of lots AA to AE.
+  secrets: createSecretService({} as never),
+  observability: createObservabilityService({} as never),
+  notifications: createNotificationService({} as never),
+  backups: createBackupService({} as never),
+  certificates: createCertificateService({} as never),
 } as unknown as ControlPlane;
 
 const app = (ready = true) =>
@@ -226,7 +237,35 @@ describe("API v1", () => {
       "/api/v1/terminal",
     ])
       expect(paths).toContain(path);
-    expect(paths).toHaveLength(58);
+    // M5 (spec M5 3.1): the 501 routes of lots AA to AE.
+    for (const path of [
+      "/api/v1/secret-providers",
+      "/api/v1/secret-providers/{providerId}",
+      "/api/v1/secret-providers/{providerId}/test",
+      "/api/v1/secret-providers/{providerId}/bindings",
+      "/api/v1/secret-providers/{providerId}/bindings/{bindingId}",
+      "/api/v1/deployments/{deploymentId}/secrets",
+      "/api/v1/edge/stats",
+      "/api/v1/domains/{domainId}/stats",
+      "/api/v1/notification-channels",
+      "/api/v1/notification-channels/{channelId}",
+      "/api/v1/notification-channels/{channelId}/test",
+      "/api/v1/notification-rules",
+      "/api/v1/notification-rules/{ruleId}",
+      "/api/v1/projects/{projectId}/notification-rules",
+      "/api/v1/backup-destinations",
+      "/api/v1/backup-destinations/{destinationId}",
+      "/api/v1/resources/{resourceId}/backup-policies",
+      "/api/v1/backup-policies/{policyId}",
+      "/api/v1/backup-policies/{policyId}/run",
+      "/api/v1/backup-policies/{policyId}/runs",
+      "/api/v1/backup-runs/{runId}",
+      "/api/v1/backup-runs/{runId}/restore",
+      "/api/v1/projects/{projectId}/preview-policy/seed",
+      "/api/v1/domains/{domainId}/certificate",
+    ])
+      expect(paths).toContain(path);
+    expect(paths).toHaveLength(82);
   });
 
   test("the M4 public routes need no token; without BETTER_AUTH_SECRET sign-in is UNSUPPORTED", async () => {
@@ -274,6 +313,33 @@ describe("API v1", () => {
     expect(
       await problemFor(new Request("http://localhost/api/v1/audit?limit=1000", { headers: authorized }))
     ).toMatchObject({ status: 422 });
+  });
+
+  test("the M5 routes answer 501 until their lot implements them", async () => {
+    const id = "0194d2f0-0000-7000-8000-0000000000aa";
+    const requests = [
+      new Request("http://localhost/api/v1/secret-providers", { headers: authorized }),
+      new Request(`http://localhost/api/v1/deployments/${id}/secrets`, { headers: authorized }),
+      new Request("http://localhost/api/v1/edge/stats", { headers: authorized }),
+      new Request("http://localhost/api/v1/notification-channels", { headers: authorized }),
+      new Request(`http://localhost/api/v1/resources/${id}/backup-policies`, { headers: authorized }),
+      new Request(`http://localhost/api/v1/backup-runs/${id}/restore`, {
+        method: "POST",
+        headers: { ...authorized, "content-type": "application/json" },
+        body: "{}",
+      }),
+      new Request(`http://localhost/api/v1/domains/${id}/certificate`, { headers: authorized }),
+    ];
+    for (const request of requests)
+      // oxlint-disable-next-line no-await-in-loop -- one route after the other keeps failures readable
+      expect(await problemFor(request)).toMatchObject({ status: 501, body: { code: "NOT_IMPLEMENTED" } });
+    // Bodies are still validated before the lot's service is reached.
+    const invalid = new Request("http://localhost/api/v1/backup-destinations", {
+      method: "POST",
+      headers: { ...authorized, "content-type": "application/json" },
+      body: JSON.stringify({ name: "minio", settings: { kind: "ftp" } }),
+    });
+    expect(await problemFor(invalid)).toMatchObject({ status: 422 });
   });
 
   test("an authenticator that throws answers with its problem (an expired API token)", async () => {

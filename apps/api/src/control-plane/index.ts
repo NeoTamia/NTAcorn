@@ -7,6 +7,11 @@ import { createCatalogService } from "./catalog";
 import { createDeletionService } from "./deletion";
 import { createDeploymentService } from "./deployments";
 import { createTerminalService } from "../terminal/service";
+import { createBackupService } from "../backups/service";
+import { createCertificateService } from "../certificates/service";
+import { createNotificationService } from "../notifications/service";
+import { createObservabilityService } from "../observability/service";
+import { createSecretService } from "../secrets/service";
 import { createGitService } from "./git";
 import { createPreviewService } from "./previews";
 import { createServerService } from "./servers";
@@ -56,6 +61,12 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
       { ...dependencies, terminal: { authorizer: authz.authorizer, audit, ...dependencies.terminal } },
       find
     ),
+    // M5 (spec M5 3.2): one service per lot, answering 501 until the lot implements it.
+    secrets: createSecretService(dependencies),
+    observability: createObservabilityService(dependencies),
+    notifications: createNotificationService(dependencies),
+    backups: createBackupService(dependencies),
+    certificates: createCertificateService(dependencies),
     /** Resolves once the background deletions and the GitHub reports are done (tests, shutdown). */
     async idle() {
       await tasks.idle();
