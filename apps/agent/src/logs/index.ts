@@ -2,11 +2,11 @@ import type { RuntimeAdapter } from "@neotamia/ntacorn-contracts";
 import {
   createNodeLogs,
   loadNodeLogsSettings,
-  noRedaction,
   type NodeLogs,
   type NodeLogsSettings,
   type RedactorFactory,
 } from "@neotamia/ntacorn-logs";
+import { createRedactor } from "@neotamia/ntacorn-secrets/redact";
 import type { Logger } from "../logger";
 
 // Logs of the agent's node (lot AB, M5-E to M5-G): the file logs of the last revisions of each
@@ -15,11 +15,13 @@ import type { Logger } from "../logger";
 // GET /v1/edge/stats.
 
 /**
- * Redaction of the secrets of a deployment in its lines (M5-D). Lot AA's `createRedactor`
- * (@neotamia/ntacorn-secrets/redact) plugs in here:
- * `values => { const redactor = createRedactor(values); return line => redactor.redact(line); }`.
+ * Redaction of the secrets of a deployment in its build lines (M5-D), with lot AA's redactor. The
+ * Docker runtime redacts the container output itself, by the secrets of each container's deployment.
  */
-export const agentRedactor: RedactorFactory = noRedaction;
+export const agentRedactor: RedactorFactory = values => {
+  const redactor = createRedactor(values);
+  return line => redactor.redact(line);
+};
 
 export type AgentLogsSettings = NodeLogsSettings;
 
@@ -35,6 +37,7 @@ export function createAgentLogs(input: {
   dockerSocket?: string | undefined;
   log: Logger;
   redactor?: RedactorFactory | undefined;
+  runtimeRedacts?: boolean | undefined;
 }): NodeLogs {
   const settings = input.settings ?? { retention: {}, forwarders: [], edgeStats: false };
   return createNodeLogs({
@@ -43,6 +46,8 @@ export function createAgentLogs(input: {
     retention: settings.retention,
     forwarders: settings.forwarders,
     redactor: input.redactor ?? agentRedactor,
+    // The Docker runtime of bootstrap.ts gets lot AA's redactor: its output arrives redacted.
+    runtimeRedacts: input.runtimeRedacts ?? true,
     edge: settings.edgeStats ? { container: input.edgeContainer, socketPath: input.dockerSocket } : undefined,
     log: input.log,
   });

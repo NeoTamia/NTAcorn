@@ -6,11 +6,14 @@ import { LABELS, type DeploymentSpec, type LogStream, type RuntimeAdapter } from
 import { createCaddyEdge } from "@neotamia/ntacorn-edge-caddy";
 import { createNodeLogs, type NodeLogs } from "@neotamia/ntacorn-logs";
 import { createComposeEmitter, createDockerRuntime } from "@neotamia/ntacorn-runtime-docker";
+import { createRedactor } from "@neotamia/ntacorn-secrets/redact";
 import { makeContext, makeDeploymentSpec, makeEffectiveConfig, testIds } from "@neotamia/ntacorn-test-utils";
 import { createFakeLoki, createFakeOtlp, type FakeLoki, type FakeOtlp } from "@neotamia/ntacorn-test-utils/services";
+import { agentRedactor } from "@/logs";
 
 // File logs of a node against the real Docker daemon (lot AB, M5-E, M5-F, spec M5 3.5 criteria 2
-// and 3): a busybox resource deployed eleven times, its output captured per revision, redacted,
+// and 3): a busybox resource with a secret deployed eleven times, its output captured per revision,
+// redacted (by the Docker runtime with lot AA's redactor),
 // kept for the last ten revisions, and forwarded in batches to a fake Loki (18720) and a fake OTLP
 // collector (18721). Docker is shared: a random instanceId, and everything carrying its label
 // removed in afterAll.
@@ -53,8 +56,11 @@ function revision(number: number): DeploymentSpec {
   });
   const [service] = spec.services;
   if (!service) throw new Error("makeDeploymentSpec returned no service");
-  // The secret travels as a plain variable: the Docker emitter refuses `secrets` until lot AA.
-  service.env = [...service.env, { name: "TOKEN", value: SECRET }].toSorted((a, b) => a.name.localeCompare(b.name));
+  // A secret variable, frozen with the revision (M5-B) and given to the container as TOKEN.
+  spec.secrets = [
+    { key: "TOKEN", secretRef: { provider: "acorn", key: "TOKEN" }, target: { kind: "env", name: "TOKEN" } },
+  ];
+  service.secrets = ["TOKEN"];
   service.command = [
     "sh",
     "-c",
@@ -77,18 +83,19 @@ async function until(check: () => boolean | Promise<boolean>, timeoutMs = 30_000
 }
 
 /**
- * Deploys the next revision as the agent does: build output, apply, then the capture. The capture
- * is attached by hand with the secret's value, which captureRuntimeLogs reads from the frozen
- * secrets of a spec that declares them: the Docker emitter refuses such specs until lot AA.
+ * Deploys the next revision as the agent does: build output, then the apply through the node logs'
+ * runtime with the frozen secrets of the revision. The Docker runtime redacts the containers'
+ * output with lot AA's redactor; the build lines are redacted with the resource's last secrets.
  */
 async function deploy(number: number): Promise<DeploymentSpec> {
   const spec = revision(number);
   const build = logs.buildSink({ resourceId: ids.resourceId, deploymentId: spec.deploymentId });
-  build.write(`pulling ${IMAGE} with token ${SECRET}`);
-  const since = new Date().toISOString();
-  logs.collector.seal(ids.resourceId);
-  await runtime.apply(spec, { signal: new AbortController().signal, emit: () => undefined });
-  await logs.collector.attach(spec, { secrets: [SECRET], since });
+  build.write(number === 1 ? `pulling ${IMAGE}` : `pulling ${IMAGE} with token ${SECRET}`);
+  await logs.runtime.apply(spec, {
+    signal: new AbortController().signal,
+    emit: () => undefined,
+    resolveSecret: { resolve: async () => SECRET },
+  });
   specs.push(spec);
   await until(async () => (await lines(spec, "stdout")).includes(`rev-${number}`));
   return spec;
@@ -111,6 +118,7 @@ beforeAll(async () => {
     emitter: createComposeEmitter(),
     instanceId: ids.instanceId,
     stateDir,
+    redactor: createRedactor,
   });
   logs = createNodeLogs({
     stateDir,
@@ -119,8 +127,9 @@ beforeAll(async () => {
       { kind: "loki", url: loki.url, labels: { node: "lotab" } },
       { kind: "otlp", url: otlp.url },
     ],
-    // Lot AA's redactor stands here as a plain replacement: the capture must call it before writing.
-    redactor: values => line => values.reduce((text, value) => text.replaceAll(value, "[redacted]"), line),
+    // As in the agent: the runtime redacts the output, lot AA's redactor covers the build lines.
+    redactor: agentRedactor,
+    runtimeRedacts: true,
     forwarding: { intervalMs: 200 },
     retryMs: 200,
   });
