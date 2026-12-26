@@ -205,8 +205,11 @@ describe("personal API tokens (M4-C)", () => {
     const me = await h.send("GET", "/api/v1/users/me", { headers: { authorization: `Bearer ${secret}` } });
     expect(me.status).toBe(200);
     expect(me.body.principal).toMatchObject({ kind: "user", roles: ["owner"], scopes: ["*"], tokenId: token.id });
-    const [used] = await h.database.db.select().from(apiTokens).where(eq(apiTokens.id, token.id));
-    expect(used?.lastUsedAt).toBeInstanceOf(Date);
+    // lastUsedAt is written after the request, without delaying it.
+    await until(async () => {
+      const [used] = await h.database.db.select().from(apiTokens).where(eq(apiTokens.id, token.id));
+      return used?.lastUsedAt instanceof Date;
+    });
   });
 
   test("an expired token answers TOKEN_EXPIRED", async () => {
@@ -240,10 +243,25 @@ describe("personal API tokens (M4-C)", () => {
   });
 
   test("a token carries its scopes and cannot mint a token beyond them", async () => {
-    const created = await owner.request("POST", "/api/v1/tokens", { body: { name: "reader", scopes: ["read"] } });
-    const headers = { authorization: `Bearer ${created.body.secret}` };
-    const me = await h.send("GET", "/api/v1/users/me", { headers });
-    expect(me.body.principal.scopes).toEqual(["read"]);
+    const reader = await owner.request("POST", "/api/v1/tokens", { body: { name: "reader", scopes: ["read"] } });
+    const readHeaders = { authorization: `Bearer ${reader.body.secret}` };
+    expect((await h.send("GET", "/api/v1/users/me", { headers: readHeaders })).body.principal.scopes).toEqual(["read"]);
+    // Out of scope for the guard (lot V): `read` does not manage tokens.
+    const minted = await h.send("POST", "/api/v1/tokens", {
+      body: { name: "same", scopes: ["read"] },
+      headers: readHeaders,
+    });
+    expect(minted.status).toBe(403);
+    expect(
+      (await h.send("POST", "/api/v1/projects", { body: { slug: `ro-${run}`, name: "RO" }, headers: readHeaders }))
+        .status
+    ).toBe(403);
+
+    // A token that may manage tokens still cannot give more than it has.
+    const manager = await owner.request("POST", "/api/v1/tokens", {
+      body: { name: "manager", scopes: ["read", "manage"] },
+    });
+    const headers = { authorization: `Bearer ${manager.body.secret}` };
     const wider = await h.send("POST", "/api/v1/tokens", { body: { name: "wider", scopes: ["*"] }, headers });
     expect(wider.status).toBe(403);
     expect(wider.body.code).toBe("FORBIDDEN");
@@ -252,6 +270,24 @@ describe("personal API tokens (M4-C)", () => {
     expect((await h.send("POST", "/api/v1/tokens", { body: { name: "same", scopes: ["read"] }, headers })).status).toBe(
       201
     );
+  });
+
+  test("an owner revokes another user's token; a member cannot", async () => {
+    const member = h.browser();
+    const { token: invitation } = await invite(address("holder"));
+    await member.request("POST", "/api/v1/auth/sign-up/email", {
+      body: { email: address("holder"), password: "holder-password-123", name: "Holder" },
+      headers: { "x-acorn-invitation": invitation },
+    });
+    const own = await member.request("POST", "/api/v1/tokens", { body: { name: "member", scopes: ["read"] } });
+    expect(own.status).toBe(201);
+    const ownerToken = await owner.request("POST", "/api/v1/tokens", { body: { name: "owner", scopes: ["*"] } });
+    const refused = await member.request("DELETE", `/api/v1/tokens/${ownerToken.body.token.id}`);
+    expect([403, 404]).toContain(refused.status);
+    expect((await owner.request("DELETE", `/api/v1/tokens/${own.body.token.id}`)).status).toBe(202);
+    const gone = await h.send("GET", "/api/v1/users/me", { headers: { authorization: `Bearer ${own.body.secret}` } });
+    expect(gone.status).toBe(401);
+    expect(await h.repositories.apiTokens.get(ownerToken.body.token.id)).toMatchObject({ name: "owner" });
   });
 
   test("the administrator token has no personal tokens", async () => {

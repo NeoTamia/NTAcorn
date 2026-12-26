@@ -33,11 +33,12 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { generateSecret, hashToken, type Repositories } from "@neotamia/ntacorn-database";
 import { isAPIError } from "better-auth/api";
+import type { AuditService, ClientAddress } from "../audit/service";
 import type { Logger } from "../logger";
-import { asBootstrap, type BetterAuth } from "./better-auth";
+import { AUTH_BASE_PATH, asBootstrap, type BetterAuth } from "./better-auth";
 import type { AuthSettings } from "./config";
 import { noMailer, type Mailer } from "./mailer";
-import { createRateLimiter, type RateLimitRule, type RateLimiter } from "./rate-limit";
+import { clientAddress, createRateLimiter, proxyMatcher, type RateLimitRule, type RateLimiter } from "./rate-limit";
 
 type Accepted = { status: "accepted" };
 const ACCEPTED: Accepted = { status: "accepted" };
@@ -67,6 +68,36 @@ export interface AuthServiceDependencies {
   repositories: Repositories;
   log?: Logger | undefined;
   auth?: AuthServiceOptions | undefined;
+  /** Lot V's audit hook: sign-in, sign-out, second factors and passkeys are recorded through it. */
+  audit?: Pick<AuditService, "auth"> | undefined;
+}
+
+/** How Better Auth's routes map to audit actions, by method and path below /api/v1/auth. */
+type AuthAuditAction =
+  | "auth.login"
+  | "auth.login_failed"
+  | "auth.logout"
+  | "auth.two_factor_enabled"
+  | "auth.two_factor_disabled"
+  | "auth.passkey_added"
+  | "auth.passkey_removed";
+
+/** Paths whose event needs the caller's session before Better Auth handles the request. */
+const SIGNED_IN_PATHS = new Set([
+  "/two-factor/verify-totp",
+  "/two-factor/verify-backup-code",
+  "/two-factor/disable",
+  "/passkey/verify-registration",
+  "/passkey/delete-passkey",
+  "/sign-out",
+]);
+
+function cookiesOf(response: Response): string {
+  return response.headers
+    .getSetCookie()
+    .map(cookie => cookie.split(";")[0] ?? "")
+    .filter(pair => pair && !pair.endsWith("="))
+    .join("; ");
 }
 
 /** `ABCD-EFGH`, as typed in the UI: case and the dash are optional. */
@@ -186,6 +217,92 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
     return user;
   }
 
+  const trusted = proxyMatcher(settings?.trustedProxies ?? []);
+
+  /** Records the sign-in events of a Better Auth response. Never throws, never blocks on errors. */
+  async function auditResponse(input: {
+    request: Request;
+    address: string;
+    path: string;
+    before: { user: { id: string; twoFactorEnabled?: boolean | null } } | null;
+    response: Response;
+  }): Promise<void> {
+    const { request, path, before, response } = input;
+    const ok = response.status >= 200 && response.status < 300;
+    const record = (
+      action: AuthAuditAction,
+      outcome: "success" | "failure",
+      userId?: string,
+      data?: Record<string, string>
+    ) =>
+      void dependencies.audit?.auth({
+        action,
+        outcome,
+        request,
+        // The resolved client address, not the proxy's.
+        server: { requestIP: () => ({ address: input.address }) },
+        principal: userId
+          ? { subject: `user:${userId}`, kind: "user", userId, orgId: DEFAULT_ORGANIZATION_ID, scopes: [] }
+          : null,
+        ...(userId ? { target: { type: "User", id: userId } } : {}),
+        ...(data ? { data } : {}),
+      });
+    /** The user of the session the response opens, when it opens one. */
+    const opened = async () => {
+      const cookie = cookiesOf(response);
+      if (!cookie || !betterAuth) return undefined;
+      const session = await betterAuth.api.getSession({ headers: new Headers({ cookie }) }).catch(() => null);
+      return session?.user.id;
+    };
+    try {
+      if (request.method === "POST" && path === "/sign-in/email") {
+        if (!ok) return record("auth.login_failed", "failure", undefined, { method: "password" });
+        const body = (await response
+          .clone()
+          .json()
+          .catch(() => ({}))) as { twoFactorRedirect?: boolean; user?: { id?: string } };
+        // The second factor is still due: the sign-in ends at its verification.
+        if (!body.twoFactorRedirect) record("auth.login", "success", body.user?.id, { method: "password" });
+        return;
+      }
+      const callback = /^\/(?:oauth2\/)?callback\/([a-z0-9-]+)$/.exec(path);
+      if (callback) {
+        const location = response.headers.get("location") ?? "";
+        const error = URL.parse(location, "http://localhost")?.searchParams.get("error");
+        const provider = callback[1] ?? "unknown";
+        if (error || response.status >= 400)
+          return record("auth.login_failed", "failure", undefined, {
+            method: "oauth",
+            provider,
+            reason: error ?? "error",
+          });
+        return record("auth.login", "success", await opened(), { method: "oauth", provider });
+      }
+      if (path === "/two-factor/verify-totp" || path === "/two-factor/verify-backup-code") {
+        const method = path.endsWith("totp") ? "totp" : "backup_code";
+        // Signed in: the user confirms TOTP to turn it on. Otherwise this ends a sign-in.
+        if (before) {
+          if (ok && !before.user.twoFactorEnabled)
+            record("auth.two_factor_enabled", "success", before.user.id, { method });
+          return;
+        }
+        if (!ok) return record("auth.login_failed", "failure", undefined, { method });
+        return record("auth.login", "success", await opened(), { method });
+      }
+      if (path === "/passkey/verify-authentication") {
+        if (!ok) return record("auth.login_failed", "failure", undefined, { method: "passkey" });
+        return record("auth.login", "success", await opened(), { method: "passkey" });
+      }
+      if (!ok || !before) return;
+      if (path === "/two-factor/disable") return record("auth.two_factor_disabled", "success", before.user.id);
+      if (path === "/passkey/verify-registration") return record("auth.passkey_added", "success", before.user.id);
+      if (path === "/passkey/delete-passkey") return record("auth.passkey_removed", "success", before.user.id);
+      if (path === "/sign-out") return record("auth.logout", "success", before.user.id);
+    } catch {
+      log("warn", "auth.audit_failed");
+    }
+  }
+
   async function issueToken(
     userId: string,
     input: { name: string; scopes: ApiTokenScope[]; expiresAt?: Date | undefined }
@@ -196,17 +313,30 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
   }
 
   return {
+    /**
+     * The client address of a request: X-Forwarded-For only from a trusted proxy
+     * (ACORN_TRUSTED_PROXIES). For the rate limits and the audit.
+     */
+    clientOf(request: Request, server?: ClientAddress | null): string {
+      return clientAddress(request, server?.requestIP(request)?.address, trusted);
+    },
+
     /** Better Auth's own routes under /api/v1/auth (sessions, sign-in, OAuth and OIDC, TOTP, passkeys). */
-    async handle(request: Request, clientAddress?: string | undefined): Promise<Response> {
+    async handle(request: Request, server?: ClientAddress | null): Promise<Response> {
       const auth = signIn();
-      // Better Auth keys its rate limit on X-Forwarded-For, which acorn-caddy sets; without a proxy
-      // (development, tests) the socket address stands in for it.
-      if (clientAddress && !request.headers.has("x-forwarded-for")) {
-        const headers = new Headers(request.headers);
-        headers.set("x-forwarded-for", clientAddress);
-        return auth.handler(new Request(request, { headers }));
-      }
-      return auth.handler(request);
+      // Better Auth keys its rate limit on X-Forwarded-For: it gets the address resolved here, so a
+      // client that is not behind a trusted proxy cannot pick its own bucket.
+      const address = clientAddress(request, server?.requestIP(request)?.address, trusted);
+      const headers = new Headers(request.headers);
+      headers.set("x-forwarded-for", address);
+      const forwarded = new Request(request, { headers });
+      const path = new URL(request.url).pathname.slice(AUTH_BASE_PATH.length);
+      const before = SIGNED_IN_PATHS.has(path)
+        ? await auth.api.getSession({ headers: request.headers }).catch(() => null)
+        : null;
+      const response = await auth.handler(forwarded);
+      if (dependencies.audit) await auditResponse({ request, address, path, before, response });
+      return response;
     },
 
     /** Public: what the login page offers (providers, sign-up, bootstrap pending). */
@@ -364,11 +494,19 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
       ensureFuture(input.expiresAt);
       return issueToken(userId, input);
     },
+    /**
+     * The caller's own token, or, for an owner, an admin or the administrator token, anyone's (the
+     * guard decides on `manage ApiToken` with the token's owner).
+     */
     async revokeToken(principal: Principal, tokenId: string): Promise<Accepted> {
-      const userId = userOf(principal);
-      if (!(await repositories.apiTokens.revoke(userId, tokenId)))
+      const token = await repositories.apiTokens.get(tokenId);
+      const mayRevokeOthers =
+        principal.kind === "admin" || (principal.roles ?? []).some(role => role === "owner" || role === "admin");
+      if (!token || (token.userId !== principal.userId && !mayRevokeOthers))
         throw new AcornError("NOT_FOUND", `API token ${tokenId} not found`);
-      log("info", "auth.token_revoked", { userId, tokenId });
+      if (!(await repositories.apiTokens.revokeById(tokenId)))
+        throw new AcornError("NOT_FOUND", `API token ${tokenId} not found`);
+      log("info", "auth.token_revoked", { userId: token.userId, tokenId });
       return ACCEPTED;
     },
 

@@ -12,7 +12,6 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { Elysia } from "elysia";
 import { invitationResponses, responses } from "../routes/responses";
-import { clientAddress } from "./rate-limit";
 import type { AuthService } from "./service";
 
 /** The public routes that count attempts per client answer 429 (RATE_LIMITED) past their limit. */
@@ -20,10 +19,6 @@ const limitedResponses = <const Success extends Record<number, unknown>>(success
   ...responses(success),
   429: ApiProblemSchema,
 });
-
-/** The socket address of the request, when the server knows it (not under app.handle in tests). */
-type Server = { requestIP(request: Request): { address: string } | null } | null;
-const addressOf = (request: Request, server: Server) => clientAddress(request, server?.requestIP(request)?.address);
 
 /**
  * Public routes of the authentication (spec M4 4.3, lot U), registered before the 401 guard:
@@ -36,14 +31,13 @@ export function authRoutes({ auth }: { auth: AuthService }) {
   return (
     new Elysia({ name: "api-v1-auth" })
       // The body stays unread: Better Auth parses the request itself.
-      .all("/auth/*", { parse: "none", response: responses({}) }, ({ request, server }) =>
-        auth.handle(request, server?.requestIP(request)?.address)
-      )
+      .all("/auth/*", { parse: "none", response: responses({}) }, ({ request, server }) => auth.handle(request, server))
       .get("/auth-config", { response: responses({ 200: AuthConfigSchema }) }, () => auth.config())
       .post(
         "/bootstrap",
         { body: BootstrapOwnerSchema, response: limitedResponses({ 201: UserSchema }) },
-        async ({ body, request, server, status }) => status(201, await auth.bootstrap(body, addressOf(request, server)))
+        async ({ body, request, server, status }) =>
+          status(201, await auth.bootstrap(body, auth.clientOf(request, server)))
       )
       .post(
         "/invitations/inspect",
@@ -54,12 +48,12 @@ export function authRoutes({ auth }: { auth: AuthService }) {
         "/tokens/device",
         { body: StartDeviceLoginSchema, response: limitedResponses({ 201: DeviceLoginSchema }) },
         async ({ body, request, server, status }) =>
-          status(201, await auth.startDeviceLogin(body, addressOf(request, server)))
+          status(201, await auth.startDeviceLogin(body, auth.clientOf(request, server)))
       )
       .post(
         "/tokens/device/token",
         { body: PollDeviceLoginSchema, response: limitedResponses({ 200: DeviceLoginResultSchema }) },
-        ({ body, request, server }) => auth.pollDeviceLogin(body, addressOf(request, server))
+        ({ body, request, server }) => auth.pollDeviceLogin(body, auth.clientOf(request, server))
       )
   );
 }

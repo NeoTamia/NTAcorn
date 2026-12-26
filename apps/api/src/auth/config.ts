@@ -1,3 +1,5 @@
+import { proxyMatcher } from "./rate-limit";
+
 // Configuration of the authentication (spec M4 4.3, lot U), read from the environment at startup
 // only. Every secret comes from a file (`<NAME>_FILE`, like the other secrets of the API) or, for
 // tests and development, from the variable itself. Nothing here is ever logged.
@@ -69,6 +71,11 @@ export interface AuthSettings {
   bootstrapTokenFile?: string | undefined;
   /** ACORN_ADMIN_TOKEN_DISABLED=true: the static administrator token is no longer accepted (M4-C). */
   adminTokenDisabled: boolean;
+  /**
+   * ACORN_TRUSTED_PROXIES: addresses or CIDR ranges of the proxies (acorn-caddy) whose
+   * X-Forwarded-For gives the client address of the rate limits and the audit. Empty: none.
+   */
+  trustedProxies: string[];
 }
 
 type Env = Record<string, string | undefined>;
@@ -190,6 +197,12 @@ export async function loadAuthSettings(env: Env, defaults: { apiPort: number }):
   if (!["true", "false"].includes(adminTokenDisabledText))
     throw new Error("ACORN_ADMIN_TOKEN_DISABLED must be true or false");
 
+  const trustedProxies = (env.ACORN_TRUSTED_PROXIES ?? "")
+    .split(",")
+    .map(entry => entry.trim())
+    .filter(Boolean);
+  proxyMatcher(trustedProxies);
+
   return {
     secret,
     baseUrl,
@@ -209,5 +222,6 @@ export async function loadAuthSettings(env: Env, defaults: { apiPort: number }):
     smtp,
     bootstrapTokenFile: env.ACORN_BOOTSTRAP_TOKEN_FILE || undefined,
     adminTokenDisabled: adminTokenDisabledText === "true",
+    trustedProxies,
   };
 }

@@ -61,6 +61,7 @@ export async function createAuthHarness(options: AuthHarnessOptions = {}) {
     passkeys: { rpId: "localhost", rpName: "NTAcorn", origins: [WEB_ORIGIN] },
     bootstrapTokenFile,
     adminTokenDisabled: options.adminTokenDisabled ?? false,
+    trustedProxies: [],
     ...options.settings,
   };
   const betterAuth = createBetterAuth({
@@ -74,6 +75,7 @@ export async function createAuthHarness(options: AuthHarnessOptions = {}) {
     repositories: base.repositories,
     log,
     auth: { betterAuth, settings, mailer: options.mailer },
+    audit: base.controlPlane.audit,
   });
   const authenticator = firstOf(
     createSessionAuthenticator({

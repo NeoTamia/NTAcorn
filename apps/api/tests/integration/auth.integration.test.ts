@@ -293,6 +293,42 @@ describe("passkeys (M4-B)", () => {
   });
 });
 
+describe("audit (lot V's hook)", () => {
+  test("sign-ins, failed sign-ins, second factors and passkeys are recorded, with no secret", async () => {
+    await h.controlPlane.audit.idle();
+    const { items } = await h.repositories.auditEvents.list({ limit: 500 });
+    const actions = items.map(item => `${item.action}:${item.outcome}`);
+    for (const expected of [
+      "auth.login:success",
+      "auth.login_failed:failure",
+      "auth.two_factor_enabled:success",
+      "auth.passkey_added:success",
+    ])
+      expect(actions).toContain(expected);
+    const login = items.find(item => item.action === "auth.login" && item.data?.method === "password");
+    expect(login?.actor).toMatchObject({ kind: "user" });
+    expect(login?.target?.type).toBe("User");
+    expect(items.find(item => item.action === "auth.login" && item.data?.method === "passkey")).toBeDefined();
+    expect(items.find(item => item.action === "auth.login" && item.data?.method === "totp")).toBeDefined();
+    // The client address the test browsers sent (no socket: built in the process).
+    expect(login?.ip).toMatch(/^198\.51\.100\.\d+$/);
+    const text = JSON.stringify(items);
+    for (const secret of [OWNER_PASSWORD, BOOTSTRAP_TOKEN, AUTH_SECRET]) expect(text).not.toContain(secret);
+  });
+
+  test("signing out is recorded", async () => {
+    const laptop = h.browser();
+    await laptop.request("POST", "/api/v1/auth/sign-in/email", {
+      body: { email: "visitor@example.com", password: "visitor-password-123" },
+    });
+    expect((await laptop.request("POST", "/api/v1/auth/sign-out", { body: {} })).status).toBe(200);
+    await h.controlPlane.audit.idle();
+    const { items } = await h.repositories.auditEvents.list({ action: "auth.logout" });
+    expect(items).toHaveLength(1);
+    expect((await laptop.request("GET", "/api/v1/users/me")).status).toBe(401);
+  });
+});
+
 describe("secrets", () => {
   test("no password, session token, bootstrap token or auth secret in the logs", async () => {
     const text = h.logText();

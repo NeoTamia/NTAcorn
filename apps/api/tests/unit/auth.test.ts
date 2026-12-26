@@ -6,7 +6,7 @@ import { AcornError } from "@neotamia/ntacorn-contracts";
 import { originMatcher } from "@/auth/authenticators";
 import { loadAuthSettings } from "@/auth/config";
 import { createSmtpMailer, formatMessage, mailAddress } from "@/auth/mailer";
-import { clientAddress, createRateLimiter } from "@/auth/rate-limit";
+import { clientAddress, createRateLimiter, normalizeAddress, proxyMatcher } from "@/auth/rate-limit";
 import { normalizeUserCode } from "@/auth/service";
 
 // Units of lot U's authentication that need no database: settings, SMTP, rate limit, codes.
@@ -147,6 +147,12 @@ describe("loadAuthSettings", () => {
 
   test("refuses a short secret and a bad switch", async () => {
     await expect(loadAuthSettings({ BETTER_AUTH_SECRET: "short" }, { apiPort: 8080 })).rejects.toThrow("32");
+    await expect(loadAuthSettings({ ACORN_TRUSTED_PROXIES: "caddy" }, { apiPort: 8080 })).rejects.toThrow(
+      "ACORN_TRUSTED_PROXIES"
+    );
+    expect(
+      (await loadAuthSettings({ ACORN_TRUSTED_PROXIES: "172.18.0.0/16, fd00::/8" }, { apiPort: 8080 })).trustedProxies
+    ).toEqual(["172.18.0.0/16", "fd00::/8"]);
     await expect(loadAuthSettings({ ACORN_ADMIN_TOKEN_DISABLED: "yes" }, { apiPort: 8080 })).rejects.toThrow(
       "true or false"
     );
@@ -275,11 +281,35 @@ describe("rate limit", () => {
     limiter.consume("a", rule);
   });
 
-  test("the client address is the first forwarded hop, else the socket", () => {
-    const request = new Request("http://localhost/", { headers: { "x-forwarded-for": "203.0.113.5, 10.0.0.1" } });
-    expect(clientAddress(request, "10.0.0.2")).toBe("203.0.113.5");
-    expect(clientAddress(new Request("http://localhost/"), "10.0.0.2")).toBe("10.0.0.2");
+  test("X-Forwarded-For is believed from a trusted proxy only, read from the right", () => {
+    const caddy = proxyMatcher(["172.18.0.0/16", "fd00::/8"]);
+    const request = new Request("http://localhost/", { headers: { "x-forwarded-for": "198.51.100.7, 203.0.113.5" } });
+    // The socket is acorn-caddy: the last hop it appended is the client.
+    expect(clientAddress(request, "::ffff:172.18.0.3", caddy)).toBe("203.0.113.5");
+    // Any other peer writes what it wants: its own address counts.
+    expect(clientAddress(request, "203.0.113.66", caddy)).toBe("203.0.113.66");
+    expect(clientAddress(request, "203.0.113.66")).toBe("203.0.113.66");
+    // Trusted hops are skipped.
+    const chain = new Request("http://localhost/", { headers: { "x-forwarded-for": "198.51.100.7, 172.18.0.9" } });
+    expect(clientAddress(chain, "172.18.0.3", caddy)).toBe("198.51.100.7");
+    expect(clientAddress(chain, "fd12::1", caddy)).toBe("198.51.100.7");
+    // No socket: built in the process (app.handle).
+    expect(clientAddress(request)).toBe("198.51.100.7");
     expect(clientAddress(new Request("http://localhost/"))).toBe("unknown");
+  });
+
+  test("trusted proxies are addresses or CIDR ranges", () => {
+    const trusted = proxyMatcher(["10.0.0.0/8", "192.168.1.10", "2001:db8::/32"]);
+    expect(trusted("10.1.2.3")).toBe(true);
+    expect(trusted("11.0.0.1")).toBe(false);
+    expect(trusted("192.168.1.10")).toBe(true);
+    expect(trusted("192.168.1.11")).toBe(false);
+    expect(trusted("2001:db8:1::5")).toBe(true);
+    expect(trusted("2001:db9::5")).toBe(false);
+    expect(() => proxyMatcher(["10.0.0.0/33"])).toThrow("ACORN_TRUSTED_PROXIES");
+    expect(() => proxyMatcher(["caddy"])).toThrow("ACORN_TRUSTED_PROXIES");
+    expect(normalizeAddress("::ffff:10.0.0.1")).toBe("10.0.0.1");
+    expect(normalizeAddress("not an address")).toBeUndefined();
   });
 });
 
