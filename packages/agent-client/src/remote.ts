@@ -13,6 +13,7 @@ import {
   StartOperationResultSchema,
   parseWith,
   type AgentBuildRequest,
+  type BackupTransferResult,
   type AgentClient,
   type Artifact,
   type CertificateCsrResponse,
@@ -76,6 +77,7 @@ interface OperationResults {
   deploy: DeployResult;
   build: Artifact;
   reconcile: ReconcileReport;
+  backup: BackupTransferResult;
 }
 
 /** What an Eden Treaty call resolves to: Eden turns a fetch failure into a 503 without response. */
@@ -357,6 +359,12 @@ export function createRemoteAgent(options: RemoteAgentOptions): RemoteAgent {
         ctx.signal,
         event => ctx.emit(event)
       );
+    },
+
+    // M5 (lot AD): the credentials, passwords and backup key of a transfer go in the operation
+    // body over mTLS; the agent keeps them in memory and never journals them.
+    transferBackup(idempotencyKey, transfer, ctx) {
+      return runOperation("backup", idempotencyKey, transfer, ctx.signal, event => ctx.emit(event));
     },
 
     async restart(ref) {
