@@ -1,4 +1,4 @@
-import { AcornError, issue, type Issue } from "@neotamia/ntacorn-contracts";
+import { AcornError, edgeDirectiveName, issue, type Issue } from "@neotamia/ntacorn-contracts";
 
 // NTA-119 (security review M12): caddy-docker-proxy merges the labels of every container into one
 // Caddyfile. It drops a site block that does not adapt (an unknown directive), but a block that
@@ -15,8 +15,6 @@ const MAX_MESSAGE = 300;
 
 const SITE_KEY = /^caddy(?:_\d+)?$/;
 const EDGE_KEY = /^caddy(?:_\d+)?(?:\.|$)/;
-/** caddy-docker-proxy suffix that only orders repeated directives (`handle_0`, `handle_1`). */
-const DIRECTIVE_INDEX = /_\d+$/;
 /** The generator's templates; user values never hold one (custom-labels.ts refuses `{{`). */
 const UPSTREAMS = /\{\{\s*upstreams[^}]*\}\}/g;
 
@@ -29,7 +27,8 @@ const emptyNode = (): Node => ({ value: "", children: new Map() });
 
 function render(name: string, node: Node, depth: number): string[] {
   const indent = "\t".repeat(depth);
-  const head = [name.replace(DIRECTIVE_INDEX, ""), node.value].filter(Boolean).join(" ");
+  // caddy-docker-proxy drops the ordering prefix (`1_uri`) and the isolating suffix (`handle_1`).
+  const head = [edgeDirectiveName(name), node.value].filter(Boolean).join(" ");
   if (node.children.size === 0) return [`${indent}${head}`];
   const inner = [...node.children.keys()]
     .toSorted()
@@ -62,8 +61,7 @@ export function validationCaddyfile(labels: Readonly<Record<string, string>>): s
   for (const [index, site] of [...sites.keys()].toSorted().entries()) {
     const node = sites.get(site) ?? emptyNode();
     if (!SITE_KEY.test(site) || node.value.startsWith("*.")) continue;
-    for (const key of node.children.keys())
-      if (key.replace(DIRECTIVE_INDEX, "").startsWith("tls")) node.children.delete(key);
+    for (const key of node.children.keys()) if (edgeDirectiveName(key).startsWith("tls")) node.children.delete(key);
     const inner = [...node.children.keys()]
       .toSorted()
       .flatMap(key => render(key, node.children.get(key) ?? emptyNode(), 1));

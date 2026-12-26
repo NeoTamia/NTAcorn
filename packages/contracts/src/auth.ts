@@ -537,6 +537,8 @@ export const AUDIT_ACTIONS = [
   "git.app_removed",
   "git.repository_linked",
   "git.repository_unlinked",
+  "git.installation_allowed",
+  "git.installation_denied",
   "git.trigger_created",
   "git.trigger_updated",
   "git.trigger_removed",

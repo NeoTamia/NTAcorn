@@ -1,6 +1,7 @@
 import {
   AcornError,
   validateTriggerPattern,
+  type Authorizer,
   type CreateDeployTrigger,
   type CreateGitAppManifest,
   type DeployTrigger,
@@ -14,6 +15,9 @@ import {
   type GitWebhookRequest,
   type Preview,
   type PreviewList,
+  type Principal,
+  type ProjectGitInstallation,
+  type ProjectGitInstallationList,
   type PreviewPolicy,
   type PutPreviewPolicy,
   type PutRepositoryLink,
@@ -47,10 +51,10 @@ function ensureLinkable(spec: ResourceSpec): void {
 export function createGitService(
   dependencies: ControlPlaneDependencies,
   find: Lookups,
-  services: { engine: TriggerEngine; previews: PreviewService }
+  services: { engine: TriggerEngine; previews: PreviewService; authorizer: Authorizer }
 ) {
   const { repositories, bus, log } = dependencies;
-  const { engine, previews } = services;
+  const { engine, previews, authorizer } = services;
 
   const git = (): GitDependencies => {
     if (!dependencies.git) throw notConfigured();
@@ -121,11 +125,19 @@ export function createGitService(
     });
   }
 
-  /** The cached repository of an installation, refreshed once from GitHub when it is not there. */
-  async function accessibleRepository(input: PutRepositoryLink) {
+  /**
+   * The cached repository of an installation, refreshed once from GitHub when it is not there.
+   * `mayUse` says whether the caller may link that repository of that installation (lot J7, M13):
+   * GIT_INSTALLATION_NOT_ALLOWED when only installations it may not use reach the repository.
+   */
+  async function accessibleRepository(
+    input: PutRepositoryLink,
+    mayUse: (installationId: number, repoId: number) => Promise<boolean>
+  ) {
     const candidates = input.installationId
       ? [await repositories.gitInstallations.findByInstallationId(input.installationId)]
       : await repositories.gitInstallations.findByRepository(input.owner, input.repo);
+    let refused: string | undefined;
     for (const installation of candidates) {
       if (!installation || installation.suspendedAt) continue;
       const cached = (list: GitRepository[]) =>
@@ -133,19 +145,42 @@ export function createGitService(
       let repository = cached(installation.repositories);
       if (!repository?.defaultBranch) {
         try {
+          // oxlint-disable-next-line no-await-in-loop -- one installation after the other, first match wins
           const listed = await git().setup.installationRepositories(installation.installationId);
+          // oxlint-disable-next-line no-await-in-loop -- the cache of the installation being looked at
           await repositories.gitInstallations.updateRepositories(installation.installationId, { added: listed });
           repository = cached(listed) ?? repository;
         } catch (error) {
           log("warn", "git.installation_sync_failed", errorFields(error));
         }
       }
-      if (repository) return { installation, repository };
+      if (!repository) continue;
+      // oxlint-disable-next-line no-await-in-loop -- checked only for an installation that reaches the repository
+      if (await mayUse(installation.installationId, repository.repoId)) return { installation, repository };
+      refused ??= installation.accountLogin;
     }
+    if (refused)
+      throw new AcornError(
+        "GIT_INSTALLATION_NOT_ALLOWED",
+        `The installation of the GitHub App on ${refused} is not allowed for this project: an owner or an admin ` +
+          "allows it in the project's settings"
+      );
     throw new AcornError(
       "REPOSITORY_NOT_ACCESSIBLE",
       `No installation of the GitHub App gives access to ${input.owner}/${input.repo}`
     );
+  }
+
+  /**
+   * Who may link which repository to a resource of the project (lot J7, M13): owners and admins
+   * (and the static administrator token) any repository the App reaches; anyone else, those of the
+   * installations the project allows, and the repository the resource is already linked to.
+   */
+  async function linkPolicy(principal: Principal, projectId: string, current: RepositoryLink | null) {
+    if (authorizer.can(principal, "manageGit", "GitApp")) return async () => true;
+    return async (installationId: number, repoId: number) =>
+      (current?.installationId === installationId && current.repoId === repoId) ||
+      repositories.projectInstallations.isAllowed(projectId, installationId);
   }
 
   async function checkTemplate(projectId: string, environmentId: string | undefined): Promise<void> {
@@ -218,20 +253,46 @@ export function createGitService(
       return { items: installation.repositories };
     },
 
+    /** Lot J7 (M13): the installations whose repositories the project's admins may link. */
+    async projectInstallations(projectId: string): Promise<ProjectGitInstallationList> {
+      await find.project(projectId);
+      return { items: await repositories.projectInstallations.list(projectId) };
+    },
+    async allowInstallation(projectId: string, installationId: number): Promise<ProjectGitInstallation> {
+      ensureActive(await find.project(projectId), "project");
+      await appOrFail();
+      const allowed = await repositories.projectInstallations.allow(projectId, installationId);
+      log("info", "git.installation_allowed", { projectId, installationId });
+      return allowed;
+    },
+    /** Links already made through the installation stay: only new links need it. */
+    async denyInstallation(projectId: string, installationId: number): Promise<Accepted> {
+      await find.project(projectId);
+      if (!(await repositories.projectInstallations.deny(projectId, installationId)))
+        throw new AcornError("NOT_FOUND", `Installation ${installationId} is not allowed for this project`);
+      log("info", "git.installation_denied", { projectId, installationId });
+      return ACCEPTED;
+    },
+
     async repositoryLink(resourceId: string): Promise<RepositoryLink> {
       await find.resource(resourceId);
       const link = await repositories.repositoryLinks.findByResource(resourceId);
       if (!link) throw new AcornError("NOT_FOUND", `Resource ${resourceId} has no linked repository`);
       return link;
     },
-    async linkRepository(resourceId: string, input: PutRepositoryLink): Promise<RepositoryLink> {
+    async linkRepository(resourceId: string, input: PutRepositoryLink, principal: Principal): Promise<RepositoryLink> {
       const resource = await find.resource(resourceId);
       ensureActive(resource, "resource");
       // Checked first, so a refused link leaves nothing behind.
       ensureLinkable(resource.spec);
       git();
       await appOrFail();
-      const { installation, repository } = await accessibleRepository(input);
+      const { environment } = await find.lineage(resource);
+      const current = await repositories.repositoryLinks.findByResource(resourceId);
+      const { installation, repository } = await accessibleRepository(
+        input,
+        await linkPolicy(principal, environment.projectId, current)
+      );
       const link = await repositories.repositoryLinks.put(resourceId, {
         installationId: installation.installationId,
         owner: repository.owner,

@@ -1,14 +1,16 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import type { AcornEvent, Artifact, BackupTransfer, DeploymentSpec } from "@neotamia/ntacorn-contracts";
+import type { AcornEvent, Artifact, BackupTransfer, DeploymentSpec, Principal } from "@neotamia/ntacorn-contracts";
 import { projectConfigEngine } from "@neotamia/ntacorn-core";
 import { gitApps, previewPolicies } from "@neotamia/ntacorn-database";
 import { createGitCliFetcher } from "@neotamia/ntacorn-git-cli";
-import { createFakeBuilder, signWebhookBody } from "@neotamia/ntacorn-test-utils";
+import { TEST_PRINCIPALS, createFakeBuilder, projectMember, signWebhookBody } from "@neotamia/ntacorn-test-utils";
 import { createFakeGitHub, type FakeGitHub, type FakeRepository } from "@neotamia/ntacorn-test-utils/github";
+import { firstOf } from "@/auth/compose";
+import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import { createGitCredentialPort, createGitHubIntegration } from "@/git/github";
 import { createSecretProviderRegistry } from "@/secrets/registry";
 import { createFileWorkspace } from "@/worker/workspace";
-import { GIT_APP, createHarness, seed, slug, until, type Harness } from "./harness";
+import { GIT_APP, TOKEN, createHarness, seed, slug, until, type Harness } from "./harness";
 
 // The Git integration of M3 on PostgreSQL and Redis, against the fake GitHub with the provider and
 // reporter of lot P: the manifest flow, webhooks, triggers behind the CI gate, previews and the
@@ -20,6 +22,9 @@ const BASIC_AUTH_PASSWORD = "preview-password-clear";
 
 let github: FakeGitHub;
 let h: Harness;
+/** Principals by bearer token, next to the administrator token (lot J7). */
+const principals = new Map<string, Principal>();
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 /** Every log line, the harness logger's and the console's, to check that no secret leaks. */
 const logged: string[] = [];
 const spies: ReturnType<typeof spyOn>[] = [];
@@ -66,6 +71,15 @@ beforeAll(async () => {
     fetcher: createGitCliFetcher({ allowFileUrls: true }),
     workspace: createFileWorkspace,
     log: (level, event, fields) => logged.push(JSON.stringify({ level, event, ...fields })),
+    authenticator: firstOf(
+      {
+        async authenticate(request) {
+          const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+          return principals.get(token) ?? null;
+        },
+      },
+      createStaticTokenAuthenticator(TOKEN)
+    ),
     git: repositories => {
       const integration = createGitHubIntegration({
         credentials: () => repositories.gitApps.credentials("github"),
@@ -301,6 +315,73 @@ describe("repository links and triggers (I30, NTA-21)", () => {
     expect(
       (await h.api("GET", `/resources/${resource.id}`)).body.spec.source.repository.repositoryLinkId
     ).toBeUndefined();
+  });
+});
+
+describe("repository links restricted per project (lot J7, M13, NTA-120)", () => {
+  test("a project admin links repositories of the installations its project allows; links made stay", async () => {
+    const repository = await installedRepository();
+    const installations = (await h.api("GET", "/git/installations")).body.items as {
+      installationId: number;
+      accountLogin: string;
+    }[];
+    const installationId = installations.find(entry => entry.accountLogin === repository.owner.login)?.installationId;
+    expect(installationId).toBeNumber();
+    const own = await seed(h, GIT_APP);
+    const other = await seed(h, GIT_APP);
+    principals.set("own-admin", projectMember("project_admin", { projectId: own.project.id }));
+    principals.set("other-admin", projectMember("project_admin", { projectId: other.project.id }));
+    principals.set("org-admin", TEST_PRINCIPALS.admin);
+    const target = { owner: repository.owner.login, repo: repository.name };
+    const link = (resourceId: string, token: string, body: object = target) =>
+      h.api("PUT", `/resources/${resourceId}/repository`, body, bearer(token));
+    const allowed = `/projects/${own.project.id}/git/installations`;
+
+    // Nothing allowed yet: the project admin is refused, with the installation's account named.
+    const refused = await link(own.resource.id, "own-admin");
+    expect(refused).toMatchObject({ status: 403, body: { code: "GIT_INSTALLATION_NOT_ALLOWED" } });
+    expect(refused.body.detail).toContain(repository.owner.login);
+    expect((await h.api("GET", `/resources/${own.resource.id}/repository`)).status).toBe(404);
+    // Only owners and admins keep the list; the project's members read it.
+    expect((await h.api("PUT", `${allowed}/${installationId}`, undefined, bearer("own-admin"))).body.code).toBe(
+      "FORBIDDEN"
+    );
+    expect(await h.api("GET", allowed, undefined, bearer("own-admin"))).toMatchObject({
+      status: 200,
+      body: { items: [] },
+    });
+
+    const allow = await h.api("PUT", `${allowed}/${installationId}`, undefined, bearer("org-admin"));
+    expect(allow).toMatchObject({
+      status: 200,
+      body: { projectId: own.project.id, installationId, accountLogin: repository.owner.login },
+    });
+    expect((await h.api("PUT", `${allowed}/${installationId}`)).status).toBe(200);
+    expect((await h.api("GET", allowed, undefined, bearer("own-admin"))).body.items).toHaveLength(1);
+    expect((await h.api("PUT", `${allowed}/987654321`)).body.code).toBe("NOT_FOUND");
+
+    expect((await link(own.resource.id, "own-admin")).status).toBe(200);
+    // The list is per project: the same installation stays closed to another project's admin.
+    expect((await link(other.resource.id, "other-admin")).body.code).toBe("GIT_INSTALLATION_NOT_ALLOWED");
+
+    // Denied again: the existing link stays, and its resource may keep (and edit) it.
+    expect((await h.api("DELETE", `${allowed}/${installationId}`, undefined, bearer("org-admin"))).status).toBe(202);
+    expect((await h.api("DELETE", `${allowed}/${installationId}`)).body.code).toBe("NOT_FOUND");
+    expect((await h.api("GET", `/resources/${own.resource.id}/repository`)).body.repoId).toBe(repository.id);
+    expect((await link(own.resource.id, "own-admin", { ...target, path: "apps/web" })).body.path).toBe("apps/web");
+    // A new link through it is refused again, to any resource of the project.
+    const second = await h.api(
+      "POST",
+      `/environments/${own.environment.id}/resources`,
+      { slug: "api", name: "API", spec: GIT_APP },
+      bearer("own-admin")
+    );
+    expect(second.status).toBe(201);
+    expect((await link(second.body.id, "own-admin")).body.code).toBe("GIT_INSTALLATION_NOT_ALLOWED");
+
+    // Owners and admins link any repository the App reaches, without the list.
+    expect((await link(other.resource.id, "org-admin")).status).toBe(200);
+    expect((await link(second.body.id, "org-admin")).status).toBe(200);
   });
 });
 

@@ -118,3 +118,19 @@ the instance's database.
 
 Record the outcome of each criterion with its evidence (CLI output, screenshots of the Deployments
 page, delivery ids) in the milestone's tracking ticket.
+
+## Who may link a repository (lot J7)
+
+Owners and admins link any repository the GitHub App reaches. Anyone else with `manageGit` on a
+resource (a project admin) links only repositories of the installations the project allows, which
+owners and admins keep (security review M13, NTA-120):
+
+```bash
+acorn project installations list --project shop
+acorn project installations allow acme --project shop   # the installation's account or id
+acorn project installations deny 12345 --project shop
+```
+
+The web app has the same list under **Repository access** on the project page. A refused link answers
+`GIT_INSTALLATION_NOT_ALLOWED` (403). Removing an installation from the list keeps the links already
+made: their resources still build, deploy on push and may change their path.

@@ -22,6 +22,7 @@ import {
   compileCli,
   createReport,
   createSampleRepository,
+  ensureDockerGid,
   eventually,
   exec,
   httpsOkVia,
@@ -32,6 +33,9 @@ import {
   waitForApi,
   type Cli,
 } from "./harness";
+
+// The edge of deploy/edge/compose.yaml runs its Docker API proxy in the socket's group.
+ensureDockerGid();
 
 const POC_COMPOSE = join(ROOT, "tests/poc/compose.yaml");
 const EDGE_COMPOSE = join(ROOT, "deploy/edge/compose.yaml");

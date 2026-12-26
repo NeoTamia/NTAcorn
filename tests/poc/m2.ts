@@ -32,6 +32,7 @@ import {
   compileCli,
   createReport,
   createSampleRepository,
+  ensureDockerGid,
   eventually,
   exec,
   httpsOkVia,
@@ -44,6 +45,9 @@ import {
   type EdgeEndpoint,
   type Run,
 } from "./harness";
+
+// The edge of deploy/edge/compose.yaml runs its Docker API proxy in the socket's group.
+ensureDockerGid();
 
 const CONTROL_PLANE_COMPOSE = join(ROOT, "tests/poc/m2/compose.yaml");
 const EDGE_COMPOSE = join(ROOT, "deploy/edge/compose.yaml");

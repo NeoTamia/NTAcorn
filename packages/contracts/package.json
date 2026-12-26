@@ -15,6 +15,7 @@
     "./deployment-spec": "./src/deployment-spec.ts",
     "./domain": "./src/domain.ts",
     "./edge": "./src/edge.ts",
+    "./edge-labels": "./src/edge-labels.ts",
     "./errors": "./src/errors.ts",
     "./events": "./src/events.ts",
     "./formats": "./src/formats.ts",

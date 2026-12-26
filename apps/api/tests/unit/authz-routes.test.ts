@@ -37,6 +37,7 @@ const PRINCIPALS: Record<string, Principal> = {
   nobody: NOBODY,
   viewer: TEST_PRINCIPALS.viewer,
   previewDeployer: projectMember("deployer", { conditions: { environmentKinds: ["preview"] } }),
+  projectAdmin: projectMember("project_admin"),
 };
 
 const auditLog = createFakeAuditLog();
@@ -221,6 +222,37 @@ describe("every API v1 route is guarded", () => {
     expect((await postProject()).status).toBe(401);
     expect((await postProject("viewer")).status).toBe(403);
     expect((await postProject("admin")).status).toBe(422);
+  });
+});
+
+describe("installations a project may link repositories from (lot J7, M13, NTA-120)", () => {
+  const list = "GET /api/v1/projects/:projectId/git/installations";
+  const entry = "/api/v1/projects/:projectId/git/installations/:installationId";
+
+  test("owners and admins keep the list, the project's members read it", () => {
+    expect(ROUTE_RULES[list]).toMatchObject({ kind: "capability", action: "read", subject: "RepositoryLink" });
+    expect(ROUTE_RULES[`PUT ${entry}`]).toMatchObject({
+      kind: "capability",
+      action: "manageGit",
+      subject: "GitApp",
+      audit: "git.installation_allowed",
+    });
+    expect(ROUTE_RULES[`DELETE ${entry}`]).toMatchObject({
+      kind: "capability",
+      action: "manageGit",
+      subject: "GitApp",
+      audit: "git.installation_denied",
+    });
+    // Linking itself stays a project admin's right: the allowlist is checked by the handler.
+    expect(ROUTE_RULES["PUT /api/v1/resources/:resourceId/repository"]).toMatchObject({
+      action: "manageGit",
+      subject: "RepositoryLink",
+    });
+  });
+
+  test("a project admin is refused before any handler runs", async () => {
+    expect(await call("PUT", entry, "projectAdmin")).toEqual({ status: 403, code: "FORBIDDEN" });
+    expect(await call("DELETE", entry, "projectAdmin")).toEqual({ status: 403, code: "FORBIDDEN" });
   });
 });
 

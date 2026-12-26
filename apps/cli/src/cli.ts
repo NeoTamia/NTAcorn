@@ -5,7 +5,17 @@ import { backupList, backupRestore, backupRun } from "./commands/backups";
 import { deploy, logs, rollback, status } from "./commands/deployments";
 import { domainCertificate, domainCertificatesCheck } from "./commands/certificates";
 import { login } from "./commands/login";
-import { envCreate, envList, envUpdate, projectCreate, projectList, projectUpdate } from "./commands/projects";
+import {
+  envCreate,
+  envList,
+  envUpdate,
+  projectCreate,
+  projectInstallationsAllow,
+  projectInstallationsDeny,
+  projectInstallationsList,
+  projectList,
+  projectUpdate,
+} from "./commands/projects";
 import {
   domainAdd,
   domainList,
@@ -50,6 +60,9 @@ export const COMMANDS: readonly Command[] = [
   projectCreate,
   projectList,
   projectUpdate,
+  projectInstallationsList,
+  projectInstallationsAllow,
+  projectInstallationsDeny,
   envCreate,
   envUpdate,
   envList,

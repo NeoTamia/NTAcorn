@@ -114,6 +114,12 @@
         </div>
       </AppPanel>
 
+      <AppProjectInstallations
+        v-if="project.data.value"
+        :project-id="projectId"
+        :project-name="project.data.value.name"
+      />
+
       <section aria-labelledby="environments-heading" class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 id="environments-heading" class="text-sm font-semibold text-slate-950">Environments</h2>

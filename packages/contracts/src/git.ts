@@ -691,6 +691,33 @@ export const GitInstallationListSchema = list(GitInstallationSchema);
 export type GitInstallationList = StaticDecode<typeof GitInstallationListSchema>;
 /** `:installationId` is the GitHub installation id. */
 export const GitInstallationParamsSchema = Type.Object({ installationId: NumericParam }, strict);
+
+/**
+ * An installation of the GitHub App whose repositories a project may link (lot J7, security review
+ * M13, NTA-120). Owners and admins link any repository the App reaches; anyone else who links one to
+ * a resource of the project needs its installation in this list, which owners and admins keep.
+ */
+export const ProjectGitInstallationSchema = Type.Object(
+  {
+    projectId: IdSchema,
+    /** GitHub installation id. */
+    installationId: GitHubId,
+    accountLogin: Login,
+    accountType: GitAccountTypeSchema,
+    suspendedAt: Type.Optional(DateTimeSchema),
+    /** When an owner or an admin allowed it. */
+    createdAt: DateTimeSchema,
+  },
+  strict
+);
+export type ProjectGitInstallation = StaticDecode<typeof ProjectGitInstallationSchema>;
+export const ProjectGitInstallationListSchema = list(ProjectGitInstallationSchema);
+export type ProjectGitInstallationList = StaticDecode<typeof ProjectGitInstallationListSchema>;
+/** `PUT` and `DELETE /projects/:projectId/git/installations/:installationId` (GitHub installation id). */
+export const ProjectInstallationParamsSchema = Type.Object(
+  { projectId: IdSchema, installationId: NumericParam },
+  strict
+);
 export const GitRepositoryListSchema = list(GitRepositorySchema);
 export type GitRepositoryList = Static<typeof GitRepositoryListSchema>;
 

@@ -480,6 +480,30 @@ export const gitInstallations = pgTable(
   ]
 );
 
+// Lot J7 (M13, NTA-120): the installations whose repositories a project's admins may link. Owners
+// and organization admins link any repository; the existing links stay valid without an entry.
+export const projectGitInstallations = pgTable(
+  "project_git_installations",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    // GitHub installation id.
+    installationId: bigint("installation_id", { mode: "number" }).notNull(),
+    createdAt: createdAt(),
+  },
+  t => [
+    primaryKey({ name: "project_git_installations_pkey", columns: [t.projectId, t.installationId] }),
+    // Uninstalling the App from an account removes it from every project's list.
+    foreignKey({
+      name: "project_git_installations_installation_fkey",
+      columns: [t.installationId],
+      foreignColumns: [gitInstallations.installationId],
+    }).onDelete("cascade"),
+    index("project_git_installations_installation_idx").on(t.installationId),
+  ]
+);
+
 export const repositoryLinks = pgTable(
   "repository_links",
   {

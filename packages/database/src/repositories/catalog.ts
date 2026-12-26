@@ -50,6 +50,7 @@ import {
   type GitInstallationRepository,
   type PendingTriggerRepository,
   type PreviewPolicyRepository,
+  type ProjectInstallationRepository,
   type RepositoryLinkRepository,
   type WebhookDeliveryRepository,
 } from "./git";
@@ -328,6 +329,8 @@ export interface Repositories extends ProductionRepositories {
   gitApps: GitAppRepository;
   gitInstallations: GitInstallationRepository;
   repositoryLinks: RepositoryLinkRepository;
+  /** Lot J7 (M13): the installations each project may link repositories from. */
+  projectInstallations: ProjectInstallationRepository;
   deployTriggers: DeployTriggerRepository;
   previewPolicies: PreviewPolicyRepository;
   pendingTriggers: PendingTriggerRepository;

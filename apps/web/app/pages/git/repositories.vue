@@ -138,6 +138,7 @@
       :resource-name="target.entry.resource.name"
       :installations="installations.data.value?.items ?? []"
       :current="target.link ?? undefined"
+      :project-id="target.entry.project.id"
       @linked="rows.refresh()"
     />
     <AppConfirm

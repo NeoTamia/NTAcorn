@@ -1,8 +1,8 @@
 name: ntacorn-production
 
 # A single-host NTAcorn instance (NTA-35): the API with its deployment worker and the in-process
-# LocalAgent, the web app, PostgreSQL, Redis and the acorn-caddy edge, which creates the
-# acorn-platform network. install.sh copies this file to its install directory (/opt/acorn) and
+# LocalAgent, the web app, PostgreSQL, Redis, and the acorn-caddy edge, which creates the
+# acorn-platform network and reads Docker through a read-only proxy (lot J7). install.sh copies this file to its install directory (/opt/acorn) and
 # writes the .env it reads; see docs/install.md. Remote nodes run deploy/agent/compose.yaml
 # (docs/multi-node.md). Image references are pinned: a tag or a digest, never `latest`.
 
@@ -199,6 +199,45 @@ services:
     mem_limit: 384m
     cpus: 0.75
 
+  # caddy-docker-proxy reads the labels of every container through this proxy, never through the
+  # Docker socket itself (security review H5, lot J7). It answers GET only, on the endpoints
+  # caddy-docker-proxy 2.13 calls: ping, version, info, events, the container list, the inspection
+  # of one container (its own, to find its networks) and of one network. Everything else answers
+  # 403, writes included (POST /containers/create, exec), and so do the container files (archive,
+  # export), logs and attach. Only acorn-caddy may connect, over the internal network below.
+  # The same service is in deploy/edge/compose.yaml and deploy/agent/compose.yaml: keep them equal.
+  acorn-docker-proxy:
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    restart: unless-stopped
+    # nobody, in the group of the socket: the image has no shell and no other file than the proxy.
+    user: "65534:${DOCKER_GID:?set DOCKER_GID}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - "-listenip=0.0.0.0"
+      - "-allowfrom=acorn-caddy"
+      - '-allowGET=(/v1\.[0-9]+)?/(_ping|version|info|events|containers/json|containers/[0-9a-f]{64}/json|networks/[0-9a-f]{64})'
+      - "-allowHEAD=/_ping"
+      - "-allowhealthcheck"
+      # Stops when the socket goes away (an engine restart), so that Docker restarts it.
+      - "-watchdoginterval=30"
+      - "-stoponwatchdog"
+      - "-shutdowngracetime=5"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - acorn-edge-docker
+    healthcheck:
+      test: ["CMD", "/healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    mem_limit: 64m
+
   # The edge (NTA-4, built from deploy/caddy): Caddy with caddy-docker-proxy. The runtime connects it
   # to the networks of exposed resources and never recreates it; its name is fixed because the API
   # finds it by name. Public hosts get ACME certificates for the email below; *.localhost hosts get
@@ -216,16 +255,19 @@ services:
       # CADDY_INGRESS_NETWORKS stays unset on purpose (NTA-80): caddy-docker-proxy then proxies over
       # the networks this container is attached to, which the runtime manages.
       CADDY_DOCKER_POLLING_INTERVAL: 30s
+      # The read-only proxy above, not the Docker socket: a routing bug can no longer reach the host.
+      DOCKER_HOST: tcp://acorn-docker-proxy:2375
     labels:
       re.neotamia.acorn.kind: edge
       # Global option: the ACME account email.
       caddy.email: ${ACORN_ACME_EMAIL:?set ACORN_ACME_EMAIL}
     networks:
       - acorn-platform
+      - acorn-edge-docker
+    depends_on:
+      acorn-docker-proxy:
+        condition: service_healthy
     volumes:
-      # Read-only mount: caddy-docker-proxy only reads containers and their labels. Docker still
-      # grants full API access through the socket, so this container is as trusted as the API.
-      - /var/run/docker.sock:/var/run/docker.sock:ro
       - caddy-data:/data
       - caddy-config:/config
       # Manual TLS certificates (M5-L, lot AE): the agent writes them through the Docker API, mode 0600.
@@ -275,6 +317,9 @@ services:
 
 networks:
   data:
+    internal: true
+  # acorn-caddy and its Docker API proxy only. Internal: no route out, nothing else attached.
+  acorn-edge-docker:
     internal: true
   # Between the API and the optional apprise service; not internal, since Apprise delivers outside.
   notifications:

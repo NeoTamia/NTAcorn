@@ -52,6 +52,9 @@ const HINTS: Record<string, string> = {
   REPOSITORY_NOT_ACCESSIBLE:
     "No installation of the GitHub App reaches this repository. Install the App on its account and grant it " +
     "the repository on GitHub, then check `acorn git repos`.",
+  GIT_INSTALLATION_NOT_ALLOWED:
+    "This project may not link repositories of that installation. An owner or an admin allows it with " +
+    "`acorn project installations allow <installation> --project <project>`.",
   PREVIEW_LIMIT_REACHED:
     "The project runs as many previews as its policy allows. Destroy one with `acorn preview destroy <pr>`, " +
     "or raise the limit with `acorn preview policy --max <n>`.",

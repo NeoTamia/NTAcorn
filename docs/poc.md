@@ -25,7 +25,9 @@ the Compose projects and the edge container: `POC_COMPOSE_PROJECT` (default `nta
 `POC_EDGE_COMPOSE_PROJECT` (default `ntacorn-edge`, used only when the run starts the edge),
 `ACORN_EDGE_CONTAINER` (default `acorn-caddy`), `ACORN_PLATFORM_NETWORK` (default `acorn-platform`,
 the network of `deploy/edge/compose.yaml`) and `ACORN_CADDY_IMAGE` (default `acorn-caddy:local`, the
-tag the run builds the edge under). For instance, lot J ran:
+tag the run builds the edge under). `DOCKER_GID` defaults to the group of `/var/run/docker.sock`:
+`deploy/edge/compose.yaml` runs the edge's read-only Docker proxy in it (lot J7). For instance, lot J
+ran:
 
 ```bash
 POC_COMPOSE_PROJECT=ntacorn-lotj-poc POC_EDGE_COMPOSE_PROJECT=ntacorn-lotj-edge \

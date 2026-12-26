@@ -347,7 +347,7 @@ check_prerequisites() {
     die "Docker Compose $compose_version is too old: 2.$MIN_COMPOSE_MINOR or later is required"
   fi
   info "docker compose: $compose_version"
-  [ -S "$DOCKER_SOCKET" ] || die "$DOCKER_SOCKET is missing: the API and the edge mount the local Docker socket"
+  [ -S "$DOCKER_SOCKET" ] || die "$DOCKER_SOCKET is missing: the API and the edge's read-only proxy mount the local Docker socket"
   [ -r /dev/urandom ] || die "/dev/urandom is not readable"
   uid=$(id -u)
   if [ "$uid" != 0 ] && [ "$uid" != "$APP_UID" ]; then
@@ -723,7 +723,7 @@ cmd_status() {
   printf '  web app %s\n  API     %s\n  apps    *.%s\n\n' "${ACORN_URL:-}" "${ACORN_API_URL:-}" "${ACORN_BASE_DOMAIN:-}"
   compose ps --all --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
   failed=0
-  for service in postgres redis api web acorn-caddy; do
+  for service in postgres redis api web acorn-docker-proxy acorn-caddy; do
     state=$(compose ps --all --format '{{.State}} {{.Health}}' "$service" 2>/dev/null || true)
     case "$state" in
       'running healthy') ;;

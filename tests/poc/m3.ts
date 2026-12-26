@@ -31,6 +31,7 @@ import {
   check,
   compileCli,
   createReport,
+  ensureDockerGid,
   eventually,
   exec,
   lines,
@@ -43,6 +44,9 @@ import {
   type Run,
 } from "./harness";
 import { REPOSITORY, accepted, startGitHub, type GitHubDriver } from "./m3/github";
+
+// The edge of deploy/edge/compose.yaml runs its Docker API proxy in the socket's group.
+ensureDockerGid();
 
 const CONTROL_PLANE_COMPOSE = join(ROOT, "tests/poc/m3/compose.yaml");
 const EDGE_COMPOSE = join(ROOT, "deploy/edge/compose.yaml");

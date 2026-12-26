@@ -52,7 +52,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     deployments,
     deletion,
     servers: createServerService(dependencies),
-    git: createGitService(dependencies, find, { engine, previews }),
+    git: createGitService(dependencies, find, { engine, previews, authorizer: authz.authorizer }),
     previews,
     // M4: users, invitations, API tokens and sign-in (lot U), the authorization and the audit log (lot V).
     auth: createAuthService({ ...dependencies, audit }),

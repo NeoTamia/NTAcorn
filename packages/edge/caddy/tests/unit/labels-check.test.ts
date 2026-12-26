@@ -40,6 +40,21 @@ describe("validation Caddyfile of a container's edge labels", () => {
     );
   });
 
+  test("drops the ordering prefixes as caddy-docker-proxy does, so that allowlisted labels validate", () => {
+    const caddyfile = validationCaddyfile({
+      caddy: "shop.acme.com",
+      "caddy.reverse_proxy": "{{upstreams 80}}",
+      "caddy.1_uri": "strip_prefix /api",
+      "caddy.2_uri": "replace /old/ /new/ 1",
+      "caddy.@admin.0_path": "/admin*",
+      "caddy.0_tls": "internal",
+    });
+    expect(caddyfile).toContain("\turi strip_prefix /api\n\turi replace /old/ /new/ 1\n");
+    expect(caddyfile).toContain("\t@admin {\n\t\tpath /admin*\n\t}");
+    expect(caddyfile).not.toContain("1_uri");
+    expect(caddyfile).not.toContain("tls");
+  });
+
   test("gives nothing to validate without a site of the container", () => {
     expect(validationCaddyfile({ caddy_1: "*.zone.test", "caddy_1.handle": "@m" })).toBe("");
     expect(validationCaddyfile({ other: "label" })).toBe("");

@@ -4,7 +4,8 @@
 # of the installed instance, in `tls internal` on *.localhost, published on 127.0.0.1:18670/18671:
 #
 #   refusals (missing setting, unpinned image), non-interactive install, secret files and modes,
-#   bootstrap link printed once, status, API and web through the edge, owner bootstrap (once lot U
+#   bootstrap link printed once, status, API and web through the edge, the edge's read-only Docker
+#   API proxy (lot J7), owner bootstrap (once lot U
 #   implements it; until then the route must answer 501), idempotent second run, rotate-bootstrap,
 #   the optional sign-in provider and SMTP secrets (NTA-95), upgrade to a second local tag without
 #   data loss, uninstall keeping the volumes, reinstall on the kept data, and uninstall --purge.
@@ -156,6 +157,16 @@ fetch_ca() {
   done
   return 1
 }
+# The edge reads Docker through its read-only proxy (lot J7): no socket in acorn-caddy, GET only.
+edge_without_socket() { ! on_host docker inspect --format '{{range .Mounts}}{{.Source}} {{end}}' acorn-caddy | grep -q docker.sock; }
+# edge_proxy_answers <status> <method> <path>: first status line of a request acorn-caddy makes to the proxy.
+edge_proxy_answers() {
+  data=""
+  [ "$2" = POST ] && data="--post-data={}"
+  # shellcheck disable=SC2016 # expanded inside acorn-caddy
+  on_host docker exec acorn-caddy sh -c 'wget -S -q -O /dev/null $1 "http://acorn-docker-proxy:2375$2" 2>&1 | head -n 1' \
+    sh "$data" "$3" | grep -q " $1 "
+}
 api_image() { on_host docker inspect --format '{{.Config.Image}}' "$(container_of api)"; }
 # secret_modes_ok [count]: that many secret files (7 by default), each 0600 and owned by uid 1000.
 secret_modes_ok() {
@@ -271,7 +282,7 @@ check "  and holds no secret" env_without_secrets
 
 log "Status"
 check "install.sh status reports healthy" bare_installer status host sh /src/install.sh status
-check "  for the five services" output_has status 'status: healthy'
+check "  for the six services" output_has status 'status: healthy'
 
 log "Through the edge (tls internal)"
 check "the edge serves Caddy's local CA" fetch_ca
@@ -279,6 +290,12 @@ check "API /ready answers 200 over HTTPS" eventually_edge "$API_HOST" /ready 200
 check "web app answers 200 over HTTPS" eventually_edge "$WEB_HOST" / 200
 check "the API refuses /api/v1 without a token (401)" code_is 401 "$API_HOST" /api/v1/projects
 check "the administrator token is accepted" admin_code_is 200 /api/v1/projects
+
+log "The edge's Docker API proxy (read-only)"
+check "acorn-caddy mounts no Docker socket" edge_without_socket
+check "  reads Docker through the proxy (GET /_ping)" edge_proxy_answers 200 GET /_ping
+check "  which refuses a container creation (POST)" edge_proxy_answers 405 POST /v1.47/containers/create
+check "  and the files of a container" edge_proxy_answers 403 GET "/v1.47/containers/$(container_of api)/archive?path=/run/secrets"
 
 log "Owner bootstrap"
 BOOTSTRAPPED=0

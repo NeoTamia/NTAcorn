@@ -30,6 +30,9 @@ import {
   GitHubWebhookHeadersSchema,
   GitInstallationListSchema,
   GitInstallationParamsSchema,
+  ProjectGitInstallationListSchema,
+  ProjectGitInstallationSchema,
+  ProjectInstallationParamsSchema,
   GitRepositoryListSchema,
   IfMatchHeadersSchema,
   InstanceSettingsViewSchema,
@@ -234,6 +237,23 @@ export function v1Routes({
         { params: GitInstallationParamsSchema, response: responses({ 200: GitRepositoryListSchema }) },
         ({ params }) => git.installationRepositories(Number(params.installationId))
       )
+      // Lot J7 (M13): the installations whose repositories the project's admins may link.
+      .get(
+        "/projects/:projectId/git/installations",
+        { params: ProjectParamsSchema, response: responses({ 200: ProjectGitInstallationListSchema }) },
+        ({ params }) => git.projectInstallations(params.projectId)
+      )
+      .put(
+        "/projects/:projectId/git/installations/:installationId",
+        { params: ProjectInstallationParamsSchema, response: responses({ 200: ProjectGitInstallationSchema }) },
+        ({ params }) => git.allowInstallation(params.projectId, Number(params.installationId))
+      )
+      .delete(
+        "/projects/:projectId/git/installations/:installationId",
+        { params: ProjectInstallationParamsSchema, response: responses({ 202: AcceptedSchema }) },
+        async ({ params, status }) =>
+          status(202, await git.denyInstallation(params.projectId, Number(params.installationId)))
+      )
       .get(
         "/resources/:resourceId/repository",
         { params: ResourceParamsSchema, response: responses({ 200: RepositoryLinkSchema }) },
@@ -246,7 +266,7 @@ export function v1Routes({
           body: PutRepositoryLinkSchema,
           response: responses({ 200: RepositoryLinkSchema }),
         },
-        ({ params, body }) => git.linkRepository(params.resourceId, body)
+        ({ params, body, principal }) => git.linkRepository(params.resourceId, body, subject(principal))
       )
       .delete(
         "/resources/:resourceId/repository",
