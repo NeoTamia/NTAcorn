@@ -27,10 +27,13 @@ import {
   type RuntimeResourceRef,
   type RuntimeStatus,
   type StartOperationBody,
+  type TerminalChannel,
+  type TerminalOpenOptions,
 } from "@neotamia/ntacorn-contracts";
 import type { Static, TSchema } from "typebox";
 import { invalidAnswer, isUnreachable, operationError, problemError, transportError } from "./errors";
 import { readSse, type SseItem } from "./sse";
+import { openRemoteTerminal } from "./terminal";
 import { createAgentTreaty } from "./treaty";
 
 // RemoteAgent (NTA-13, spec M2 4.2, M2-H): the AgentClient of a remote server. Short commands are
@@ -69,6 +72,8 @@ export interface RemoteAgent extends AgentClient {
   createCertificateCsr(): Promise<CertificateCsrResponse>;
   /** Renewal, step 2 (PUT /v1/certificate): the agent swaps its TLS identity. Pin the new fingerprint. */
   installCertificate(certificatePem: string): Promise<InstalledCertificate>;
+  /** Interactive exec in a container of the resource (M4-E), held by the agent. */
+  openTerminal(ref: RuntimeResourceRef, options: TerminalOpenOptions): Promise<TerminalChannel>;
 }
 
 interface OperationResults {
@@ -409,6 +414,10 @@ export function createRemoteAgent(options: RemoteAgentOptions): RemoteAgent {
 
     logs(ref, logOptions) {
       return streamLogs(stamp(ref), logOptions);
+    },
+
+    openTerminal(ref, terminalOptions) {
+      return openRemoteTerminal({ endpoint, fetch: fetcher, requestTimeoutMs }, stamp(ref), terminalOptions);
     },
   };
 
