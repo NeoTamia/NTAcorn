@@ -57,6 +57,10 @@ interface LogFields {
   userId?: string;
   tokenId?: string;
   invitationId?: string;
+  /** Manual certificates and expiry alerts (M5-L): ids and the threshold, never a PEM. */
+  domainId?: string;
+  certificateId?: string;
+  thresholdDays?: number;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.

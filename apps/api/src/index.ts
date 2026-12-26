@@ -10,6 +10,7 @@ import { sql } from "drizzle-orm";
 import { createApp } from "./app";
 import { reconcileAtStart } from "./agent/reconcile";
 import { createServerSupervisor, syncLocalServer } from "./agent/supervisor";
+import { createCertificateExpiryJob } from "./certificates/expiry";
 import { createApiTokenAuthenticator, createSessionAuthenticator } from "./auth/authenticators";
 import { createBetterAuth } from "./auth/better-auth";
 import { firstOf } from "./auth/compose";
@@ -87,6 +88,8 @@ const supervisor = createServerSupervisor({
   heartbeatMs: env.heartbeatMs,
   log,
 });
+// M5-L (lot AE): daily certificate expiry alerts, on the bus until the notifications of lot AC are wired.
+const certificateExpiry = createCertificateExpiryJob({ repositories, bus: platform.bus, log });
 
 // Redis dispatches deployment ids (Q2). Without it the API still serves the catalog, but refuses
 // new deployments until REDIS_URL is set.
@@ -202,6 +205,7 @@ try {
   }
   // Heartbeat, certificate probes and renewal: after the start-up reconcile, like the worker.
   if (!stopping) supervisor.start();
+  if (!stopping) certificateExpiry.start();
 } catch (error) {
   log("error", "startup.failed", errorFields(error));
   await client.end();
@@ -217,6 +221,7 @@ async function shutdown(): Promise<void> {
   try {
     await app.stop();
     await supervisor.stop();
+    await certificateExpiry.stop();
     await gitWorker?.stop();
     await worker?.stop({ timeoutMs: 15_000 });
     await controlPlane.idle();

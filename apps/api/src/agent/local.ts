@@ -11,6 +11,7 @@ import {
   type TerminalOpenOptions,
 } from "@neotamia/ntacorn-contracts";
 import type { Registry } from "@neotamia/ntacorn-core";
+import type { ManualCertificateInstaller } from "@neotamia/ntacorn-edge-caddy/certificates";
 
 /** TLS probe of the local edge, one result per host (M2-G). */
 export type CertificateProbe = (hosts: string[]) => Promise<CertificateProbeResult[]>;
@@ -22,6 +23,8 @@ export interface LocalAgentOptions {
   probeCertificates?: CertificateProbe | undefined;
   /** Interactive exec in the local containers (M4-E, terminal/docker.ts). Absent: no terminal. */
   openTerminal?: ((ref: RuntimeResourceRef, options: TerminalOpenOptions) => Promise<TerminalChannel>) | undefined;
+  /** Manual certificates of the local edge (M5-L, lot AE). Absent: refused as NOT_IMPLEMENTED. */
+  manualCertificates?: Pick<ManualCertificateInstaller, "install" | "remove"> | undefined;
 }
 
 /** Every host stays `pending`, as in M1: what a LocalAgent without a prober answers. */
@@ -43,10 +46,17 @@ export const pendingProbe: CertificateProbe = async hosts => {
  */
 export function createLocalAgent(
   runtime: RuntimeAdapter,
-  { builders, probeCertificates = pendingProbe, openTerminal }: LocalAgentOptions = {}
+  { builders, probeCertificates = pendingProbe, openTerminal, manualCertificates }: LocalAgentOptions = {}
 ): AgentClient {
   return {
     ...(openTerminal ? { openTerminal } : {}),
+    // M5-L: the API validated the upload; the installer writes it into the local acorn-caddy.
+    ...(manualCertificates
+      ? {
+          installManualCertificate: (certificateId, body) => manualCertificates.install(certificateId, body),
+          removeManualCertificate: certificateId => manualCertificates.remove(certificateId),
+        }
+      : {}),
     async deploy(spec, ctx) {
       const labelled = withServerLabels(spec, LOCAL_SERVER_ID);
       const applied = await runtime.apply(labelled, ctx);
