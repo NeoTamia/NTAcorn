@@ -10,7 +10,7 @@
     v-model:open="open"
     :title="`Terminal: ${resourceName}`"
     :description="where ? `${where}. Closed after 15 minutes without input.` : 'Closed after 15 minutes without input.'"
-    class="max-w-5xl"
+    class="sm:max-w-5xl"
   >
     <TerminalResourceTerminal v-if="open" :resource-id="resourceId" :resource-name="resourceName" />
   </OpsDialog>
