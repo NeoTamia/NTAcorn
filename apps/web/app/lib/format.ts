@@ -1,4 +1,10 @@
-import type { DeploymentSourceRef, DeploymentTrigger, FieldSource, ResourceSpec } from "@neotamia/ntacorn-contracts";
+import {
+  shortRefName,
+  type DeploymentSourceRef,
+  type DeploymentTrigger,
+  type FieldSource,
+  type ResourceSpec,
+} from "@neotamia/ntacorn-contracts";
 
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 const absolute = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "medium" });
@@ -52,10 +58,14 @@ export function describeResourceSource(spec: ResourceSpec): string {
   return source.repository.ref ? `${source.repository.url}#${source.repository.ref}` : source.repository.url;
 }
 
+/** `url@v1.0.0 (0123456)`: the branch or tag of a Git trigger, then its exact commit (NTA-92). */
 export function describeDeploymentSource(source: DeploymentSourceRef): string {
   if (source.kind === "image") return source.image;
-  const ref = source.commitSha ? shortHash(source.commitSha, 7) : source.ref;
-  return ref ? `${source.url}@${ref}` : source.url;
+  const ref = source.ref && (shortRefName(source.ref)?.name ?? source.ref);
+  const commit = source.commitSha && shortHash(source.commitSha, 7);
+  if (ref && commit && ref !== source.commitSha) return `${source.url}@${ref} (${commit})`;
+  const shown = commit ?? ref;
+  return shown ? `${source.url}@${shown}` : source.url;
 }
 
 /** Port the edge routes to, when the resource is exposed. */

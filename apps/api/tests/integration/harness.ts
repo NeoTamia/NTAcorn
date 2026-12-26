@@ -6,6 +6,7 @@ import {
   AcornError,
   EVENT_NAMES,
   type AcornEvent,
+  type Authenticator,
   type Builder,
   type CertificateAuthority,
   type EventName,
@@ -141,6 +142,8 @@ export interface HarnessOptions {
   workspace?: ((stateDir: string) => WorkspacePort) | undefined;
   /** Default: quiet. */
   log?: Logger | undefined;
+  /** M4: who calls the API. Default: the administrator token (TOKEN) only. */
+  authenticator?: Authenticator | undefined;
   /** M3: the Git provider and what goes with it; the harness adds the webhook queue and the states. */
   git?:
     | ((repositories: Repositories) => Omit<GitDependencies, "events" | "states"> & { credentials?: GitCredentialPort })
@@ -246,7 +249,7 @@ export async function createHarness(options: HarnessOptions = {}) {
   const app = createApp({
     corsOrigins: [],
     isDatabaseReady: async () => true,
-    authenticator: createStaticTokenAuthenticator(TOKEN),
+    authenticator: options.authenticator ?? createStaticTokenAuthenticator(TOKEN),
     controlPlane,
   });
   const worker = createDeploymentWorker({

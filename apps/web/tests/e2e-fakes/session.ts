@@ -34,18 +34,3 @@ export async function openSection(page: Page, name: string): Promise<void> {
   if (await menu.isVisible()) await menu.click();
   await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name }).click();
 }
-
-/**
- * Simulates the useCan of lot V for a viewer: until V merges, the stub allows everything. The dev
- * server serves the composable as its own module, whose `return true` becomes "read only". Once V's
- * implementation reads GET /users/me, the pattern is gone and the real composable decides.
- */
-export async function simulateReadOnlyUseCan(page: Page): Promise<void> {
-  await page.route(/\/composables\/useCan\.ts(\?|$)/, async route => {
-    const response = await route.fetch();
-    const source = await response.text();
-    const toValue = /(\w+)\(action\);/.exec(source)?.[1];
-    const body = toValue ? source.replace("return true;", `return ${toValue}(action) === "read";`) : source;
-    await route.fulfill({ response, body });
-  });
-}

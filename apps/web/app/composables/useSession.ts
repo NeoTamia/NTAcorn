@@ -9,9 +9,13 @@ type SessionState =
   /** The API answered something else than 401 (unreachable, 501 before lot U): the pages show it. */
   | { status: "unavailable"; failure: ApiFailure };
 
+/** Key of useAbility (lot V), reloaded with the session so that useCan follows a sign-in. */
+const ABILITY_KEY = "acorn:current-principal";
+
 /**
  * Who is signed in, from GET /users/me: a Better Auth session (cookie) or the administrator token
- * (sessionStorage). Loaded once per tab and shared; `refresh` reloads it after a sign-in.
+ * (sessionStorage), for the header and the sign-in flow. Loaded once per tab and shared; `refresh`
+ * reloads it, and the ability behind useCan, after a sign-in.
  */
 export function useSession() {
   const state = useState<SessionState>("session", () => ({ status: "unknown" }));
@@ -29,6 +33,9 @@ export function useSession() {
     } catch (error) {
       state.value = { status: "unavailable", failure: toApiFailure(error) };
     }
+    // Not awaited: during the first navigation (route middleware) the refresh hook only settles once
+    // the app is mounted.
+    void refreshNuxtData(ABILITY_KEY);
     return state.value;
   }
 

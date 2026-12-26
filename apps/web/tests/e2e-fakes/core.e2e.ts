@@ -1,11 +1,12 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { ids } from "../fixtures/api";
 import { E2E_PASSWORD } from "./token";
-import { apiBaseURL, resetApi, signInAs, simulateReadOnlyUseCan } from "./session";
+import { apiBaseURL, resetApi, signInAs } from "./session";
 
 // The core UI (lot W) against the fake API: sign-in, then a project, then a variable changed while
 // a deployment runs (NTA-44: a pending change, the running deployment untouched), its live logs, a
-// restart, and the same screens for a viewer without any action (spec M4 4.6, criteria 5 to 7).
+// restart, and the same screens for a viewer without any action (spec M4 4.6, criteria 5 to 7). The
+// guard and useCan of lot V decide on the fake users' roles.
 
 interface FakeState {
   restarts: string[];
@@ -148,10 +149,13 @@ test("a viewer sees the same screens without any action", async ({ page, request
     },
   });
 
-  await simulateReadOnlyUseCan(page);
   await signInAs(page, "viewer@example.com");
   await expect(page.getByRole("button", { name: /signed in as Vera Viewer/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "New project" })).toHaveCount(0);
+
+  // The API refuses what the UI hides (criterion 6), with the viewer's own session cookie.
+  const refused = await page.request.post(`${apiBaseURL}/api/v1/resources/${ids.web}/restart`);
+  expect(refused.status()).toBe(403);
 
   await page.goto(`/resources/${ids.web}`);
   await expect(page.getByRole("heading", { name: "Web", level: 1 })).toBeVisible();

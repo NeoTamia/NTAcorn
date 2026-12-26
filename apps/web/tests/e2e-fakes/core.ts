@@ -328,6 +328,15 @@ seeded();
 
 const strip = ({ effectiveConfig: _config, spec: _spec, ...summary }: DeploymentDetail): Deployment => summary;
 
+/** What the subject loader of lot V's guard reads (authz/subjects.ts). */
+export const authzRepositories = {
+  environments: { findById: async (id: string) => state.environments.find(item => item.id === id) },
+  resources: { findById: async (id: string) => state.resources.find(item => item.id === id) },
+  domains: { findById: async (id: string) => state.domains.find(item => item.id === id) },
+  deployTriggers: { findById: async (id: string) => fixtures.triggers.find(item => item.id === id) },
+};
+export const authzStore = { get: async (id: string) => state.deployments.find(item => item.id === id) };
+
 export const catalog = {
   listProjects: async () => ({ items: state.projects }),
   project: async (projectId: string) =>

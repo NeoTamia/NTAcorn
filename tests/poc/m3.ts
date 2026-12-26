@@ -16,7 +16,7 @@
 //
 // Criterion 9 replays the M1 acceptance (bun run check and the integration tests included) on its
 // reserved ports and the same edge, then the M2 acceptance in Compose projects prefixed
-// `ntacorn-m3-m2` on ports 18620 to 18629.
+// `ntacorn-m3-m2` on ports 18620 to 18627 (the M3_M2_* variables override them).
 //
 // Everything the run creates carries the label of a fresh NTAcorn instance, belongs to one of its
 // Compose projects or lives in its temporary directory, and is removed at the end unless --keep.
@@ -157,6 +157,18 @@ const acorn = async (...args: string[]): Promise<string> => {
   return result.stdout;
 };
 const acornJson = async <T>(...args: string[]): Promise<T> => JSON.parse(await acorn("--json", ...args)) as T;
+
+/** The structured lines of the API log named `event` (NTA-94). */
+async function apiLogEvents(event: string): Promise<Record<string, unknown>[]> {
+  return lines(await readFile(apiLog, "utf8")).flatMap(line => {
+    try {
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      return parsed.event === event ? [parsed] : [];
+    } catch {
+      return [];
+    }
+  });
+}
 
 /** A direct API read with the admin token, for the secrets check. */
 async function apiGet(path: string): Promise<unknown> {
@@ -610,14 +622,21 @@ async function criteria(): Promise<void> {
       "the revision of the tag"
     );
     check(deployed.sourceRef.commitSha === state.mainSha, `the tag deployed ${deployed.sourceRef.commitSha}`);
+    // NTA-92: the deployment names the tag, and the exact commit it decided on.
+    check(deployed.sourceRef.ref === "refs/tags/v1.0.0", `the tag's deployment has ref ${deployed.sourceRef.ref}`);
     evidence.push(
-      `push refs/tags/v1.0.0: revision ${deployed.revision} active, trigger git_tag, ref ${deployed.sourceRef.ref ?? "-"}`
+      `push refs/tags/v1.0.0: revision ${deployed.revision} active, trigger git_tag, ref ${deployed.sourceRef.ref}`
     );
+    const row = lines(await acorn(...scope, "status", "api")).find(line => line.startsWith(`${deployed.revision} `));
+    const source = `v1.0.0@${state.mainSha.slice(0, 7)}`;
+    check(row?.includes(source), `acorn status api shows ${row ?? "no row"} for revision ${deployed.revision}`);
+    evidence.push(`acorn status api: revision ${deployed.revision} from ${source}`);
     const external = await eventually("the GitHub deployment of the tag", async () => {
       const found = gh.deployments("production").find(item => mirrors(item, deployed.id));
       return found && gh.statesOf(found).includes("success") ? found : undefined;
     });
     check(external.sha === state.mainSha, `the GitHub deployment is on ${external.sha}`);
+    check(external.ref === state.mainSha, `GitHub was asked to deploy ${external.ref}, not the exact commit`);
     evidence.push(
       `GitHub deployment ${external.id} (production, on the tagged commit): ${gh.statesOf(external).join(" -> ")}`
     );
@@ -850,11 +869,13 @@ async function criteria(): Promise<void> {
       // A dropped trigger stays dropped: the CI passing later on the same commit deploys nothing.
       await gh.ci(pushed.sha, "success");
       await staysQuiet(scope, "api", "after the CI of a dropped trigger passed");
-      const dropped = (await readFile(apiLog, "utf8")).includes("trigger.dropped");
+      // NTA-94: the API logs the drop with its cause.
+      const dropped = (await apiLogEvents("trigger.dropped")).find(line => line.commitSha === pushed.sha);
+      check(dropped?.cause === "ci_failed", `trigger.dropped of ${pushed.sha.slice(0, 7)}: ${JSON.stringify(dropped)}`);
       evidence.push(
         `push ${pushed.sha.slice(0, 7)}, CI failure: still ${revisions} revision(s), ` +
           `${external.length === 0 ? "no GitHub deployment" : "GitHub deployment failure"}, ` +
-          `a later CI success deploys nothing${dropped ? ", trigger.dropped in the API log" : ""}`
+          `a later CI success deploys nothing; API log: trigger.dropped ${String(dropped.ref)} cause ci_failed`
       );
 
       await acorn(...scope, "preview", "policy", "--ttl", SHORT_TTL);
@@ -889,8 +910,11 @@ async function criteria(): Promise<void> {
       await eventually("the PR 3 deployments to become inactive", async () =>
         gh.deployments("preview/pr-3").every(item => gh.statesOf(item).at(-1) === "inactive") ? true : undefined
       );
+      const destroyed = (await apiLogEvents("preview.destroyed")).find(line => line.pullRequest === 3);
+      check(destroyed?.cause === "expired", `preview.destroyed of PR 3: ${JSON.stringify(destroyed)}`);
       evidence.push(
-        `pr-3 removed by the sweeper ${Math.round((Date.now() - activeAt) / 1000)} s after it became active, GitHub deployments inactive`
+        `pr-3 removed by the sweeper ${Math.round((Date.now() - activeAt) / 1000)} s after it became active, GitHub deployments inactive, ` +
+          "preview.destroyed cause expired in the API log"
       );
     }
   );
@@ -973,16 +997,16 @@ async function nonRegression(): Promise<void> {
           "M2",
           ["bun", "run", "test:acceptance:m2", "--skip-checks"],
           {
-            M2_POSTGRES_PORT: "18620",
-            M2_REDIS_PORT: "18621",
-            M2_API_PORT: "18622",
-            M2_AGENT_PORT: "18623",
-            M2_NODE_HTTP_PORT: "18624",
-            M2_NODE_HTTPS_PORT: "18625",
-            M2_EDGE_HTTP_PORT: "18626",
-            M2_EDGE_HTTPS_PORT: "18627",
-            M2_EDGE_CONTAINER: "acorn-caddy-m3-m2",
-            M2_PLATFORM_NETWORK: "acorn-platform-m3-m2",
+            M2_POSTGRES_PORT: env.M3_M2_POSTGRES_PORT ?? "18620",
+            M2_REDIS_PORT: env.M3_M2_REDIS_PORT ?? "18621",
+            M2_API_PORT: env.M3_M2_API_PORT ?? "18622",
+            M2_AGENT_PORT: env.M3_M2_AGENT_PORT ?? "18623",
+            M2_NODE_HTTP_PORT: env.M3_M2_NODE_HTTP_PORT ?? "18624",
+            M2_NODE_HTTPS_PORT: env.M3_M2_NODE_HTTPS_PORT ?? "18625",
+            M2_EDGE_HTTP_PORT: env.M3_M2_EDGE_HTTP_PORT ?? "18626",
+            M2_EDGE_HTTPS_PORT: env.M3_M2_EDGE_HTTPS_PORT ?? "18627",
+            M2_EDGE_CONTAINER: env.M3_M2_EDGE_CONTAINER ?? "acorn-caddy-m3-m2",
+            M2_PLATFORM_NETWORK: env.M3_M2_PLATFORM_NETWORK ?? "acorn-platform-m3-m2",
             M2_COMPOSE_PROJECT: m2Project,
             M2_NODE_COMPOSE_PROJECT: `${m2Project}-node2`,
             M2_NODE_CONTAINER: `${m2Project}-node2`,

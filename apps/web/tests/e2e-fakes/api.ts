@@ -4,7 +4,9 @@
 // The API package only exports its types, hence the relative imports of its sources.
 import { AcornError } from "@neotamia/ntacorn-contracts";
 import { createApp } from "../../../api/src/app";
+import { createAuditService } from "../../../api/src/audit/service";
 import { createStaticTokenAuthenticator } from "../../../api/src/auth/static-token";
+import { createAuthzService } from "../../../api/src/authz/service";
 import type { ControlPlane } from "../../../api/src/control-plane";
 import {
   gitApp,
@@ -17,7 +19,17 @@ import {
   servers,
   triggers,
 } from "../fixtures/api";
-import { catalog, createFakeAuth, deployments, finishDeployment, inspectState, resetState, sessionThen } from "./core";
+import {
+  authzRepositories,
+  authzStore,
+  catalog,
+  createFakeAuth,
+  deployments,
+  finishDeployment,
+  inspectState,
+  resetState,
+  sessionThen,
+} from "./core";
 import { E2E_TOKEN } from "./token";
 
 const port = Number(process.env.E2E_API_PORT ?? 18550);
@@ -40,6 +52,13 @@ const resourceById = (resourceId: string) =>
 const auth = createFakeAuth({ webOrigin, apiOrigin });
 
 const controlPlane = {
+  // The guard of lot V decides on the fake state: the administrator token needs no subject, a
+  // user's project roles are checked against the environment of what the route acts on.
+  authz: createAuthzService({ repositories: authzRepositories, store: authzStore } as never),
+  audit: createAuditService({
+    repositories: { auditEvents: { record: async () => undefined } },
+    log: () => undefined,
+  } as never),
   catalog,
   deployments,
   auth,
