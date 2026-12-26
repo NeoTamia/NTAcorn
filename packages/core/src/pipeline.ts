@@ -34,6 +34,7 @@ import {
 import { deriveDeploymentSpec, parsePaasYaml, resolveInheritance, specHash } from "@neotamia/ntacorn-project-config";
 import { Value } from "typebox/value";
 import type { EventBus } from "./bus";
+import { materializeVariableSecrets } from "./secrets";
 
 // Deployment pipeline (spec 4.4): claim, fetch, resolve, build, snapshot, apply, verify, activate.
 // It drives ports only; the composition root (apps/api) provides the implementations.
@@ -343,7 +344,10 @@ export function createDeploymentPipeline(dependencies: PipelineDependencies): De
       await context.setResourceStatus(record.resourceId, "deploying");
       let superseded =
         spec.strategy === "recreate" ? await store.supersedeActive(record.resourceId, deploymentId) : null;
-      const result = await agent.deploy(spec, { signal: lease.signal, emit: onRuntimeEvent });
+      const result = await agent.deploy(materializeVariableSecrets(spec, ctx), {
+        signal: lease.signal,
+        emit: onRuntimeEvent,
+      });
       await events;
 
       await enter("verify");
