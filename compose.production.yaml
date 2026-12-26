@@ -106,6 +106,8 @@ services:
       ACORN_PUBLIC_URL: ${ACORN_API_URL:?set ACORN_API_URL}
       ACORN_AGENT_HEARTBEAT_MS: ${ACORN_AGENT_HEARTBEAT_MS:-15000}
       ACORN_AGENT_REATTACH_TIMEOUT: ${ACORN_AGENT_REATTACH_TIMEOUT:-120000}
+      # Notifications (M5-H): an identical one at most once per channel in this window (ms).
+      NOTIFICATION_DEDUP_WINDOW_MS: ${NOTIFICATION_DEDUP_WINDOW_MS:-600000}
       # Certificate probes of the local edge (M2-G), over the acorn-platform network.
       ACORN_EDGE_PROBE_ADDRESS: acorn-caddy:443
       # The Docker CLI (compose, buildx) keeps its configuration under the writable state volume.
@@ -134,6 +136,7 @@ services:
     networks:
       - data
       - acorn-platform
+      - notifications
     depends_on:
       postgres:
         condition: service_healthy
@@ -211,9 +214,40 @@ services:
       start_period: 10s
       retries: 3
 
+  # Optional Apprise gateway of the notifications (M5-H, lot AC), started with
+  # `docker compose --profile notifications up -d`. A channel of kind apprise then points at
+  # http://apprise:8000 (stateless URLs, or a key of the configurations kept in apprise-config).
+  # It reaches the API only, on its own network: the resources on acorn-platform never see it,
+  # and it needs the Internet to deliver. Without the profile, channels use an external apprise-api.
+  apprise:
+    image: caronc/apprise:2.4.0@sha256:f45f635d939ec647b5f99a410020ee8fc17eea122290137072d3b5825af0703f
+    profiles: ["notifications"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      APPRISE_STATEFUL_MODE: simple
+      APPRISE_WORKER_COUNT: 1
+    expose:
+      - "8000"
+    networks:
+      - notifications
+    volumes:
+      - apprise-config:/config
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://localhost:8000/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    mem_limit: 256m
+    cpus: 0.5
+
 networks:
   data:
     internal: true
+  # Between the API and the optional apprise service; not internal, since Apprise delivers outside.
+  notifications:
   # The platform network of the instance: the edge, the API, the web app and every exposed resource.
   acorn-platform:
     name: acorn-platform
@@ -228,6 +262,8 @@ volumes:
   # Certificates and ACME account of the edge.
   caddy-data:
   caddy-config:
+  # Stored Apprise configurations of the optional apprise service (profile notifications).
+  apprise-config:
 
 # Files readable by uid 1000 (the images' bun user) only; install.sh creates them in mode 0600.
 secrets:

@@ -1,5 +1,10 @@
 import { join } from "node:path";
-import { DEFAULT_AGENT_REATTACH_TIMEOUT_MS, DEFAULT_HEARTBEAT_MS, isHostname } from "@neotamia/ntacorn-contracts";
+import {
+  DEFAULT_AGENT_REATTACH_TIMEOUT_MS,
+  DEFAULT_HEARTBEAT_MS,
+  NOTIFICATION_DEDUP_WINDOW_MS,
+  isHostname,
+} from "@neotamia/ntacorn-contracts";
 import { parseSecretKey } from "@neotamia/ntacorn-database";
 
 export interface ApiEnv {
@@ -42,6 +47,10 @@ export interface ApiEnv {
   previewSweepMs: number;
   /** ACORN_SECRETS_DIR (M5-A): tmpfs of the local server's secret files. Default /run/acorn/secrets. */
   secretsDir: string | undefined;
+  /** NOTIFICATION_DEDUP_WINDOW_MS (M5-H): an identical notification at most once per channel in it; 0 is off. */
+  notificationDedupWindowMs: number;
+  /** NOTIFICATION_RETRY_BASE_MS: delay of a failed notification's first retry, four times longer each time. */
+  notificationRetryBaseMs: number;
 }
 
 /** `host:port`, `[ipv6]:port` included. */
@@ -169,6 +178,13 @@ export async function loadApiEnv(): Promise<ApiEnv> {
     githubWebUrl: baseUrl("ACORN_GITHUB_WEB_URL", ["https:", "http:"]),
     previewSweepMs: milliseconds("ACORN_PREVIEW_SWEEP_MS", 60_000, 1_000, 3_600_000),
     secretsDir: process.env.ACORN_SECRETS_DIR || undefined,
+    notificationDedupWindowMs: milliseconds(
+      "NOTIFICATION_DEDUP_WINDOW_MS",
+      NOTIFICATION_DEDUP_WINDOW_MS,
+      0,
+      86_400_000
+    ),
+    notificationRetryBaseMs: milliseconds("NOTIFICATION_RETRY_BASE_MS", 2_000, 10, 600_000),
     reattachTimeoutMs: milliseconds(
       "ACORN_AGENT_REATTACH_TIMEOUT",
       DEFAULT_AGENT_REATTACH_TIMEOUT_MS,

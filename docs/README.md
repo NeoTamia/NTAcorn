@@ -451,7 +451,10 @@ one line each. Lot AF (M5 acceptance) starts once AA to AE are merged.
   `EdgeStatsHourly` per server, host and hour (aligned, checked by the database).
 - **Notifications (M5-H).** Rules follow `NOTIFICATION_EVENTS`; `deployment.started` is the
   `deployment.status_changed` to `starting`, `agent.disconnected` a `server.status_changed` to
-  `offline`, `preview.ready` its own bus event. `Notification.dedupKey` drives the burst guard.
+  `offline`, `preview.ready` its own bus event. `Notification.dedupKey` drives the burst guard. Lot AC
+  follows the bus: another lot notifies by emitting its event, `backup.failed` (AD) or
+  `certificate.expiring` (AE, once per threshold), and never calls the notifiers itself. The
+  [notify README](../packages/notify/README.md) lists the burst key of each event.
 - **Backups (M5-I).** `backupObjectKey` names the objects, `validateCronExpression` checks schedules
   (five fields or a macro, UTC), `backup_runs` allows one queued or running run per policy.
 - **Manual certificates (M5-L).** `DomainAttachment.manualCertificateRef` is
@@ -956,12 +959,62 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      and `DELETE /v1/edge/certificates/:certificateId` answer 501 on optional `AgentService` methods,
      so that AB and AE never edit the same routes. `createRemoteAgent` (agent-client) does not call
      them yet: the lot adds its client call.
-151. **MinIO**: MinIO no longer publishes community images; the helper pins the last one
-     (`RELEASE.2025-09-07T16-13-09Z`) by digest and creates buckets with the `mc` it ships.
-     `TEST_MINIO_PORT` and `TEST_MINIO_CONSOLE_PORT` fix its ports (S7: 18700, 18701); otherwise
-     Docker picks free ones.
+151. **The S3 test server is Adobe S3Mock** (`adobe/s3mock:5.2.3`, pinned by digest), behind the
+     `startMinio` helper of `test-utils`: MinIO stopped publishing its community images and the pinned
+     tag cannot be pulled any more (CI failed on it). S3Mock creates its buckets from
+     `COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS`, accepts any credentials and has no console.
 152. **HTTP fakes of Infisical and Doppler** join those the spec lists, for AA (fake Doppler on
      18712, Infisical if its image needs external services). Vault has no fake: AA runs
      `hashicorp/vault` in dev mode.
 153. **Ports of S7**: Compose project `ntacorn-s7`, PostgreSQL 55580, Redis 56500, MinIO 18700 and 18701. S7 starts no API listener; the `api` and `agent` images were built under `ntacorn-s7/*`
      and removed.
+
+### Found during lot AC (notifications)
+
+154. **The last failure of a channel** is an additive contract (`lastFailedAt`, `lastError` on
+     `NotificationChannel`, `lastFailedAt` in `API_TIMESTAMP_KEYS`) and the migration
+     `20261226170255_notification_failures` (two columns of `notification_channels`). The UI shows it;
+     the message is the notifier's safe one (kind and HTTP status), never the target's answer.
+155. **Two bus events had no emitter.** The heartbeat now emits `server.status_changed` on each
+     online/offline transition (not `syncLocalServer` at start). `preview.ready` is emitted by the
+     notification subscriber when a preview environment's first deployment is activated, as
+     `describePreview` turns `active` (NTA-93); the preview service is unchanged.
+156. **What "identical" means** for the burst guard: a failure keys on its resource and error code,
+     not its revision, so 5 failures give 1 notification per channel; a start or a success keys on
+     its deployment; the other events on their policy, server, environment or host and threshold (see
+     the notify README). The guard runs when the job is queued, per channel: a notification that then
+     fails for good still holds its window. `NOTIFICATION_DEDUP_WINDOW_MS=0` turns it off.
+157. **A filter field applies to the events that carry it**: `statuses` to the deployment events
+     (`starting`, `active`, `failed`), the environment and resource fields to the events of an
+     environment or a resource. A server going offline carries none, so only a rule's events select it.
+158. **`agent.disconnected` goes to organization rules only**, of every organization: servers belong to
+     the instance, not to a project. `GET /notification-rules` lists every rule of the organization,
+     project rules included (with their `projectId`); `GET /projects/:projectId/notification-rules`
+     that project's only.
+159. **Retries**: `NOTIFICATION_MAX_ATTEMPTS` (5) attempts, the first retry after
+     `NOTIFICATION_RETRY_BASE_MS` (2 s, new), four times longer each time, at most 5 minutes. Timeouts,
+     network errors, 408, 424 (apprise-api's failed target), 429 and 5xx are retried; other refusals
+     fail at once. The queue (`<prefix>:notifications:ready` and `:delayed`) and the guard
+     (`:sent:<sha256>`, SET NX PX) are on Redis; without `REDIS_URL` both are in memory, for one process.
+160. **The test button** sends at once, past the queue and the guard, and records `lastSentAt` or the
+     failure like a real send. Its message is a `deployment.succeeded` of severity `info`.
+161. **Authorization**: the subject loader resolves `:ruleId` to the rule's project, so a project's
+     admins manage its rules; an organization rule needs organization roles. Channels stay
+     `InstanceSettings` (deviation 147).
+162. **apprise-api in `compose.production.yaml`**: `caronc/apprise:2.4.0` pinned by digest, behind the
+     `notifications` profile (`docker compose --profile notifications up -d`), stateful mode `simple`
+     with its configurations in the `apprise-config` volume. It shares a network of its own,
+     `notifications`, with the API only: not internal, since Apprise delivers outside, and kept off
+     `acorn-platform` so that resources never reach it. It is not `read_only` (its nginx and gunicorn
+     write in place). A channel then uses `http://apprise:8000`. The API gets
+     `NOTIFICATION_DEDUP_WINDOW_MS`.
+163. **CLI**: `acorn notify channel list|add|show|update|remove|test` and
+     `acorn notify rule list|add|update|remove`. Credentials are read from files (`--token-file`,
+     `--user-file`, `--urls-file`), never from arguments. A rule is a project's with `--project` or
+     `ACORN_PROJECT`, else the organization's: the CLI does not fall back to "the only project".
+164. **Web**: one page, `/settings/notifications`, for the channels (state, last success and failure,
+     test, enable, remove) and the rules of every scope; its filter offers the environment kinds, the
+     API and the CLI also take environment ids and statuses.
+165. **Ports of AC**: Compose project `ntacorn-lotac`, PostgreSQL 55610, Redis 56530, fake Apprise 18730
+     and fake Pushover 18731 (`TEST_APPRISE_PORT`, `TEST_PUSHOVER_PORT`); the M1 acceptance ran with
+     `ntacorn-lotac-poc` and `ntacorn-lotac-edge` (55611, 56531, API 18732, edge 18733 and 18734).

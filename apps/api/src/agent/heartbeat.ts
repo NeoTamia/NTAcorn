@@ -5,6 +5,7 @@ import {
   type AgentHealth,
   type Server,
 } from "@neotamia/ntacorn-contracts";
+import type { EventBus } from "@neotamia/ntacorn-core";
 import type { ServerRepository } from "@neotamia/ntacorn-database";
 import { errorFields, log as defaultLog, type Logger } from "../logger";
 import type { ServerAgents } from "./registry";
@@ -23,6 +24,8 @@ export interface HeartbeatOptions {
   timeoutMs?: number | undefined;
   /** A server just went online (after its join or an outage). Not awaited. */
   onOnline?: ((server: Server) => void | Promise<void>) | undefined;
+  /** M5: `server.status_changed` on each transition, which the notifications follow (agent disconnected). */
+  bus?: EventBus | undefined;
   log?: Logger | undefined;
 }
 
@@ -85,6 +88,12 @@ export function createHeartbeatMonitor(options: HeartbeatOptions): HeartbeatMoni
     if (!offline) return servers.get(server.id);
     agents.remember(offline);
     log("warn", "server.offline", { serverId: server.id, missed: count });
+    await options.bus?.emit("server.status_changed", {
+      serverId: offline.id,
+      slug: offline.slug,
+      from: "online",
+      to: "offline",
+    });
     return offline;
   }
 
@@ -106,6 +115,12 @@ export function createHeartbeatMonitor(options: HeartbeatOptions): HeartbeatMoni
     if (current) agents.remember(current);
     if (online) {
       log("info", "server.online", { serverId: online.id, from: marked.status });
+      await options.bus?.emit("server.status_changed", {
+        serverId: online.id,
+        slug: online.slug,
+        from: marked.status,
+        to: "online",
+      });
       void Promise.resolve()
         .then(() => options.onOnline?.(online))
         .catch(error => log("error", "server.online_hook_failed", { serverId: online.id, ...errorFields(error) }));

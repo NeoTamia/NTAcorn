@@ -17,6 +17,7 @@ import type { Repositories } from "@neotamia/ntacorn-database";
 import type { ServerAgents } from "../agent/registry";
 import type { AuthServiceOptions } from "../auth/service";
 import type { GitAppSetup } from "../git/github";
+import type { NotificationDependencies } from "../notifications/service";
 import type { GitEventQueue } from "../git/queue";
 import type { ManifestStateStore } from "../git/states";
 import type { TerminalOptions } from "../terminal/service";
@@ -55,6 +56,8 @@ export interface ControlPlaneDependencies {
   auth?: AuthServiceOptions | undefined;
   /** M4-E: the browser terminal (idle timeout, authorizer, audit log). Defaults of terminal/service.ts. */
   terminal?: TerminalOptions | undefined;
+  /** M5 (lot AC): the notification queue and burst guard. Absent: the bus is not followed for notifications. */
+  notifications?: NotificationDependencies | undefined;
 }
 
 /** What the Git integration needs (spec M3 4, 5). */

@@ -319,7 +319,6 @@ describe("API v1", () => {
     const id = "0194d2f0-0000-7000-8000-0000000000aa";
     const requests = [
       new Request("http://localhost/api/v1/edge/stats", { headers: authorized }),
-      new Request("http://localhost/api/v1/notification-channels", { headers: authorized }),
       new Request(`http://localhost/api/v1/resources/${id}/backup-policies`, { headers: authorized }),
       new Request(`http://localhost/api/v1/backup-runs/${id}/restore`, {
         method: "POST",
