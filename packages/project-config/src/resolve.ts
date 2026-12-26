@@ -181,7 +181,7 @@ export function resolveInheritance(input: ResolveInput): ResolveResult {
       );
   }
 
-  const variables = resolveVariables(input, warnings, sources);
+  const { variables, secretMounts } = resolveVariables(input, warnings, sources);
   const bound = resolveBindings(input, spec, sources);
   if (bound.issues.length > 0) fail(bound.issues, "");
 
@@ -194,6 +194,7 @@ export function resolveInheritance(input: ResolveInput): ResolveResult {
     tls,
     domains,
     variables,
+    ...(secretMounts.length > 0 ? { secretMounts } : {}),
     ...(bound.bindings ? { bindings: bound.bindings } : {}),
     sources: sortKeys(sources),
     conflicts: merged.conflicts,
@@ -203,9 +204,17 @@ export function resolveInheritance(input: ResolveInput): ResolveResult {
   return { config, warnings };
 }
 
-/** Environment variables then resource variables (which win), sorted by name. Secrets become references. */
-function resolveVariables(input: ResolveInput, warnings: Issue[], sources: Record<string, FieldSource>): EnvEntry[] {
-  const byName = new Map<string, { entry: EnvEntry; level: "environment" | "resource" }>();
+/**
+ * Environment variables then resource variables (which win), sorted by name. Secrets become
+ * references: the variable's own `secretRef` (M5, an external provider), else the builtin one.
+ * Secrets with a `mountPath` are also listed in `secretMounts` (M5-A).
+ */
+function resolveVariables(
+  input: ResolveInput,
+  warnings: Issue[],
+  sources: Record<string, FieldSource>
+): { variables: EnvEntry[]; secretMounts: NonNullable<EffectiveConfig["secretMounts"]> } {
+  const byName = new Map<string, { entry: EnvEntry; level: "environment" | "resource"; mountPath?: string }>();
   for (const level of ["environment", "resource"] as const) {
     const seen = new Set<string>();
     for (const variable of input.variables.filter(entry => entry.level === level)) {
@@ -222,13 +231,21 @@ function resolveVariables(input: ResolveInput, warnings: Issue[], sources: Recor
       if (variable.key === PREVIEW_URL_VARIABLE && input.environment.kind === "preview")
         warnings.push(warning(path, "VALIDATION_ERROR", "PREVIEW_URL is set by the platform in a preview environment"));
       const owner = level === "resource" ? input.resource.id : input.environment.id;
-      const entry: EnvEntry = variable.isSecret
+      const secret = variable.isSecret || variable.secretRef !== undefined;
+      const entry: EnvEntry = secret
         ? {
             name: variable.key,
-            secretRef: { provider: VARIABLE_SECRET_PROVIDER, key: `${level}/${owner}/${variable.key}` },
+            secretRef: variable.secretRef ?? {
+              provider: VARIABLE_SECRET_PROVIDER,
+              key: `${level}/${owner}/${variable.key}`,
+            },
           }
         : { name: variable.key, value: variable.value };
-      byName.set(variable.key, { entry, level });
+      byName.set(variable.key, {
+        entry,
+        level,
+        ...(secret && variable.mountPath !== undefined ? { mountPath: variable.mountPath } : {}),
+      });
     }
   }
   const sorted = [...byName.values()].toSorted((a, b) => compareStrings(a.entry.name, b.entry.name));
@@ -236,5 +253,8 @@ function resolveVariables(input: ResolveInput, warnings: Issue[], sources: Recor
     const source: FieldSource = level === "resource" ? { kind: "ui" } : inherited("environment");
     forEachLeaf(entry, pointer("variables", index), leaf => (sources[leaf] = source));
   });
-  return sorted.map(({ entry }) => entry);
+  const secretMounts = sorted.flatMap(({ entry, mountPath }) =>
+    mountPath === undefined ? [] : [{ name: entry.name, path: mountPath }]
+  );
+  return { variables: sorted.map(({ entry }) => entry), secretMounts };
 }

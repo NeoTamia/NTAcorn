@@ -32,7 +32,19 @@
   "revision": 7,
   "runtimeProject": "acorn-r-01940000000070008000000000000004",
   "schemaVersion": 1,
-  "secrets": [],
+  "secrets": [
+    {
+      "key": "STRIPE_KEY",
+      "secretRef": {
+        "key": "resource/01940000-0000-7000-8000-000000000004/STRIPE_KEY",
+        "provider": "acorn"
+      },
+      "target": {
+        "kind": "env",
+        "name": "STRIPE_KEY"
+      }
+    }
+  ],
   "services": [
     {
       "command": ["bun", "run", "start"],
@@ -95,13 +107,6 @@
         {
           "name": "PREVIEW_URL",
           "value": "https://pr-12.shop.example.com"
-        },
-        {
-          "name": "STRIPE_KEY",
-          "secretRef": {
-            "key": "resource/01940000-0000-7000-8000-000000000004/STRIPE_KEY",
-            "provider": "acorn"
-          }
         }
       ],
       "healthCheck": {
@@ -153,7 +158,7 @@
         }
       ],
       "restart": "on-failure",
-      "secrets": [],
+      "secrets": ["STRIPE_KEY"],
       "volumes": [
         {
           "key": "uploads",

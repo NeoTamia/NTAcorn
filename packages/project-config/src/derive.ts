@@ -1,5 +1,9 @@
 import {
   HealthCheckSpecSchema,
+  POSTGRES_DATA_PATH,
+  POSTGRES_PGDATA,
+  POSTGRES_PORT,
+  isExecutableDatabase,
   LABELS,
   acornLabels,
   applyDefaults,
@@ -17,6 +21,8 @@ import {
   type HealthCheckSpec,
   type Port,
   type ResourceSpec,
+  type ResourceVolume,
+  type SecretMountSpec,
   type ServiceSpec,
   type VolumeRetention,
   type VolumeSpec,
@@ -42,8 +48,9 @@ function primaryUrl(route: EdgeRouteSpec | undefined): string | undefined {
   return `${strategy !== undefined && PLAIN_HTTP.has(strategy) ? "http" : "https"}://${host}`;
 }
 
-/** Declared ports, plus the exposed one as an http port when none declares it. */
+/** Declared ports, plus the exposed one as an http port when none declares it; a database its engine port. */
 function portsOf(resource: ResourceSpec): Port[] {
+  if (isExecutableDatabase(resource)) return [{ name: "postgres", containerPort: POSTGRES_PORT, protocol: "tcp" }];
   const ports = "ports" in resource ? [...(resource.ports ?? [])] : [];
   if (isExposed(resource) && "exposure" in resource && resource.exposure) {
     const port = resource.exposure.http.port;
@@ -57,6 +64,12 @@ function portsOf(resource: ResourceSpec): Port[] {
 
 /** Timing defaults filled, and the http port made explicit (the exposed port, else the first http port). */
 function healthCheckOf(resource: ResourceSpec, ports: Port[]): HealthCheckSpec | undefined {
+  // M5-J: the official image ships pg_isready; it answers once the server accepts connections.
+  if (isExecutableDatabase(resource))
+    return applyDefaults(HealthCheckSpecSchema, {
+      type: "command",
+      command: ["pg_isready", "--username=postgres", "--quiet"],
+    }) as HealthCheckSpec;
   if (!("healthCheck" in resource) || !resource.healthCheck) return undefined;
   const check = applyDefaults(HealthCheckSpecSchema, clone(resource.healthCheck)) as HealthCheckSpec;
   if (check.type !== "http" || check.port !== undefined) return check;
@@ -70,6 +83,38 @@ function healthCheckOf(resource: ResourceSpec, ports: Port[]): HealthCheckSpec |
 function retentionOf(resource: ResourceSpec, kind: DeriveInput["environment"]["kind"]): VolumeRetention {
   if (kind === "permanent" || resource.type === "database" || resource.type === "cache") return "retain";
   return "delete";
+}
+
+/** The volumes of the resource; a postgres database without any gets `data` on its cluster path (M5-J). */
+function volumesOf(resource: ResourceSpec): ResourceVolume[] {
+  const declared = "volumes" in resource ? (resource.volumes ?? []) : [];
+  if (isExecutableDatabase(resource) && declared.length === 0) return [{ name: "data", mountPath: POSTGRES_DATA_PATH }];
+  return declared;
+}
+
+/** Variables an engine needs, unless the user sets them: PGDATA below the volume root for postgres. */
+function engineVariables(resource: ResourceSpec): EnvEntry[] {
+  return isExecutableDatabase(resource) ? [{ name: "PGDATA", value: POSTGRES_PGDATA }] : [];
+}
+
+/**
+ * Secret variables become the deployment's secrets (M5-A), keyed by the variable name: a file when
+ * the variable has a mount path, an environment variable otherwise. Their values are resolved at
+ * apply time; the service env keeps the clear variables only.
+ */
+function secretsOf(config: DeriveInput["config"]): SecretMountSpec[] {
+  const files = new Map((config.secretMounts ?? []).map(mount => [mount.name, mount.path]));
+  return config.variables
+    .flatMap(entry => ("secretRef" in entry && !isReservedEnvKey(entry.name) ? [entry] : []))
+    .map(entry => {
+      const path = files.get(entry.name);
+      return {
+        key: entry.name,
+        secretRef: entry.secretRef,
+        target: path === undefined ? { kind: "env" as const, name: entry.name } : { kind: "file" as const, path },
+      };
+    })
+    .toSorted((a, b) => compareStrings(a.key, b.key));
 }
 
 function platformVariables(input: DeriveInput, url: string | undefined): EnvEntry[] {
@@ -90,7 +135,8 @@ function platformVariables(input: DeriveInput, url: string | undefined): EnvEntr
  * spec, keys sorted, so the same specHash. One service named after the resource, on the network of
  * its scope; platform variables (ACORN_*, PREVIEW_URL in previews) override user variables of the
  * same name; each binding adds `<PREFIX>_HOST` and `<PREFIX>_PORT` (NTA-83); edge present only
- * for an exposed resource with domains (I10).
+ * for an exposed resource with domains (I10). Secret variables become `secrets` (M5-A), never env
+ * values; a postgres database gets its engine port, data volume, PGDATA and health check (M5-J).
  */
 export function deriveDeploymentSpec(input: DeriveInput): DeploymentSpec {
   const { config, project, environment } = input;
@@ -112,15 +158,20 @@ export function deriveDeploymentSpec(input: DeriveInput): DeploymentSpec {
 
   const platform = platformVariables(input, primaryUrl(edge));
   const platformNames = new Set(platform.map(entry => entry.name));
+  const secrets = secretsOf(config).filter(secret => !platformNames.has(secret.key));
+  const userNames = new Set(config.variables.map(entry => entry.name));
   // Binding variables never collide with user or platform ones: the resolve step refuses that.
   const env = [
-    ...config.variables.filter(entry => !isReservedEnvKey(entry.name) && !platformNames.has(entry.name)),
+    ...config.variables.filter(
+      entry => "value" in entry && !isReservedEnvKey(entry.name) && !platformNames.has(entry.name)
+    ),
+    ...engineVariables(resource).filter(entry => !userNames.has(entry.name)),
     ...(config.bindings ?? []).flatMap(bindingVariables),
     ...platform,
   ].toSorted((a, b) => compareStrings(a.name, b.name));
 
   const retention = retentionOf(resource, environment.kind);
-  const resourceVolumes = "volumes" in resource ? (resource.volumes ?? []) : [];
+  const resourceVolumes = volumesOf(resource);
   const volumes: VolumeSpec[] = resourceVolumes.map(volume => ({
     key: volume.name,
     name: volumeName(input.resource.id, volume.name),
@@ -148,7 +199,7 @@ export function deriveDeploymentSpec(input: DeriveInput): DeploymentSpec {
     ports,
     networks: [{ key: APP_NETWORK_KEY, aliases: networkAliases(input.resource.slug, environment.slug, scope) }],
     volumes: resourceVolumes.map(volume => ({ key: volume.name, mountPath: volume.mountPath })),
-    secrets: [],
+    secrets: secrets.map(secret => secret.key),
     ...(healthCheck ? { healthCheck } : {}),
     ...(config.limits && Object.keys(config.limits).length > 0 ? { limits: config.limits } : {}),
     restart: ("restart" in resource ? resource.restart : undefined) ?? DEFAULT_RESTART,
@@ -193,6 +244,6 @@ export function deriveDeploymentSpec(input: DeriveInput): DeploymentSpec {
       },
     ],
     volumes,
-    secrets: [],
+    secrets,
   });
 }

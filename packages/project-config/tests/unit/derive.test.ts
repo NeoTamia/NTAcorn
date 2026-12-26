@@ -23,7 +23,7 @@ const UPDATE = process.env.UPDATE_GOLDEN === "1";
  */
 const PINNED_HASHES: Record<string, string> = {
   whoami: "2083a53bd5e0b72ef2cb6d146ee193621b58fe0ffffef8d3a10cdfbcfd1e3ed6",
-  "git-preview": "13d476643b30e8c96b4eb3c749f04d704eed2bbd6632e3344a2e4ee336f43e80",
+  "git-preview": "e4f7ce1498538698c6ba0bd7f653c3b0987d1c072dee08c6bcd69ced2c2863e8",
   worker: "364657851114ebcebc721cd58d9b7e2e06c6ae0818c3197427aed3c64fab72f8",
 };
 
@@ -233,15 +233,56 @@ describe("deriveDeploymentSpec: services, networks and volumes", () => {
     expect(service(spec).secrets).toEqual([]);
   });
 
-  test("a secret variable is a reference in the spec, never its value", () => {
+  test("a secret variable is a secret of the spec, a reference, never its value (M5-A)", () => {
     const spec = derive(WHOAMI, ctx => {
       ctx.variables = [{ key: "TOKEN", value: "do-not-leak", isSecret: true, level: "resource" }];
     });
-    expect(service(spec).env).toContainEqual({
-      name: "TOKEN",
-      secretRef: { provider: "acorn", key: `resource/${IDS.resourceId}/TOKEN` },
-    });
+    expect(spec.secrets).toEqual([
+      {
+        key: "TOKEN",
+        secretRef: { provider: "acorn", key: `resource/${IDS.resourceId}/TOKEN` },
+        target: { kind: "env", name: "TOKEN" },
+      },
+    ]);
+    expect(service(spec).secrets).toEqual(["TOKEN"]);
+    expect(envOf(spec)).not.toHaveProperty("TOKEN");
     expect(JSON.stringify(spec)).not.toContain("do-not-leak");
+    expect(parseWith(DeploymentSpecSchema, validateDeploymentSpec, spec).ok).toBe(true);
+  });
+
+  test("a provider secret keeps its reference and a mount path makes it a file (M5)", () => {
+    const vault = { provider: "01940000-0000-7000-8000-00000000000a", key: "shop/db", version: "3" };
+    const spec = derive(WHOAMI, ctx => {
+      ctx.variables = [
+        { key: "DB_PASSWORD", value: "", isSecret: true, level: "environment", secretRef: vault },
+        { key: "TLS_KEY", value: "x", isSecret: true, level: "resource", mountPath: "/run/secrets/tls.key" },
+      ];
+    });
+    expect(spec.secrets).toEqual([
+      { key: "DB_PASSWORD", secretRef: vault, target: { kind: "env", name: "DB_PASSWORD" } },
+      {
+        key: "TLS_KEY",
+        secretRef: { provider: "acorn", key: `resource/${IDS.resourceId}/TLS_KEY` },
+        target: { kind: "file", path: "/run/secrets/tls.key" },
+      },
+    ]);
+    expect(service(spec).secrets).toEqual(["DB_PASSWORD", "TLS_KEY"]);
+  });
+
+  test("a postgres database gets its port, a retained data volume, PGDATA and pg_isready (M5-J)", () => {
+    const database: ResourceSpec = { type: "database", engine: "postgres", version: "17" };
+    const spec = derive(database, undefined, { artifact: { imageRef: "postgres:17" } });
+    expect(service(spec).image.ref).toBe("postgres:17");
+    expect(service(spec).ports).toEqual([{ name: "postgres", containerPort: 5432, protocol: "tcp" }]);
+    expect(service(spec).volumes).toEqual([{ key: "data", mountPath: "/var/lib/postgresql/data" }]);
+    expect(spec.volumes[0]?.retention).toBe("retain");
+    expect(envOf(spec).PGDATA).toBe("/var/lib/postgresql/data/pgdata");
+    expect(service(spec).healthCheck).toMatchObject({
+      type: "command",
+      command: ["pg_isready", "--username=postgres", "--quiet"],
+    });
+    expect(service(spec)).not.toHaveProperty("edge");
+    expect(parseWith(DeploymentSpecSchema, validateDeploymentSpec, spec).ok).toBe(true);
   });
 });
 
