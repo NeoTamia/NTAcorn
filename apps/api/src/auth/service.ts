@@ -126,10 +126,19 @@ function userOf(principal: Principal): string {
 
 const orgOf = (principal: Principal): string => principal.orgId ?? DEFAULT_ORGANIZATION_ID;
 
+const managesOwners = (principal: Principal): boolean =>
+  principal.kind === "admin" || (principal.roles?.includes("owner") ?? false);
+
 /** Only an owner (or the administrator token) makes someone else owner. */
 function ensureMayGrant(principal: Principal, role: OrganizationRole): void {
-  if (role === "owner" && principal.kind !== "admin" && !principal.roles?.includes("owner"))
+  if (role === "owner" && !managesOwners(principal))
     throw new AcornError("FORBIDDEN", "Only an owner can grant the owner role");
+}
+
+/** Only an owner (or the administrator token) demotes or removes an owner, or replaces its invitation. */
+function ensureMayChange(principal: Principal, current: OrganizationRole): void {
+  if (current === "owner" && !managesOwners(principal))
+    throw new AcornError("FORBIDDEN", "Only an owner can change or remove an owner");
 }
 
 /** A token's scopes never exceed the caller's: a token with `read` cannot mint a `*` token. */
@@ -392,13 +401,14 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
     /** The last owner cannot be demoted. */
     async updateUser(principal: Principal, userId: string, input: UpdateUser): Promise<User> {
       ensureMayGrant(principal, input.role);
-      await member(principal, userId);
+      ensureMayChange(principal, (await member(principal, userId)).role);
       await repositories.memberships.upsert({ orgId: orgOf(principal), userId, role: input.role });
       log("info", "auth.user_updated", { userId });
       return member(principal, userId);
     },
     /** Removes the membership (and the project roles); the last owner cannot go. */
     async removeUser(principal: Principal, userId: string): Promise<Accepted> {
+      ensureMayChange(principal, (await member(principal, userId)).role);
       if (!(await repositories.memberships.remove(orgOf(principal), userId)))
         throw new AcornError("NOT_FOUND", `User ${userId} is not a member of the organization`);
       log("info", "auth.user_removed", { userId });
@@ -422,6 +432,10 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
     async invite(principal: Principal, input: CreateInvitation): Promise<CreateInvitationResult> {
       ensureMayGrant(principal, input.role);
       const organization = await organizationOf(principal);
+      // Inviting the same address again replaces its pending invitation (one per address).
+      const email = input.email.toLowerCase();
+      for (const pending of await repositories.invitations.listPending(organization.id))
+        if (pending.email.toLowerCase() === email) ensureMayChange(principal, pending.role);
       const { token, invitation } = await repositories.invitations.create({
         orgId: organization.id,
         email: input.email,
@@ -451,6 +465,10 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
       return { invitation, acceptUrl };
     },
     async revokeInvitation(principal: Principal, invitationId: string): Promise<Accepted> {
+      const pending = (await repositories.invitations.listPending(orgOf(principal))).find(
+        invitation => invitation.id === invitationId
+      );
+      if (pending) ensureMayChange(principal, pending.role);
       if (!(await repositories.invitations.revoke(orgOf(principal), invitationId)))
         throw new AcornError("NOT_FOUND", `Invitation ${invitationId} is not pending`);
       log("info", "auth.invitation_revoked", { invitationId });
