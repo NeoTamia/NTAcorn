@@ -1,6 +1,7 @@
 import { version } from "../package.json";
 import { parseCommandArgs, splitCommand } from "./args";
 import { deploy, logs, rollback, status } from "./commands/deployments";
+import { domainCertificate } from "./commands/certificates";
 import { login } from "./commands/login";
 import { envCreate, envList, envUpdate, projectCreate, projectList, projectUpdate } from "./commands/projects";
 import {
@@ -64,6 +65,7 @@ export const COMMANDS: readonly Command[] = [
   previewDestroy,
   domainAdd,
   domainList,
+  domainCertificate,
   varSet,
   varList,
   deploy,
