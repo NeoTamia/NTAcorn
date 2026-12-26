@@ -106,6 +106,8 @@ export const ProjectSchema = Type.Object(
     status: LifecycleStatusSchema,
     defaults: ProjectDefaultsSchema,
     source: Type.Optional(GitSourceSchema),
+    /** M4-A: the organization of the project, `default` (DEFAULT_ORGANIZATION_ID) in M4. */
+    orgId: Type.Optional(IdSchema),
     createdAt: DateTimeSchema,
     updatedAt: DateTimeSchema,
   },
