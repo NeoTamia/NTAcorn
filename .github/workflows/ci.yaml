@@ -119,6 +119,27 @@ jobs:
           path: acceptance-m2-report.md
           if-no-files-found: ignore
 
+  # M3 acceptance (lot S): criteria 1 to 8 of spec M3 6.5 against the fake GitHub, run by the script
+  # itself (no GitHub secret). Criterion 9 is the quality, integration, M1 and M2 acceptance jobs.
+  acceptance-m3:
+    name: M3 acceptance
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run test:acceptance:m3 --skip-checks --report acceptance-m3-report.md
+      - name: Upload the acceptance report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m3-acceptance-${{ github.run_id }}
+          path: acceptance-m3-report.md
+          if-no-files-found: ignore
+
   e2e:
     name: Browser E2E
     runs-on: ubuntu-26.04
