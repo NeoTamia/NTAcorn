@@ -124,6 +124,19 @@ describe("successful deployments", () => {
     expect(stored?.effectiveConfig?.resource).toMatchObject({ healthCheck: { type: "http", path: "/health" } });
   });
 
+  test("a Git trigger's deployment fetches its exact commit, not its ref (NTA-92)", async () => {
+    const t = setup(GIT_APP);
+    const commitSha = "0123456789abcdef0123456789abcdef01234567";
+    const deployment = await t.enqueue({
+      trigger: "git_tag",
+      sourceRef: { kind: "git", url: "https://github.com/acme/api.git", ref: "refs/tags/v1.0.0", commitSha },
+    });
+    const result = await t.pipeline.run(deployment.id, { owner: "worker-1" });
+    expect(result.outcome).toBe("active");
+    expect(t.fetcher.fetched[0]?.ref).toBe(commitSha);
+    expect((await t.store.get(deployment.id))?.sourceRef).toMatchObject({ ref: "refs/tags/v1.0.0", commitSha });
+  });
+
   test("redeploying supersedes the previous revision when the new one starts (recreate)", async () => {
     const t = setup();
     const first = await t.run();
