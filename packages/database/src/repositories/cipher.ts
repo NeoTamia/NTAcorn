@@ -65,3 +65,15 @@ export function createSecretCipher(key: Uint8Array): SecretCipher {
     },
   };
 }
+
+/** Associated data of an encrypted column of the M5 tables, for SecretCipher.encrypt and decrypt. */
+export const productionSecretContext = (
+  table:
+    | "secret_providers"
+    | "deployment_secret_snapshots"
+    | "notification_channels"
+    | "backup_destinations"
+    | "manual_certificates",
+  id: string,
+  column: "settings" | "value" | "key_pem"
+): string => `${table}/${id}/${column}`;
