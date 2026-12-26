@@ -77,10 +77,10 @@ with `tls internal` standing in for `tls.dns` (Caddy 2.11.9, caddy-docker-proxy 
 
 ```caddyfile
 *.client.neotamia.re {
-	@acorn-1a2b3c4d {
+	@acorn-<sha256 of web.client.neotamia.re> {
 		host web.client.neotamia.re
 	}
-	handle @acorn-1a2b3c4d {
+	handle @acorn-<sha256 of web.client.neotamia.re> {
 		reverse_proxy 10.0.3.4:80
 	}
 	tls {
@@ -89,7 +89,10 @@ with `tls internal` standing in for `tls.dns` (Caddy 2.11.9, caddy-docker-proxy 
 }
 ```
 
-Matcher names derive from a host, unique on the edge. The alternative, `auto_https prefer_wildcard`,
+Matcher names derive from a host, unique on the edge, through a full SHA-256 (NTA-117): with a
+short hash, another tenant of the zone could pick a colliding host, and caddy-docker-proxy then
+merges both matchers and both upstreams into one load-balanced `handle` (checked on a lab
+caddy-docker-proxy 2.13.1; the integration test covers it). The alternative, `auto_https prefer_wildcard`,
 is not retained: it is a global option, so it would change how every site of the edge gets its
 certificate.
 
