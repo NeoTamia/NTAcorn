@@ -76,7 +76,8 @@
     "test:e2e": "bun --env-file=.env tooling/assert-test-database.ts && bun --env-file=.env playwright test",
     "test:integration": "bun --env-file=.env tooling/assert-test-database.ts && bun --env-file=.env turbo run test:integration --concurrency=1 --env-mode=loose",
     "test:unit": "turbo run test:unit",
-    "typecheck": "turbo run typecheck && tsc -p tests/poc"
+    "typecheck": "turbo run typecheck && tsc -p tests/poc",
+    "test:install": "sh deploy/install/tests/run.sh"
   },
   "devDependencies": {
     "@commitlint/cli": "catalog:",
