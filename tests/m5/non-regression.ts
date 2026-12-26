@@ -9,13 +9,10 @@ import { exec, lines, quiet, type Report } from "../poc/harness";
 
 const env = process.env;
 
-/** `M5_M2_AGENT_PORT` moves `M2_AGENT_PORT` of the M2 run, and so on. */
+/** `M5_M2_AGENT_PORT` moves `M2_AGENT_PORT` of the M2 run, `M5_M1_API_PORT` moves `POC_API_PORT`. */
 function ports(milestone: string, prefix: string, defaults: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
-    Object.entries(defaults).map(([name, value]) => [
-      `${prefix}${name}`,
-      env[`M5_${milestone}_${prefix}${name}`] ?? value,
-    ])
+    Object.entries(defaults).map(([name, value]) => [`${prefix}${name}`, env[`M5_${milestone}_${name}`] ?? value])
   );
 }
 

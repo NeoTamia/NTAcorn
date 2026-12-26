@@ -406,10 +406,16 @@ async function startWorld(): Promise<World> {
       throw new Error(`acorn ${args.join(" ")}: ${redact(result.stderr.trim() || result.stdout.trim())}`);
     return result.stdout;
   };
-  const apiCall = async (method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }> => {
+  const apiCall = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = {}
+  ): Promise<{ status: number; body: unknown }> => {
     const response = await fetch(`${API_URL}/api/v1${path}`, {
       method,
       headers: {
+        ...headers,
         authorization: `Bearer ${owner.token}`,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
@@ -438,8 +444,8 @@ async function startWorld(): Promise<World> {
     acorn,
     acornJson: async <T>(...args: string[]) => JSON.parse(await acorn("--json", ...args)) as T,
     attempt,
-    api: async <T>(method: string, path: string, body?: unknown) => {
-      const answer = await apiCall(method, path, body);
+    api: async <T>(method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
+      const answer = await apiCall(method, path, body, headers);
       check(answer.status < 300, `${method} ${path}: ${answer.status} ${redact(JSON.stringify(answer.body) ?? "")}`);
       return answer.body as T;
     },

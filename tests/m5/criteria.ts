@@ -30,8 +30,13 @@ export interface World {
   acornJson<T>(...args: string[]): Promise<T>;
   attempt(...args: string[]): Promise<Run>;
   /** An API v1 call with the owner's token; throws unless 2xx. */
-  api<T>(method: string, path: string, body?: unknown): Promise<T>;
-  apiCall(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }>;
+  api<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T>;
+  apiCall(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers?: Record<string, string>
+  ): Promise<{ status: number; body: unknown }>;
   inHost(command: string[]): Promise<Run>;
   mustInHost(command: string[]): Promise<string>;
   /** The id of the installed API's container, in the host. */
@@ -877,11 +882,47 @@ interface Environment {
   kind: string;
 }
 
+/** HTML entities of an attribute value. */
+const decodeEntities = (text: string): string =>
+  text
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
+
+/**
+ * What the browser does with the page `acorn git app setup` writes: posts the manifest to GitHub,
+ * which creates the App and redirects to the API callback. The page names GitHub by the origin the
+ * API is configured with (github.m5.test, resolved in the API container only): the run posts to the
+ * same proxy on the loopback.
+ */
+async function submitManifest(world: World, page: string): Promise<number> {
+  const html = await Bun.file(page).text();
+  const action = /<form[^>]*\saction="([^"]+)"/.exec(html)?.[1];
+  const manifest = /<input[^>]*\sname="manifest"[^>]*\svalue="([^"]*)"/.exec(html)?.[1];
+  check(action && manifest, "the manifest page has no form with a manifest field");
+  const target = new URL(decodeEntities(action));
+  const publicOrigin = urlOf("github", world.services.ports);
+  check(target.origin === publicOrigin, `the manifest page posts to ${target.origin}, not to ${publicOrigin}`);
+  const created = await fetch(`http://127.0.0.1:${world.services.ports.github}${target.pathname}${target.search}`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ manifest: decodeEntities(manifest) }),
+    redirect: "manual",
+  });
+  const location = created.headers.get("location");
+  check(created.status === 302 && location, `GitHub answered ${created.status} to the manifest`);
+  const back = await fetch(location, { redirect: "manual" });
+  await back.arrayBuffer();
+  return back.status;
+}
+
 async function setUpGitHubApp(world: World): Promise<void> {
   const gh = world.services.github;
   if (gh.fake.app) return;
   const setup = await world.acornJson<{ page: string }>("git", "app", "setup", "--name", "NTAcorn M5 acceptance");
-  const { status } = await gh.submitManifestPage(setup.page);
+  const status = await submitManifest(world, setup.page);
   check(status < 400, `the API callback answered ${status}`);
   const installed = await gh.install();
   check(installed.status < 300, `installation delivery answered ${installed.status}`);
@@ -991,9 +1032,12 @@ const seedCriterion: Criterion = {
       "GET",
       `/resources/${web.id}`
     );
-    await world.apiCall("PATCH", `/resources/${web.id}`, {
-      spec: { ...current.spec, bindings: [{ resourceId: db.id }] },
-    });
+    await world.api(
+      "PATCH",
+      `/resources/${web.id}`,
+      { spec: { ...current.spec, bindings: [{ resourceId: db.id }] } },
+      { "if-match": `"${current.specVersion}"` }
+    );
     const bound = await world.api<{ spec: { bindings?: { resourceId: string }[] } }>("GET", `/resources/${web.id}`);
     check(
       bound.spec.bindings?.some(item => item.resourceId === db.id),

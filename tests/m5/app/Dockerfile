@@ -5,5 +5,7 @@ WORKDIR /app
 COPY server.ts ./
 ENV PORT=3000
 EXPOSE 3000
+# A fresh named volume mounted on /data takes this ownership, so the bun user can write in it.
+RUN mkdir /data && chown bun:bun /data
 USER bun
 CMD ["bun", "server.ts"]
