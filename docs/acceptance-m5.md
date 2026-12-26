@@ -21,6 +21,11 @@ bun run test:acceptance:m5 --only 1,4                     # only some criteria (
 bun run test:acceptance:m5 --keep                         # leaves the Docker host in place to inspect it
 ```
 
+How long it takes, on a workstation with the BuildKit cache warm: criteria 1 to 7 about 10 minutes
+(builds and install 2 to 5 minutes, then 68 s, 258 s for the eleven revisions of criterion 2, 32 s,
+21 s, 17 s, 35 s and 21 s); criterion 8 about 17 minutes (M1 in full 496 s, M2 121 s, M3 148 s,
+M4 254 s with its images already built, more on a cold cache); 27.5 minutes for the whole run.
+
 Prerequisites: Docker with the Compose and Buildx plugins and the right to run a privileged
 container, Git, openssl, curl, Chromium for Playwright, and these free loopback ports, each movable
 with its variable:
@@ -107,6 +112,11 @@ before it starts listening.
   run fetches that root from `acorn-caddy` and the CLI trusts it through `NODE_EXTRA_CA_CERTS`;
   curl checks the apps against it (`--cacert`, never `--insecure`). Criterion 7 checks its domain
   against the test CA it made instead.
+- **Images.** An image resource is always pulled, so the run pushes the app to a registry in the host
+  (`registry:3.0.0` on `localhost:5000`). It also pulls in the host, up to four times each, the public
+  images the run needs (PostgreSQL and Redis of the instance, the registry, lot AD's busybox, a
+  postgres 18 database, the app's base image) before `install.sh`, so that a connection reset by
+  Docker Hub fails nothing.
 - **The expiry job.** The daily certificate job runs when the API starts, then every day: criterion
   7 restarts the API (`docker compose restart api` in the host) instead of waiting a day.
 
