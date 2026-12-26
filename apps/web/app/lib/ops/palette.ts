@@ -38,6 +38,7 @@ export const PAGES: readonly { label: string; to: string; keywords: string[] }[]
   { label: "Settings", to: "/settings", keywords: ["instance", "domain", "sign-up", "2fa"] },
   { label: "Audit log", to: "/settings/audit", keywords: ["audit", "events", "history"] },
   { label: "Notifications", to: "/settings/notifications", keywords: ["apprise", "pushover", "alerts", "channels"] },
+  { label: "Backups", to: "/settings/backups", keywords: ["backup", "s3", "restore", "destination"] },
 ];
 
 const ACTION_LABELS: Record<ResourceAction, string> = {
