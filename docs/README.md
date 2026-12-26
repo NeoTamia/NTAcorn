@@ -657,9 +657,13 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
 92. **A fork's head was unreachable**: `git clone` brings branches and tags only, while GitHub keeps
     a pull request head at `refs/pull/<n>/head`. **Resolved**: the git-cli fetcher fetches a full SHA
     that the clone did not bring (`fetchShaArgs`), which GitHub serves for any reachable commit.
-93. **Deployments carry the commit, not the ref**: `sourceRef.ref` is the commit SHA for every Git
-    trigger (spec M3 5 has `{ ref, commitSha }`), and GitHub deployments name the exact commit (lot
-    P), so a tag's deployment does not show `v1.0.0`. The acceptance matches GitHub deployments
+93. **Deployments carried the commit, not the ref**: `sourceRef.ref` was the commit SHA for every Git
+    trigger (spec M3 5 has `{ ref, commitSha }`), so a tag's deployment did not show `v1.0.0`.
+    **Resolved (NTA-92)**: a Git trigger records the full ref it matched (`refs/heads/main`,
+    `refs/tags/v1.0.0`, `refs/pull/3/head`) and the exact commit in the existing `source_ref` JSONB
+    (no migration, no contract field added); the pipeline fetches `commitSha` when it is set, and
+    GitHub deployments still name that commit. `acorn status <resource>` shows `v1.0.0@<sha>` in its
+    `SOURCE` column, the web `<url>@v1.0.0 (<sha>)`. The acceptance still matches GitHub deployments
     through `payload.deploymentId`.
 94. **A preview is `active` before its first deployment ends**: `acorn preview list` shows no URL
     until the copied resource has its domains. The acceptance waits for the deployment, then the URL.

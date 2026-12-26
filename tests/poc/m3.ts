@@ -610,14 +610,21 @@ async function criteria(): Promise<void> {
       "the revision of the tag"
     );
     check(deployed.sourceRef.commitSha === state.mainSha, `the tag deployed ${deployed.sourceRef.commitSha}`);
+    // NTA-92: the deployment names the tag, and the exact commit it decided on.
+    check(deployed.sourceRef.ref === "refs/tags/v1.0.0", `the tag's deployment has ref ${deployed.sourceRef.ref}`);
     evidence.push(
-      `push refs/tags/v1.0.0: revision ${deployed.revision} active, trigger git_tag, ref ${deployed.sourceRef.ref ?? "-"}`
+      `push refs/tags/v1.0.0: revision ${deployed.revision} active, trigger git_tag, ref ${deployed.sourceRef.ref}`
     );
+    const row = lines(await acorn(...scope, "status", "api")).find(line => line.startsWith(`${deployed.revision} `));
+    const source = `v1.0.0@${state.mainSha.slice(0, 7)}`;
+    check(row?.includes(source), `acorn status api shows ${row ?? "no row"} for revision ${deployed.revision}`);
+    evidence.push(`acorn status api: revision ${deployed.revision} from ${source}`);
     const external = await eventually("the GitHub deployment of the tag", async () => {
       const found = gh.deployments("production").find(item => mirrors(item, deployed.id));
       return found && gh.statesOf(found).includes("success") ? found : undefined;
     });
     check(external.sha === state.mainSha, `the GitHub deployment is on ${external.sha}`);
+    check(external.ref === state.mainSha, `GitHub was asked to deploy ${external.ref}, not the exact commit`);
     evidence.push(
       `GitHub deployment ${external.id} (production, on the tagged commit): ${gh.statesOf(external).join(" -> ")}`
     );
