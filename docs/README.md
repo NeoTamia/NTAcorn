@@ -956,10 +956,10 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
      and `DELETE /v1/edge/certificates/:certificateId` answer 501 on optional `AgentService` methods,
      so that AB and AE never edit the same routes. `createRemoteAgent` (agent-client) does not call
      them yet: the lot adds its client call.
-151. **MinIO**: MinIO no longer publishes community images; the helper pins the last one
-     (`RELEASE.2025-09-07T16-13-09Z`) by digest and creates buckets with the `mc` it ships.
-     `TEST_MINIO_PORT` and `TEST_MINIO_CONSOLE_PORT` fix its ports (S7: 18700, 18701); otherwise
-     Docker picks free ones.
+151. **The S3 test server is Adobe S3Mock** (`adobe/s3mock:5.2.3`, pinned by digest), behind the
+     `startMinio` helper of `test-utils`: MinIO stopped publishing its community images and the pinned
+     tag cannot be pulled any more (CI failed on it). S3Mock creates its buckets from
+     `COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS`, accepts any credentials and has no console.
 152. **HTTP fakes of Infisical and Doppler** join those the spec lists, for AA (fake Doppler on
      18712, Infisical if its image needs external services). Vault has no fake: AA runs
      `hashicorp/vault` in dev mode.
