@@ -6,6 +6,13 @@ import { describeSource } from "@/commands/deployments";
 import { configPath, writeConfig } from "@/config";
 import { TOKEN, createFakeApi, makeIo, withHome, type FakeApi } from "./support/fake-api";
 
+const git = (ref?: string, commitSha?: string) => ({
+  kind: "git" as const,
+  url: "https://github.com/acme/app.git",
+  ...(ref ? { ref } : {}),
+  ...(commitSha ? { commitSha } : {}),
+});
+
 const URL = "http://acorn.test";
 
 /** A logged-in CLI against a fresh fake API, in a temporary HOME. */
@@ -288,12 +295,6 @@ describe("deployments", () => {
 
   test("status names the branch or tag of a Git deployment, then its commit (NTA-92)", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
-    const git = (ref?: string, commitSha?: string) => ({
-      kind: "git" as const,
-      url: "https://github.com/acme/app.git",
-      ...(ref ? { ref } : {}),
-      ...(commitSha ? { commitSha } : {}),
-    });
     expect(describeSource(git("refs/tags/v1.0.0", sha))).toBe("v1.0.0@0123456");
     expect(describeSource(git("refs/heads/feature/a", sha))).toBe("feature/a@0123456");
     expect(describeSource(git("refs/pull/3/head", sha))).toBe("pr-3@0123456");
