@@ -154,6 +154,19 @@
         "typescript": "catalog:",
       },
     },
+    "packages/backup": {
+      "name": "@neotamia/ntacorn-backup",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@neotamia/ntacorn-test-utils": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/build/dockerfile": {
       "name": "@neotamia/ntacorn-build-dockerfile",
       "version": "0.0.0",
@@ -266,6 +279,32 @@
         "typescript": "catalog:",
       },
     },
+    "packages/logs": {
+      "name": "@neotamia/ntacorn-logs",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@neotamia/ntacorn-test-utils": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/notify": {
+      "name": "@neotamia/ntacorn-notify",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@neotamia/ntacorn-test-utils": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/permissions": {
       "name": "@neotamia/ntacorn-permissions",
       "version": "0.0.0",
@@ -304,6 +343,19 @@
     },
     "packages/runtime/docker": {
       "name": "@neotamia/ntacorn-runtime-docker",
+      "version": "0.0.0",
+      "dependencies": {
+        "@neotamia/ntacorn-contracts": "workspace:*",
+      },
+      "devDependencies": {
+        "@neotamia/ntacorn-config": "workspace:*",
+        "@neotamia/ntacorn-test-utils": "workspace:*",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
+    "packages/secrets": {
+      "name": "@neotamia/ntacorn-secrets",
       "version": "0.0.0",
       "dependencies": {
         "@neotamia/ntacorn-contracts": "workspace:*",
@@ -627,6 +679,8 @@
 
     "@neotamia/ntacorn-api-client": ["@neotamia/ntacorn-api-client@workspace:packages/api-client"],
 
+    "@neotamia/ntacorn-backup": ["@neotamia/ntacorn-backup@workspace:packages/backup"],
+
     "@neotamia/ntacorn-build-dockerfile": ["@neotamia/ntacorn-build-dockerfile@workspace:packages/build/dockerfile"],
 
     "@neotamia/ntacorn-build-image": ["@neotamia/ntacorn-build-image@workspace:packages/build/image"],
@@ -647,6 +701,10 @@
 
     "@neotamia/ntacorn-git-github": ["@neotamia/ntacorn-git-github@workspace:packages/git/github"],
 
+    "@neotamia/ntacorn-logs": ["@neotamia/ntacorn-logs@workspace:packages/logs"],
+
+    "@neotamia/ntacorn-notify": ["@neotamia/ntacorn-notify@workspace:packages/notify"],
+
     "@neotamia/ntacorn-permissions": ["@neotamia/ntacorn-permissions@workspace:packages/permissions"],
 
     "@neotamia/ntacorn-process": ["@neotamia/ntacorn-process@workspace:packages/process"],
@@ -654,6 +712,8 @@
     "@neotamia/ntacorn-project-config": ["@neotamia/ntacorn-project-config@workspace:packages/project-config"],
 
     "@neotamia/ntacorn-runtime-docker": ["@neotamia/ntacorn-runtime-docker@workspace:packages/runtime/docker"],
+
+    "@neotamia/ntacorn-secrets": ["@neotamia/ntacorn-secrets@workspace:packages/secrets"],
 
     "@neotamia/ntacorn-test-utils": ["@neotamia/ntacorn-test-utils@workspace:packages/test-utils"],
 

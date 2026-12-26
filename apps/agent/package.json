@@ -18,12 +18,15 @@
     "typecheck": "bun check"
   },
   "dependencies": {
+    "@neotamia/ntacorn-backup": "workspace:*",
     "@neotamia/ntacorn-build-dockerfile": "workspace:*",
     "@neotamia/ntacorn-build-image": "workspace:*",
     "@neotamia/ntacorn-contracts": "workspace:*",
     "@neotamia/ntacorn-edge-caddy": "workspace:*",
     "@neotamia/ntacorn-git-cli": "workspace:*",
+    "@neotamia/ntacorn-logs": "workspace:*",
     "@neotamia/ntacorn-runtime-docker": "workspace:*",
+    "@neotamia/ntacorn-secrets": "workspace:*",
     "@neotamia/ntacorn-transport-mtls": "workspace:*",
     "elysia": "catalog:",
     "typebox": "catalog:"
