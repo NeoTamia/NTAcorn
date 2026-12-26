@@ -76,15 +76,18 @@ export function fixtureEmitter(): ConfigEmitter<ComposeFile> {
 export interface FakeCompose extends ComposeRunner {
   files: ComposeFile[];
   failWith?: AcornError;
+  /** Lines Compose prints on each up. */
+  output?: string[];
 }
 
 /** Plays `docker compose up -d --remove-orphans` against the fake engine. */
 export function createFakeCompose(engine: FakeEngine): FakeCompose {
   const compose: FakeCompose = {
     files: [],
-    async up({ project, file, signal }) {
+    async up({ project, file, signal, onOutput }) {
       if (signal.aborted) throw signal.reason;
       compose.files.push(file);
+      for (const line of compose.output ?? []) onOutput?.(line);
       if (compose.failWith) throw compose.failWith;
       for (const network of Object.values(file.networks))
         if (!engine.networks.has(network.name))
