@@ -97,6 +97,14 @@ export interface PlatformBackups {
   beforeDeploy(spec: DeploymentSpec, ctx: RuntimeContext): Promise<void>;
 }
 
+/** The agents of the pipeline: each deploy runs the backups' hook first (lot AD). */
+export function agentsWithBackups(agents: AgentRegistry, backups: PlatformBackups): AgentRegistry {
+  return {
+    forServer: serverId => withBeforeDeploy(agents.forServer(serverId), backups),
+    forEnvironment: async environmentId => withBeforeDeploy(await agents.forEnvironment(environmentId), backups),
+  };
+}
+
 /** The agent with the backups' hook before each deploy; every other call goes through unchanged. */
 function withBeforeDeploy(agent: AgentClient, backups: PlatformBackups): AgentClient {
   const deploy: AgentClient["deploy"] = async (spec, ctx) => {
@@ -239,12 +247,7 @@ export function bootstrap(options: PlatformOptions): Platform {
   });
   // M5 (lot AD): previews are seeded and production deployments may back up first.
   const backups = options.backups?.({ agents, bus });
-  const pipelineAgents: AgentRegistry = backups
-    ? {
-        forServer: serverId => withBeforeDeploy(agents.forServer(serverId), backups),
-        forEnvironment: async environmentId => withBeforeDeploy(await agents.forEnvironment(environmentId), backups),
-      }
-    : agents;
+  const pipelineAgents = backups ? agentsWithBackups(agents, backups) : agents;
   const pipeline = createDeploymentPipeline({
     store: options.store,
     context: options.context,
