@@ -203,10 +203,42 @@ export function isExecutableDatabase(spec: ResourceSpec): spec is DatabaseResour
   return spec.type === "database" && spec.engine === "postgres";
 }
 
+/** Superuser and database the official image creates, used by bindings and backups (M5-J). */
+export const POSTGRES_USER = "postgres";
+export const POSTGRES_DATABASE = "postgres";
 /**
- * Image of a database resource: the official image at the version of the spec (`17`, `17.2`).
- * Lot AD may pin each major to a digest here; the spec version stays what the user chose.
+ * Secret resource variables of a postgres database, generated when it is created (lot AD): the
+ * superuser password the official image initializes with, and the connection URL a binding injects
+ * into the resources bound to it (NTA-83), both encrypted like any builtin secret.
+ */
+export const DATABASE_PASSWORD_VARIABLE = "POSTGRES_PASSWORD";
+export const DATABASE_URL_VARIABLE = "DATABASE_URL";
+
+/**
+ * Official postgres images pinned by digest (multi-arch index), one release per supported major.
+ * A version naming a major (`17`) or its pinned release (`17.12`) runs the pinned image; any other
+ * release (`17.2`) runs the tag the user chose, unpinned.
+ */
+export const POSTGRES_IMAGES: Readonly<Record<string, string>> = {
+  "16": "postgres:16.16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084",
+  "17": "postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57",
+  "18": "postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc",
+};
+
+/** Major of a postgres version (`17.2` gives `17`). */
+export const postgresMajor = (version: string): string => version.split(".")[0] ?? version;
+
+/** The pinned image of a postgres version, else `postgres:<version>` (see POSTGRES_IMAGES). */
+export function postgresImage(version: string): string {
+  const pinned = POSTGRES_IMAGES[postgresMajor(version)];
+  if (pinned && (version === postgresMajor(version) || pinned.startsWith(`postgres:${version}@`))) return pinned;
+  return `postgres:${version}`;
+}
+
+/**
+ * Image of a database resource: the official image at the version of the spec (`17`, `17.2`),
+ * pinned by digest for the releases of POSTGRES_IMAGES; the spec version stays what the user chose.
  */
 export function databaseImage(spec: DatabaseResource): string {
-  return `${spec.engine}:${spec.version}`;
+  return spec.engine === "postgres" ? postgresImage(spec.version) : `${spec.engine}:${spec.version}`;
 }

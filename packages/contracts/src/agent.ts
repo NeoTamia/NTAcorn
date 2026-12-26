@@ -1,6 +1,7 @@
 import { Type, type Static } from "typebox";
 import { GitSourceSchema, HostnameSchema, IdSchema, TimestampStringSchema, issue, type Issue } from "./common";
 import { DeploymentSpecSchema } from "./deployment-spec";
+import { BackupTransferResultSchema, BackupTransferSchema } from "./backups";
 import { ArtifactSchema } from "./domain";
 import type { CertificateStatus } from "./edge";
 import { ErrorCodeSchema } from "./errors";
@@ -73,9 +74,10 @@ export const JoinResponseSchema = Type.Object(
 );
 export type JoinResponse = Static<typeof JoinResponseSchema>;
 
-// Operations: long calls (deploy, build, reconcile) run on the agent and stream their events.
+// Operations: long calls (deploy, build, reconcile, and the backup transfers of M5) run on the agent
+// and stream their events.
 
-export const OperationKindSchema = Type.Enum(["deploy", "build", "reconcile"]);
+export const OperationKindSchema = Type.Enum(["deploy", "build", "reconcile", "backup"]);
 export type OperationKind = Static<typeof OperationKindSchema>;
 
 /** Serializable subset of BuildRequest: the agent clones `source.commitSha` itself (M2-B). */
@@ -125,6 +127,11 @@ export const StartOperationBodySchema = Type.Object(
     ),
     build: Type.Optional(AgentBuildRequestSchema),
     reconcile: Type.Optional(Type.Object({ desired: DesiredRuntimeStateSchema }, strict)),
+    /**
+     * M5 (lot AD): a backup, restore or seed transfer on this node. Its destination credentials,
+     * database passwords and backup key stay in memory: never journaled nor logged.
+     */
+    backup: Type.Optional(BackupTransferSchema),
   },
   strict
 );
@@ -163,6 +170,7 @@ export const OPERATION_RESULT_SCHEMAS = {
   deploy: DeployResultSchema,
   build: ArtifactSchema,
   reconcile: ReconcileReportSchema,
+  backup: BackupTransferResultSchema,
 } as const;
 
 /**
@@ -175,7 +183,7 @@ export const OperationEventSchema = Type.Union([
     {
       seq: Type.Integer({ minimum: 1 }),
       type: Type.Literal("result"),
-      result: Type.Union([DeployResultSchema, ArtifactSchema, ReconcileReportSchema]),
+      result: Type.Union([DeployResultSchema, ArtifactSchema, ReconcileReportSchema, BackupTransferResultSchema]),
     },
     strict
   ),

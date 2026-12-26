@@ -19,6 +19,7 @@ import type { PaasBuild } from "./paas";
 import type { TerminalChannel, TerminalOpenOptions } from "./terminal";
 import type { AgentManualCertificateBody } from "./certificates";
 import type { DeploymentLogPage, EdgeStatsMinute, LogRange, LogStream } from "./observability";
+import type { BackupTransfer, BackupTransferContext, BackupTransferResult } from "./backups";
 import {
   OrganizationRoleSchema,
   PrincipalProjectRoleSchema,
@@ -358,6 +359,15 @@ export interface AgentClient {
   /** Writes a manual certificate where the edge reads it (M5-L, `PUT /v1/edge/certificates/:id`). */
   installManualCertificate?(certificateId: string, body: AgentManualCertificateBody): Promise<void>;
   removeManualCertificate?(certificateId: string): Promise<void>;
+  /**
+   * Runs a backup, restore or seed transfer on the node (lot AD, `backup` operation). Throws
+   * BACKUP_FAILED or RESTORE_FAILED with a safe message.
+   */
+  transferBackup?(
+    idempotencyKey: string,
+    transfer: BackupTransfer,
+    ctx: BackupTransferContext
+  ): Promise<BackupTransferResult>;
 }
 
 /** Agents by server (implemented by apps/api): `local` is the LocalAgent, `remote` a RemoteAgent. */

@@ -8,7 +8,9 @@ import {
   CreateBackupDestinationSchema,
   PutSeedPolicySchema,
   backupObjectKey,
+  validateBackupTransfer,
   validateCronExpression,
+  type BackupTransfer,
 } from "@/backups";
 import {
   CERTIFICATE_EXPIRY_ALERT_DAYS,
@@ -38,6 +40,8 @@ import {
   DATABASE_ENGINES_EXECUTABLE,
   RESOURCE_TYPES_EXECUTABLE,
   databaseImage,
+  postgresImage,
+  POSTGRES_IMAGES,
   isExecutableDatabase,
 } from "@/resources";
 
@@ -73,7 +77,14 @@ describe("database resources (M5-J)", () => {
     expect(DATABASE_ENGINES_EXECUTABLE).toEqual(["postgres"]);
     expect(isExecutableDatabase({ type: "database", engine: "postgres", version: "17" })).toBe(true);
     expect(isExecutableDatabase({ type: "database", engine: "mysql", version: "8" })).toBe(false);
-    expect(databaseImage({ type: "database", engine: "postgres", version: "17" })).toBe("postgres:17");
+    expect(databaseImage({ type: "database", engine: "postgres", version: "17" })).toBe(POSTGRES_IMAGES["17"]);
+  });
+
+  test("a major or its pinned release runs the image pinned by digest, another release its tag", () => {
+    expect(postgresImage("18")).toMatch(/^postgres:18\.\d+@sha256:[0-9a-f]{64}$/);
+    expect(postgresImage("17.12")).toBe(POSTGRES_IMAGES["17"]);
+    expect(postgresImage("17.2")).toBe("postgres:17.2");
+    expect(postgresImage("12")).toBe("postgres:12");
   });
 });
 
@@ -195,6 +206,19 @@ describe("backups and seeds", () => {
     expect(Value.Check(PutSeedPolicySchema, { resourceSlug: "db", source: { kind: "prod-snapshot" } })).toBe(true);
     expect(Value.Check(PutSeedPolicySchema, { resourceSlug: "db", source: { kind: "s3", runId: ID } })).toBe(true);
     expect(Value.Check(PutSeedPolicySchema, { resourceSlug: "db", source: { kind: "s3" } })).toBe(false);
+  });
+
+  test("a transfer has a source on one side at least, and encrypts only an object", () => {
+    const object = { kind: "object", object: { destination: { kind: "local", path: "/srv" }, key: "a" } } as const;
+    const source = { kind: "source", subject: { target: { kind: "volume", volume: "data" } } } as unknown as Extract<
+      BackupTransfer["from"],
+      { kind: "source" }
+    >;
+    const key = "A".repeat(44);
+    expect(validateBackupTransfer({ from: source, to: object, encryptionKey: key })).toEqual([]);
+    expect(validateBackupTransfer({ from: object, to: source })).toEqual([]);
+    expect(validateBackupTransfer({ from: object, to: object })).toHaveLength(1);
+    expect(validateBackupTransfer({ from: source, to: source, encryptionKey: key })).toHaveLength(1);
   });
 });
 
