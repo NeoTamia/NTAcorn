@@ -154,7 +154,7 @@ fetch_ca() {
 api_image() { on_host docker inspect --format '{{.Config.Image}}' "$(container_of api)"; }
 secret_modes_ok() {
   modes=$(on_host sh -c 'stat -c "%a %u %n" /opt/acorn/secrets/*')
-  [ "$(printf '%s\n' "$modes" | wc -l)" -eq 6 ] && ! printf '%s\n' "$modes" | grep -v '^600 1000 '
+  [ "$(printf '%s\n' "$modes" | wc -l)" -eq 7 ] && ! printf '%s\n' "$modes" | grep -v '^600 1000 '
 }
 mode_is() { [ "$(on_host stat -c %a "$1")" = "$2" ]; }
 # The .env holds settings only: no secret value appears in it.
@@ -246,7 +246,7 @@ pass "install.sh --yes succeeds"
 check "the owner bootstrap link is printed" \
   output_has install "^ +$URL/auth/bootstrap#token=[0-9a-f]{64}\$"
 TOKEN=$(bootstrap_token_of install)
-check "the six secret files are 0600, owned by uid 1000" secret_modes_ok
+check "the seven secret files are 0600, owned by uid 1000" secret_modes_ok
 check "the secrets directory is 0700" mode_is /opt/acorn/secrets 700
 check "the .env is 0600" mode_is /opt/acorn/.env 600
 check "  and holds no secret" env_without_secrets
