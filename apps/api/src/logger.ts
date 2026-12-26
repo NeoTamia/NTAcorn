@@ -53,6 +53,10 @@ interface LogFields {
   slug?: string;
   /** Audit and authorization (M4): the action name, the capability. */
   action?: string;
+  /** Authentication (M4): ids only, never a token, code, address or password. */
+  userId?: string;
+  tokenId?: string;
+  invitationId?: string;
 }
 
 // Keep fields explicit: request bodies, headers, URLs, variable values and error messages can contain secrets.

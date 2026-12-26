@@ -46,7 +46,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
     git: createGitService(dependencies, find, { engine, previews }),
     previews,
     // M4: users, invitations, API tokens and sign-in (lot U), the authorization and the audit log (lot V).
-    auth: createAuthService(dependencies),
+    auth: createAuthService({ ...dependencies, audit }),
     audit,
     authz: createAuthzService(dependencies),
     /** Resolves once the background deletions and the GitHub reports are done (tests, shutdown). */

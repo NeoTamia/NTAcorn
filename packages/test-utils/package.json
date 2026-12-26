@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./github": "./src/github/index.ts"
+    "./github": "./src/github/index.ts",
+    "./oidc": "./src/oidc/index.ts"
   },
   "scripts": {
     "test:integration": "bun test --pass-with-no-tests tests/integration",

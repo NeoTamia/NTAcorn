@@ -271,3 +271,217 @@ describe("instance auth settings (M4-B)", () => {
     expect(row?.auth).toEqual({ registrationEnabled: true, requireTwoFactorForAdmins: true });
   });
 });
+
+describe("memberships (lot U)", () => {
+  test("upsert creates or changes the role; the last owner can be neither demoted nor removed", async () => {
+    const owner = await seedUser();
+    const other = await seedUser();
+    await repositories.memberships.upsert({ orgId: DEFAULT_ORGANIZATION_ID, userId: owner, role: "owner" });
+    await expect(
+      repositories.memberships.upsert({ orgId: DEFAULT_ORGANIZATION_ID, userId: owner, role: "admin" })
+    ).rejects.toMatchObject({ code: "CONFIG_CONFLICT" });
+    await expect(repositories.memberships.remove(DEFAULT_ORGANIZATION_ID, owner)).rejects.toMatchObject({
+      code: "CONFIG_CONFLICT",
+    });
+    await repositories.memberships.upsert({ orgId: DEFAULT_ORGANIZATION_ID, userId: other, role: "owner" });
+    expect(
+      (await repositories.memberships.upsert({ orgId: DEFAULT_ORGANIZATION_ID, userId: owner, role: "admin" })).role
+    ).toBe("admin");
+    expect(
+      (await repositories.memberships.listByOrg(DEFAULT_ORGANIZATION_ID)).map(member => member.role).toSorted()
+    ).toEqual(["admin", "owner"]);
+    expect(await repositories.users.hasOwner()).toBe(true);
+  });
+
+  test("removing a member drops its project roles in the organization", async () => {
+    const owner = await seedUser();
+    const member = await seedUser();
+    const { projectId } = await seedResource(database.db);
+    await repositories.memberships.upsert({ orgId: DEFAULT_ORGANIZATION_ID, userId: owner, role: "owner" });
+    await repositories.memberships.upsert({ orgId: DEFAULT_ORGANIZATION_ID, userId: member, role: "member" });
+    await repositories.projectRoles.replaceForUser(member, [{ projectId, role: "deployer" }]);
+    expect(await repositories.memberships.remove(DEFAULT_ORGANIZATION_ID, member)).toBe(true);
+    expect(await repositories.projectRoles.listByUser(member)).toEqual([]);
+    expect(await repositories.memberships.remove(DEFAULT_ORGANIZATION_ID, member)).toBe(false);
+  });
+});
+
+describe("project roles and users (lot U)", () => {
+  test("replaceForUser keeps ABAC conditions and refuses unknown projects or duplicates", async () => {
+    const userId = await seedUser();
+    const { projectId } = await seedResource(database.db);
+    const roles = await repositories.projectRoles.replaceForUser(userId, [
+      { projectId, role: "deployer", conditions: { environmentKinds: ["preview"] } },
+    ]);
+    expect(roles).toMatchObject([
+      { userId, projectId, role: "deployer", conditions: { environmentKinds: ["preview"] } },
+    ]);
+    await expect(
+      repositories.projectRoles.replaceForUser(userId, [{ projectId: Bun.randomUUIDv7(), role: "viewer" }])
+    ).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
+    await expect(
+      repositories.projectRoles.replaceForUser(userId, [
+        { projectId, role: "viewer" },
+        { projectId, role: "deployer" },
+      ])
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(await repositories.projectRoles.replaceForUser(userId, [])).toEqual([]);
+  });
+
+  test("users list members with their roles; grants and identity follow the auth tables", async () => {
+    const userId = await seedUser();
+    const outsider = await seedUser();
+    const { projectId } = await seedResource(database.db);
+    await repositories.memberships.upsert({ orgId: DEFAULT_ORGANIZATION_ID, userId, role: "member" });
+    await repositories.projectRoles.replaceForUser(userId, [{ projectId, role: "viewer" }]);
+    const [user] = await repositories.users.list(DEFAULT_ORGANIZATION_ID);
+    expect(user).toMatchObject({
+      id: userId,
+      role: "member",
+      twoFactorEnabled: false,
+      projectRoles: [{ projectId, role: "viewer" }],
+    });
+    expect(await repositories.users.get(DEFAULT_ORGANIZATION_ID, outsider)).toBeNull();
+    expect(await repositories.users.grantsOf(userId, DEFAULT_ORGANIZATION_ID)).toEqual({
+      roles: ["member"],
+      projectRoles: [{ projectId, role: "viewer" }],
+    });
+    expect(await repositories.users.grantsOf(outsider, DEFAULT_ORGANIZATION_ID)).toBeNull();
+    expect(await repositories.users.identity(outsider)).toMatchObject({
+      id: outsider,
+      hasPasskey: false,
+      twoFactorEnabled: false,
+    });
+    expect(await repositories.users.hasOwner()).toBe(false);
+  });
+});
+
+describe("invitations (lot U)", () => {
+  const invite = (email: string, ttlMs = 60_000) =>
+    repositories.invitations.create({
+      orgId: DEFAULT_ORGANIZATION_ID,
+      email,
+      role: "admin",
+      projectRoles: [],
+      ttlMs,
+    });
+
+  test("the token is returned once, stored as its hash, and lowercased addresses are one invitation", async () => {
+    const { token, invitation } = await invite("Ada@Example.com");
+    expect(invitation.email).toBe("ada@example.com");
+    const [row] = await database.db.execute<{ token_hash: string }>(sql`select token_hash from invitations`);
+    expect(row?.token_hash).toBe(hashToken(token));
+    const again = await invite("ada@example.com");
+    expect(await repositories.invitations.findByToken(token)).toBeNull();
+    expect((await repositories.invitations.listPending(DEFAULT_ORGANIZATION_ID)).map(item => item.id)).toEqual([
+      again.invitation.id,
+    ]);
+    expect(await repositories.invitations.pendingFor("ADA@example.com")).toBe(true);
+  });
+
+  test("accept is single-use, creates the membership and the project roles", async () => {
+    const { projectId } = await seedResource(database.db);
+    const userId = await seedUser();
+    const { token } = await repositories.invitations.create({
+      orgId: DEFAULT_ORGANIZATION_ID,
+      email: "grace@example.com",
+      role: "member",
+      projectRoles: [{ projectId, role: "deployer" }],
+      ttlMs: 60_000,
+    });
+    const accepted = await repositories.invitations.accept(token, userId);
+    expect(accepted?.acceptedAt).toBeInstanceOf(Date);
+    expect(await repositories.users.grantsOf(userId, DEFAULT_ORGANIZATION_ID)).toEqual({
+      roles: ["member"],
+      projectRoles: [{ projectId, role: "deployer" }],
+    });
+    expect(await repositories.invitations.accept(token, userId)).toBeNull();
+    expect(await repositories.invitations.pendingFor("grace@example.com")).toBe(false);
+  });
+
+  test("an expired invitation can be neither found nor accepted", async () => {
+    const userId = await seedUser();
+    const { token } = await invite("late@example.com", 1);
+    await Bun.sleep(20);
+    expect(await repositories.invitations.findByToken(token)).toBeNull();
+    expect(await repositories.invitations.accept(token, userId)).toBeNull();
+    expect(await repositories.invitations.pendingFor("late@example.com")).toBe(false);
+    // Listed until replaced or revoked, so that the UI can show it as expired.
+    expect(await repositories.invitations.listPending(DEFAULT_ORGANIZATION_ID)).toHaveLength(1);
+  });
+
+  test("an accepted invitation upgrades a self-registered member", async () => {
+    const userId = await seedUser();
+    await repositories.memberships.upsert({ orgId: DEFAULT_ORGANIZATION_ID, userId, role: "member" });
+    const { token } = await invite("member@example.com");
+    await repositories.invitations.accept(token, userId);
+    expect((await repositories.memberships.get(DEFAULT_ORGANIZATION_ID, userId))?.role).toBe("admin");
+  });
+
+  test("revoke removes a pending invitation of the organization only", async () => {
+    const { invitation, token } = await invite("gone@example.com");
+    expect(await repositories.invitations.revoke(Bun.randomUUIDv7(), invitation.id)).toBe(false);
+    expect(await repositories.invitations.revoke(DEFAULT_ORGANIZATION_ID, invitation.id)).toBe(true);
+    expect(await repositories.invitations.findByToken(token)).toBeNull();
+  });
+});
+
+describe("device logins (lot U)", () => {
+  const hashes = () => ({
+    deviceCodeHash: hashToken(crypto.randomUUID()),
+    userCodeHash: hashToken(crypto.randomUUID()),
+  });
+
+  test("pending, then the decision once, then unknown", async () => {
+    const userId = await seedUser();
+    const codes = hashes();
+    await repositories.deviceLogins.start({ ...codes, clientName: "laptop", ttlMs: 60_000 });
+    expect(await repositories.deviceLogins.poll(codes.deviceCodeHash)).toEqual({ status: "pending" });
+    expect(
+      await repositories.deviceLogins.decide(codes.userCodeHash, { status: "approved", userId, scopes: ["read"] })
+    ).toBe(true);
+    // Decided once.
+    expect(await repositories.deviceLogins.decide(codes.userCodeHash, { status: "denied" })).toBe(false);
+    expect(await repositories.deviceLogins.poll(codes.deviceCodeHash)).toEqual({
+      status: "approved",
+      userId,
+      name: "laptop",
+      scopes: ["read"],
+    });
+    expect(await repositories.deviceLogins.poll(codes.deviceCodeHash)).toEqual({ status: "unknown" });
+  });
+
+  test("an expired code cannot be decided and polls as expired", async () => {
+    const codes = hashes();
+    await repositories.deviceLogins.start({ ...codes, ttlMs: 1 });
+    await Bun.sleep(20);
+    expect(await repositories.deviceLogins.decide(codes.userCodeHash, { status: "denied" })).toBe(false);
+    expect(await repositories.deviceLogins.poll(codes.deviceCodeHash)).toEqual({ status: "expired" });
+    expect(await repositories.deviceLogins.poll(codes.deviceCodeHash)).toEqual({ status: "unknown" });
+  });
+});
+
+describe("project tags (lot V's ABAC condition)", () => {
+  test("projects have no tags by default and keep the ones given", async () => {
+    const { projectId } = await seedResource(database.db);
+    expect((await repositories.projects.findById(projectId))?.tags).toBeUndefined();
+    const updated = await repositories.projects.update(projectId, { tags: ["pci", "team-a"] });
+    expect(updated?.tags).toEqual(["pci", "team-a"]);
+    expect((await repositories.projects.update(projectId, { tags: [] }))?.tags).toBeUndefined();
+    await expect(repositories.projects.update(projectId, { tags: ["has space"] })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+    });
+  });
+});
+
+describe("API tokens by id (lot V)", () => {
+  test("get and revokeById work whoever owns the token", async () => {
+    const userId = await seedUser();
+    const { token, secret } = await repositories.apiTokens.create({ userId, name: "laptop", scopes: ["*"] });
+    expect(await repositories.apiTokens.get(token.id)).toEqual(token);
+    expect(await repositories.apiTokens.revokeById(token.id)).toBe(true);
+    expect(await repositories.apiTokens.verify(secret)).toBeNull();
+    expect(await repositories.apiTokens.get(token.id)).toBeNull();
+    expect(await repositories.apiTokens.revokeById(token.id)).toBe(false);
+  });
+});

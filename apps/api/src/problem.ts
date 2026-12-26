@@ -2,7 +2,7 @@ import { ERROR_DETAILS, type ErrorCode } from "@neotamia/ntacorn-contracts";
 import { problem } from "elysia";
 
 /** Every HTTP status of ERROR_DETAILS. */
-export const ERROR_STATUSES = [401, 403, 404, 409, 410, 412, 422, 500, 501, 502, 503] as const;
+export const ERROR_STATUSES = [401, 403, 404, 409, 410, 412, 422, 429, 500, 501, 502, 503] as const;
 export type ErrorStatus = (typeof ERROR_STATUSES)[number];
 
 export interface RequestContext {
