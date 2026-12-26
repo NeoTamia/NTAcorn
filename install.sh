@@ -484,7 +484,7 @@ resolve_sign_in() {
 sign_in_summary() {
   enabled=""
   for provider in $SIGN_IN_PROVIDERS; do
-    [ -z "$(value_of "ACORN_AUTH_${provider}_CLIENT_ID")" ] || enabled="$enabled $(printf '%s' "$provider" | tr 'A-Z' 'a-z')"
+    [ -z "$(value_of "ACORN_AUTH_${provider}_CLIENT_ID")" ] || enabled="$enabled $(printf '%s' "$provider" | tr '[:upper:]' '[:lower:]')"
   done
   printf '%s' "${enabled# }"
 }
