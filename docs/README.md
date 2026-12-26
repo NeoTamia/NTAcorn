@@ -884,6 +884,9 @@ list`, `approve`) and the web badge know the new state. A preview whose first de
 135. **`docker exec` is duplicated** in `apps/agent/src/terminal/docker.ts` and `apps/api/src/terminal/docker.ts`: the Engine client of `runtime/docker` is internal to that package.
 136. **Terminal sessions are in memory** with a per-process signing key (several API replicas would need session affinity); idleness counts input only (keystrokes, resizes), so an untouched `top` still closes after 15 min.
 137. **GitHub manifest from the UI**: the web rewrites `redirect_url` to `/git/callback`, which forwards `code` and `state` to the API; the CSP `form-action` allows `https://github.com` (a GitHub Enterprise origin must be added).
+     **Resolved (NTA-98)**: `form-action` allows the origin of `ACORN_GITHUB_WEB_URL` instead, through
+     the web's server runtime config `githubWebUrl` (`NUXT_GITHUB_WEB_URL` in a built image), else
+     `https://github.com` (see 200).
 138. **Lot X keeps its own `useAction` and `OpsConfirmDialog`** next to W's `useMutation` and `AppConfirm`: a duplication to remove.
      **Resolved (NTA-97)**: the operations pages, the palette and the terminal use `useMutation` (its
      `keepSessionOn401` option keeps the GitHub App callback's refused state from signing out) and
@@ -1243,3 +1246,10 @@ runId, errorCode }` for lot AC. Repository additions: `backupPolicies.preDeploy`
      its problem in the dialog. The action is now a plain button and the caller closes the dialog
      once the request succeeds, as every caller already did. `useAction` also sent a 401 to
      `/login`, which no longer exists; `useMutation` follows `followUnauthenticated`.
+200. **The GitHub origin of the CSP is read when the web starts**: `nuxt.config.ts` takes
+     `ACORN_GITHUB_WEB_URL` when the server starts (`nuxt dev`) or builds; a built image only reads
+     `NUXT_*` variables, so `compose.production.yaml` gives the web `NUXT_GITHUB_WEB_URL` from
+     `ACORN_GITHUB_WEB_URL`. A value that is not an http(s) URL falls back to github.com rather than
+     break every page (the API refuses to start with it). `compose.production.yaml` still passes
+     neither GitHub URL to the API, and the M4 acceptance keeps its `bypassCSP` step: its overlay gives
+     the API the fake GitHub but not the web.
