@@ -326,6 +326,8 @@
     "tar": "8.1.12",
   },
   "catalog": {
+    "@better-auth/passkey": "1.7.32",
+    "@casl/ability": "7.1.4",
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
     "@elysia/cors": "2.0.0-rc.1",
@@ -340,6 +342,9 @@
     "@typescript/native": "npm:typescript@7.1.2",
     "@vue/content-mapper": "4.0.0-alpha.17",
     "@vue/test-utils": "2.6.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "better-auth": "1.7.32",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "drizzle-kit": "1.0.0-rc.6",
