@@ -199,7 +199,8 @@ Left open, to turn into tickets:
    resource variable.
 8. **Platform URLs leave out the edge port**: the GitHub deployment statuses name
    `https://api-production-shop.apps.acorn.m4.localhost/` while this edge listens on 18681. Only an
-   edge on another port than 443 is concerned.
+   edge on another port than 443 is concerned. **Resolved (NTA-101)**: the API reads
+   `ACORN_EDGE_HTTPS_PORT`, which `compose.production.yaml` passes on, and keeps a port other than 443.
 9. **The terminal is reachable from the command palette only**, not from the resource page.
 
 Notes on the test world, not defects: the run reports the CI of a pushed commit as pending before

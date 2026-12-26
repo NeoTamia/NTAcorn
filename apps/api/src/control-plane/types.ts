@@ -39,6 +39,11 @@ export interface ControlPlaneDependencies {
   certificateAuthority?: CertificateAuthority | undefined;
   /** ACORN_PUBLIC_URL, written in the join command. */
   publicUrl?: string | undefined;
+  /**
+   * ACORN_EDGE_HTTPS_PORT (NTA-101): the public HTTPS port of the edges, kept in the URLs of the
+   * resources sent out (GitHub, notifications, previews) when it is not 443. Default 443.
+   */
+  edgeHttpsPort?: number | undefined;
   /** A remote server joined: the heartbeat checks it at once. Not awaited. */
   onServerJoined?: ((server: Server) => void) | undefined;
   /** Absent without REDIS_URL: deployments are refused with RUNTIME_UNAVAILABLE. */

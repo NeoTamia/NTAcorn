@@ -39,6 +39,8 @@ export interface NotificationSubscriberOptions {
   dispatcher: NotificationDispatcher;
   log: Logger;
   now?: (() => Date) | undefined;
+  /** ACORN_EDGE_HTTPS_PORT: kept in the URLs of the messages when it is not 443 (NTA-101). */
+  edgeHttpsPort?: number | undefined;
 }
 
 export interface NotificationSubscriber {
@@ -121,7 +123,9 @@ export function createNotificationSubscriber(options: NotificationSubscriberOpti
         status: DEPLOYMENT_STATUS[event],
         ...(payload.errorCode ? { errorCode: payload.errorCode } : {}),
       },
-      ...(event === "deployment.succeeded" ? { url: await primaryUrl(repositories, payload.resourceId) } : {}),
+      ...(event === "deployment.succeeded"
+        ? { url: await primaryUrl(repositories, payload.resourceId, options.edgeHttpsPort) }
+        : {}),
     };
     await notify(subject, { orgId: found.orgId, projectId: payload.projectId });
     if (event === "deployment.succeeded" && found.raw?.kind === "preview")
@@ -146,7 +150,7 @@ export function createNotificationSubscriber(options: NotificationSubscriberOpti
   /** The URL of a preview: the primary host of its first exposed resource. */
   async function previewUrl(environmentId: string): Promise<string | undefined> {
     for (const resource of await repositories.resources.listByEnvironment(environmentId)) {
-      const url = await primaryUrl(repositories, resource.id);
+      const url = await primaryUrl(repositories, resource.id, options.edgeHttpsPort);
       if (url) return url;
     }
     return undefined;

@@ -163,6 +163,7 @@ const controlPlane = createControlPlane({
   agents: platform.agents,
   certificateAuthority: platform.certificateAuthority,
   publicUrl: env.publicUrl,
+  edgeHttpsPort: env.edgeHttpsPort,
   onServerJoined: server => supervisor.joined(server),
   queue,
   cancellations,

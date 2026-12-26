@@ -174,7 +174,7 @@ secrets and the install directory. Nothing can be recovered afterwards.
 | `ACORN_SECRETS_DIR`        | `<install dir>/secrets`            | Secret files                                              |
 | `ACORN_EDGE_BIND_ADDRESS`  | `0.0.0.0`                          | Address the edge listens on                               |
 | `ACORN_EDGE_HTTP_PORT`     | `80`                               | HTTP port of the edge                                     |
-| `ACORN_EDGE_HTTPS_PORT`    | `443`                              | HTTPS port of the edge                                    |
+| `ACORN_EDGE_HTTPS_PORT`    | `443`                              | HTTPS port of the edge, kept in the URLs sent to GitHub   |
 | `ACORN_LOCAL_AGENT`        | `true`                             | `false`: this host runs no app, only remote servers do    |
 | `ACORN_DEPLOY_CONCURRENCY` | `2`                                | Deployments run at the same time                          |
 

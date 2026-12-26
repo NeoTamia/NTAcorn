@@ -111,6 +111,8 @@ services:
       ACORN_AGENT_REATTACH_TIMEOUT: ${ACORN_AGENT_REATTACH_TIMEOUT:-120000}
       # Notifications (M5-H): an identical one at most once per channel in this window (ms).
       NOTIFICATION_DEDUP_WINDOW_MS: ${NOTIFICATION_DEDUP_WINDOW_MS:-600000}
+      # The edge's public HTTPS port, kept in the URLs sent to GitHub and in notifications (NTA-101).
+      ACORN_EDGE_HTTPS_PORT: ${ACORN_EDGE_HTTPS_PORT:-443}
       # Certificate probes of the local edge (M2-G), over the acorn-platform network.
       ACORN_EDGE_PROBE_ADDRESS: acorn-caddy:443
       # The Docker CLI (compose, buildx) keeps its configuration under the writable state volume.
