@@ -420,6 +420,8 @@ export function opsControlPlane(apiOrigin: string) {
         appOrFail();
         return { items: installations };
       },
+      // Lot J7: no installation is allowed per project in these fakes.
+      projectInstallations: async () => ({ items: [] }),
       async createAppManifest(input: { organization?: string; name?: string }) {
         const stateId = crypto.randomUUID();
         state.states.add(stateId);

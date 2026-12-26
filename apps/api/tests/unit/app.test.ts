@@ -264,9 +264,12 @@ describe("API v1", () => {
       "/api/v1/projects/{projectId}/preview-policy/seed",
       "/api/v1/domains/{domainId}/certificate",
       "/api/v1/certificates/expiry-check",
+      // Lot J7 (M13): the installations a project may link repositories from.
+      "/api/v1/projects/{projectId}/git/installations",
+      "/api/v1/projects/{projectId}/git/installations/{installationId}",
     ])
       expect(paths).toContain(path);
-    expect(paths).toHaveLength(83);
+    expect(paths).toHaveLength(85);
   });
 
   test("the M4 public routes need no token; without BETTER_AUTH_SECRET sign-in is UNSUPPORTED", async () => {

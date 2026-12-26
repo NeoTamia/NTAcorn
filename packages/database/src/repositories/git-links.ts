@@ -8,6 +8,7 @@ import {
   type GitInstallation,
   type GitProviderKind,
   type GitRepository,
+  type ProjectGitInstallation,
   type RepositoryLink,
   type TriggerKind,
 } from "@neotamia/ntacorn-contracts";
@@ -15,13 +16,14 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { Type } from "typebox";
 import type { Database } from "../client";
 import { fromJsonb, toJsonb } from "../json";
-import { deployTriggers, gitApps, gitInstallations, repositoryLinks } from "../schema";
+import { deployTriggers, gitApps, gitInstallations, projectGitInstallations, repositoryLinks } from "../schema";
 import type { SecretCipher } from "./cipher";
 import {
   gitSecretContext,
   type DeployTriggerRepository,
   type GitAppRepository,
   type GitInstallationRepository,
+  type ProjectInstallationRepository,
   type RepositoryLinkRepository,
 } from "./git";
 import { compact, guarded, opt } from "./support";
@@ -260,6 +262,77 @@ export function createGitInstallationRepository(db: Database): GitInstallationRe
         .where(eq(gitInstallations.installationId, installationId))
         .returning({ id: gitInstallations.id });
       return rows.length > 0;
+    },
+  };
+}
+
+interface ProjectInstallationRow {
+  projectId: string;
+  installationId: number;
+  accountLogin: string;
+  accountType: string;
+  suspendedAt: Date | null;
+  createdAt: Date;
+}
+
+/** Lot J7 (M13): the installations a project may link repositories from, with their account. */
+export function createProjectInstallationRepository(db: Database): ProjectInstallationRepository {
+  const select = () =>
+    db
+      .select({
+        projectId: projectGitInstallations.projectId,
+        installationId: projectGitInstallations.installationId,
+        accountLogin: gitInstallations.accountLogin,
+        accountType: gitInstallations.accountType,
+        suspendedAt: gitInstallations.suspendedAt,
+        createdAt: projectGitInstallations.createdAt,
+      })
+      .from(projectGitInstallations)
+      .innerJoin(gitInstallations, eq(gitInstallations.installationId, projectGitInstallations.installationId));
+  const view = (row: ProjectInstallationRow): ProjectGitInstallation =>
+    compact({
+      projectId: row.projectId,
+      installationId: row.installationId,
+      accountLogin: row.accountLogin,
+      accountType: row.accountType as GitAccountType,
+      suspendedAt: opt(row.suspendedAt),
+      createdAt: row.createdAt,
+    });
+  const one = (projectId: string, installationId: number) =>
+    and(eq(projectGitInstallations.projectId, projectId), eq(projectGitInstallations.installationId, installationId));
+  return {
+    async list(projectId) {
+      const rows = await select()
+        .where(eq(projectGitInstallations.projectId, projectId))
+        .orderBy(asc(gitInstallations.accountLogin), asc(projectGitInstallations.installationId));
+      return rows.map(view);
+    },
+    async allow(projectId, installationId) {
+      await guarded(
+        {
+          project_git_installations_project_id_projects_id_fkey: ["NOT_FOUND", `Project ${projectId} not found`],
+          project_git_installations_installation_fkey: ["NOT_FOUND", `Installation ${installationId} not found`],
+        },
+        () => db.insert(projectGitInstallations).values({ projectId, installationId }).onConflictDoNothing().execute()
+      );
+      const [row] = await select().where(one(projectId, installationId)).limit(1);
+      if (!row) throw new AcornError("INTERNAL_ERROR", "The allowed installation was not found");
+      return view(row);
+    },
+    async deny(projectId, installationId) {
+      const rows = await db
+        .delete(projectGitInstallations)
+        .where(one(projectId, installationId))
+        .returning({ projectId: projectGitInstallations.projectId });
+      return rows.length > 0;
+    },
+    async isAllowed(projectId, installationId) {
+      const [row] = await db
+        .select({ projectId: projectGitInstallations.projectId })
+        .from(projectGitInstallations)
+        .where(one(projectId, installationId))
+        .limit(1);
+      return row !== undefined;
     },
   };
 }

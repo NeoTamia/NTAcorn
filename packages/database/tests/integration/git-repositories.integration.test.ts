@@ -176,6 +176,32 @@ describe("repositoryLinks (I30, M3-K)", () => {
   });
 });
 
+describe("projectInstallations (lot J7, M13)", () => {
+  test("allow is idempotent and per project; deny removes the entry only; uninstalling cascades", async () => {
+    await seedApp();
+    const own = await seedResource(database.db);
+    const other = await seedResource(database.db);
+    expect(await repositories.projectInstallations.list(own.projectId)).toEqual([]);
+    expect(await repositories.projectInstallations.isAllowed(own.projectId, 77)).toBe(false);
+    const allowed = await repositories.projectInstallations.allow(own.projectId, 77);
+    expect(allowed).toMatchObject({ projectId: own.projectId, installationId: 77, accountLogin: "neotamia" });
+    expect(await repositories.projectInstallations.allow(own.projectId, 77)).toEqual(allowed);
+    expect(await repositories.projectInstallations.list(own.projectId)).toEqual([allowed]);
+    expect(await repositories.projectInstallations.isAllowed(own.projectId, 77)).toBe(true);
+    expect(await repositories.projectInstallations.isAllowed(other.projectId, 77)).toBe(false);
+    expect((await caught(repositories.projectInstallations.allow(own.projectId, 1))).code).toBe("NOT_FOUND");
+    expect((await caught(repositories.projectInstallations.allow(Bun.randomUUIDv7(), 77))).code).toBe("NOT_FOUND");
+    // A link made while it was allowed stays once it is denied.
+    await repositories.repositoryLinks.put(own.resourceId, LINK);
+    expect(await repositories.projectInstallations.deny(own.projectId, 77)).toBe(true);
+    expect(await repositories.projectInstallations.deny(own.projectId, 77)).toBe(false);
+    expect(await repositories.repositoryLinks.findByResource(own.resourceId)).not.toBeNull();
+    await repositories.projectInstallations.allow(other.projectId, 77);
+    expect(await repositories.gitInstallations.remove(77)).toBe(true);
+    expect(await repositories.projectInstallations.list(other.projectId)).toEqual([]);
+  });
+});
+
 describe("deployTriggers (NTA-21)", () => {
   test("create, list, update and remove; unique by resource, kind and pattern", async () => {
     const { resourceId, environmentId } = await seedResource(database.db);

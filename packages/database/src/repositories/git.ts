@@ -12,6 +12,7 @@ import {
   type PendingTrigger,
   type PendingTriggerWait,
   type PreviewPolicy,
+  type ProjectGitInstallation,
   type PutPreviewPolicy,
   type RepositoryLink,
   type TriggerKind,
@@ -31,6 +32,7 @@ import {
   createDeployTriggerRepository,
   createGitAppRepository,
   createGitInstallationRepository,
+  createProjectInstallationRepository,
   createRepositoryLinkRepository,
 } from "./git-links";
 
@@ -101,6 +103,17 @@ export interface GitInstallationRepository {
   setSuspended(installationId: number, suspendedAt: Date | null): Promise<GitInstallation | null>;
   /** `installation.deleted`: the repository links through it cascade. */
   remove(installationId: number): Promise<boolean>;
+}
+
+/** Lot J7 (M13): the installations a project may link repositories from. */
+export interface ProjectInstallationRepository {
+  /** By account login. */
+  list(projectId: string): Promise<ProjectGitInstallation[]>;
+  /** Idempotent. NOT_FOUND for an installation or a project the instance does not know. */
+  allow(projectId: string, installationId: number): Promise<ProjectGitInstallation>;
+  /** False when it was not allowed. Links already made through it stay. */
+  deny(projectId: string, installationId: number): Promise<boolean>;
+  isAllowed(projectId: string, installationId: number): Promise<boolean>;
 }
 
 export interface PutRepositoryLinkInput {
@@ -239,6 +252,7 @@ export interface GitRepositories {
   gitApps: GitAppRepository;
   gitInstallations: GitInstallationRepository;
   repositoryLinks: RepositoryLinkRepository;
+  projectInstallations: ProjectInstallationRepository;
   deployTriggers: DeployTriggerRepository;
   previewPolicies: PreviewPolicyRepository;
   pendingTriggers: PendingTriggerRepository;
@@ -251,6 +265,7 @@ export function createGitRepositories(db: Database, cipher: SecretCipher | undef
     gitApps: createGitAppRepository(db, cipher),
     gitInstallations: createGitInstallationRepository(db),
     repositoryLinks: createRepositoryLinkRepository(db),
+    projectInstallations: createProjectInstallationRepository(db),
     deployTriggers: createDeployTriggerRepository(db),
     previewPolicies: createPreviewPolicyRepository(db, cipher),
     pendingTriggers: createPendingTriggerRepository(db),

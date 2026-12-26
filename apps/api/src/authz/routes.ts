@@ -120,6 +120,19 @@ const RULES: Record<string, RouteRule> = {
   "DELETE /git/github/app": audited("manageGit", "GitApp", "git.app_removed"),
   "GET /git/installations": can("read", "GitApp"),
   "GET /git/installations/:installationId/repositories": can("read", "GitApp"),
+  // Lot J7 (M13, NTA-120): the project's members see which installations it may link repositories
+  // from; owners and admins (manageGit on the App) keep that list.
+  "GET /projects/:projectId/git/installations": can("read", "RepositoryLink"),
+  "PUT /projects/:projectId/git/installations/:installationId": audited(
+    "manageGit",
+    "GitApp",
+    "git.installation_allowed"
+  ),
+  "DELETE /projects/:projectId/git/installations/:installationId": audited(
+    "manageGit",
+    "GitApp",
+    "git.installation_denied"
+  ),
   "GET /resources/:resourceId/repository": can("read", "RepositoryLink"),
   "PUT /resources/:resourceId/repository": audited("manageGit", "RepositoryLink", "git.repository_linked"),
   "DELETE /resources/:resourceId/repository": audited("manageGit", "RepositoryLink", "git.repository_unlinked"),

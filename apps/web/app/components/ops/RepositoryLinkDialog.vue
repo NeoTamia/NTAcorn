@@ -2,19 +2,36 @@
   import type { GitInstallation, PutRepositoryLink, RepositoryLink } from "@neotamia/ntacorn-contracts";
 
   // Links a resource to a repository the GitHub App can reach (PUT /resources/:id/repository). The
-  // repositories come from the installations' cache, refreshed by GitHub's webhooks.
+  // repositories come from the installations' cache, refreshed by GitHub's webhooks. Below owners and
+  // admins, only the installations the resource's project allows are offered (lot J7, M13), with the
+  // repository the resource already has; the API refuses the others anyway.
   const props = defineProps<{
     resourceId: string;
     resourceName: string;
     installations: readonly GitInstallation[];
     current?: RepositoryLink | undefined;
+    /** The resource's project: without it, every installation is offered. */
+    projectId?: string | undefined;
   }>();
   const open = defineModel<boolean>("open", { default: false });
   const emit = defineEmits<{ linked: [link: RepositoryLink] }>();
 
+  const unrestricted = useCan("manageGit", "GitApp");
+  const allowed = useApiData(
+    () => `project:${props.projectId ?? "none"}:git-installations`,
+    async api =>
+      props.projectId
+        ? api.api.v1.projects({ projectId: props.projectId }).git.installations.get()
+        : { data: { items: [] }, error: null }
+  );
+  const offered = (installation: GitInstallation) =>
+    unrestricted.value ||
+    !props.projectId ||
+    installation.installationId === props.current?.installationId ||
+    (allowed.data.value?.items ?? []).some(item => item.installationId === installation.installationId);
   const choices = computed(() =>
     props.installations
-      .filter(installation => !installation.suspendedAt)
+      .filter(installation => !installation.suspendedAt && offered(installation))
       .flatMap(installation =>
         installation.repositories.map(repository => ({
           value: `${installation.installationId}:${repository.fullName}`,
@@ -63,7 +80,14 @@
     :title="`Link ${resourceName} to a repository`"
     description="Pushes to the repository can then deploy the resource through its triggers."
   >
-    <p v-if="choices.length === 0" class="text-[0.8125rem] text-slate-600">
+    <p
+      v-if="choices.length === 0 && props.installations.length > 0 && !unrestricted"
+      class="text-[0.8125rem] text-slate-600"
+    >
+      No installation of the GitHub App is allowed for this project: an owner or an admin allows one under Repository
+      access, on the project's page.
+    </p>
+    <p v-else-if="choices.length === 0" class="text-[0.8125rem] text-slate-600">
       The GitHub App reaches no repository yet: install it on an account and grant it repositories first.
     </p>
     <form v-else :id="`link-${resourceId}`" class="space-y-4" @submit.prevent="submit">

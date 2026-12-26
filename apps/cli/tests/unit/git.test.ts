@@ -290,6 +290,42 @@ describe("acorn resource link", () => {
     }));
 });
 
+describe("acorn project installations (lot J7, M13)", () => {
+  test("allows, lists and denies the installations a project may link repositories from", () =>
+    session(async ({ state, git, acorn }) => {
+      addGitApp(git);
+      expect((await acorn("project", "installations", "list")).out).toContain("No installation allowed for");
+
+      const allowed = await acorn("project", "installations", "allow", "neotamia");
+      expect(allowed.code).toBe(0);
+      expect(allowed.out).toMatch(/may now link repositories of neotamia \(101\)\.\n$/);
+      expect(git.allowed).toEqual([expect.objectContaining({ projectId: project(state), installationId: 101 })]);
+      expect((await acorn("project", "installations", "allow", "102")).code).toBe(0);
+
+      const listed = await acorn("project", "installations", "list");
+      expect(listed.out).toMatch(/^ACCOUNT\s+TYPE\s+INSTALLATION\s+STATE\s+ALLOWED\n/);
+      expect(listed.out).toMatch(/neotamia\s+Organization\s+101\s+active\s/);
+      const json = JSON.parse((await acorn("project", "installations", "list", "--json")).out);
+      expect(json.map((item: { installationId: number }) => item.installationId)).toEqual([101, 102]);
+
+      const denied = await acorn("project", "installations", "deny", "101");
+      expect(denied.out).toContain("the resources already linked keep their repository");
+      expect(git.allowed.map(item => item.installationId)).toEqual([102]);
+      const again = await acorn("project", "installations", "deny", "101");
+      expect(again.code).toBe(1);
+      expect(again.err).toContain("(NOT_FOUND)");
+      const unknown = await acorn("project", "installations", "allow", "nobody");
+      expect(unknown.err).toContain('No installation "nobody". Known: neotamia (101), octo (102).');
+      expect((await acorn("project", "installations", "allow")).err).toContain("Missing <installation>");
+    }));
+
+  test("a refused link says who may allow the installation", () => {
+    const { message, exitCode } = describeError(problem(403, "GIT_INSTALLATION_NOT_ALLOWED"));
+    expect(exitCode).toBe(1);
+    expect(message).toContain("acorn project installations allow");
+  });
+});
+
 describe("acorn trigger", () => {
   test("adds, lists and removes branch and tag triggers", () =>
     session(async ({ state, git, acorn }) => {

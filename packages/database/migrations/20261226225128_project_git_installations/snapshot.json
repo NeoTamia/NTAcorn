@@ -1,0 +1,232 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "ecdd3809-6b36-4f43-9699-32f414531749",
+  "prevIds": [
+    "cd360942-0e11-4690-b51c-2d9d2505e07c"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "project_git_installations"
+      ],
+      "writes": [
+        "s|tbl|public.project_git_installations",
+        "n|tbl|public.project_git_installations",
+        "e|tbl|public.project_git_installations",
+        "n|rel|public.project_git_installations",
+        "n|type|public.project_git_installations",
+        "n|rel|public.project_git_installations_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "project_git_installations",
+        "project_git_installations_installation_idx"
+      ],
+      "writes": [
+        "s|idx|public.project_git_installations_installation_idx",
+        "n|idx|public.project_git_installations_installation_idx",
+        "e|idx|public.project_git_installations_installation_idx",
+        "n|rel|public.project_git_installations_installation_idx"
+      ],
+      "reads": [
+        "n|tbl|public.project_git_installations",
+        "n|sch|public",
+        "n|col|public.project_git_installations.installation_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "project_git_installations"
+      ],
+      "writes": [
+        "s|fk|public.project_git_installations.project_git_installations_project_id_projects_id_fkey",
+        "n|fk|public.project_git_installations.project_git_installations_project_id_projects_id_fkey",
+        "e|fk|public.project_git_installations.project_git_installations_project_id_projects_id_fkey",
+        "n|con|public.project_git_installations.project_git_installations_project_id_projects_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.project_git_installations",
+        "n|sch|public",
+        "n|tbl|public.projects",
+        "n|sch|public",
+        "n|col|public.project_git_installations.project_id",
+        "n|col|public.projects.id",
+        "e|uniqueness|public.projects.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "project_git_installations"
+      ],
+      "writes": [
+        "s|fk|public.project_git_installations.project_git_installations_installation_fkey",
+        "n|fk|public.project_git_installations.project_git_installations_installation_fkey",
+        "e|fk|public.project_git_installations.project_git_installations_installation_fkey",
+        "n|con|public.project_git_installations.project_git_installations_installation_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.project_git_installations",
+        "n|sch|public",
+        "n|tbl|public.git_installations",
+        "n|sch|public",
+        "n|col|public.project_git_installations.installation_id",
+        "n|col|public.git_installations.installation_id",
+        "e|uniqueness|public.git_installations.installation_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "project_git_installations",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "project_git_installations",
+        "name": "project_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "project_git_installations",
+        "name": "installation_id",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "project_git_installations",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "project_git_installations",
+        "name": "project_git_installations_installation_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "installation_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "project_git_installations",
+        "name": "project_git_installations_project_id_projects_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "project_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "projects",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "project_git_installations",
+        "name": "project_git_installations_installation_fkey",
+        "nameExplicit": true,
+        "columns": [
+          "installation_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "git_installations",
+        "columnsTo": [
+          "installation_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "project_git_installations",
+        "name": "project_git_installations_pkey",
+        "columns": [
+          "project_id",
+          "installation_id"
+        ],
+        "nameExplicit": true,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

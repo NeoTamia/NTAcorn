@@ -1,5 +1,5 @@
 import { unwrap } from "@neotamia/ntacorn-api-client";
-import { LOCAL_SERVER_SLUG } from "@neotamia/ntacorn-contracts";
+import { LOCAL_SERVER_SLUG, type GitInstallation } from "@neotamia/ntacorn-contracts";
 import { stringOption } from "../args";
 import type { Command, Context } from "../context";
 import { CliError, usageError } from "../errors";
@@ -80,6 +80,95 @@ export const projectUpdate: Command = {
       const note = scope === undefined ? "" : ` Network scope ${scope}: redeploy the resources to migrate them.`;
       return `Updated project ${updated.slug}.${note}\n`;
     });
+  },
+};
+
+// Lot J7 (security review M13, NTA-120): the installations of the GitHub App whose repositories the
+// project's admins may link. Owners and admins link any repository, and keep this list.
+
+/** The installation named by its GitHub id or its account, among those the App has. */
+async function installationArgument(context: Context): Promise<{ id: number; label: string }> {
+  const [wanted, ...extra] = context.args.positionals;
+  if (!wanted) throw usageError("Missing <installation>: its id or its account, as `acorn git app show` lists them.");
+  if (extra.length > 0) throw usageError(`Unexpected argument: ${extra[0]}`);
+  const client = await context.client();
+  const { items } = await unwrap(client.api.v1.git.installations.get());
+  const found = items.find(
+    (item: GitInstallation) =>
+      String(item.installationId) === wanted || item.accountLogin.toLowerCase() === wanted.toLowerCase()
+  );
+  if (found) return { id: found.installationId, label: `${found.accountLogin} (${found.installationId})` };
+  // An installation the App lost can still be denied by its id.
+  if (/^[1-9]\d{0,15}$/.test(wanted)) return { id: Number(wanted), label: wanted };
+  const known = items.map(item => `${item.accountLogin} (${item.installationId})`).join(", ");
+  throw new CliError(`No installation "${wanted}". ${known ? `Known: ${known}.` : "Install the App on GitHub first."}`);
+}
+
+export const projectInstallationsList: Command = {
+  name: "project installations list",
+  usage: "acorn project installations list [--project <project>]",
+  summary: "List the GitHub App installations the project may link repositories from",
+  async run(context) {
+    if (context.args.positionals.length > 0) throw usageError(`Unexpected argument: ${context.args.positionals[0]}`);
+    const project = await resolveProject(context);
+    const client = await context.client();
+    const { items } = await unwrap(client.api.v1.projects({ projectId: project.id }).git.installations.get());
+    emit(context, items, () =>
+      renderTable(
+        ["ACCOUNT", "TYPE", "INSTALLATION", "STATE", "ALLOWED"],
+        items.map(item => [
+          item.accountLogin,
+          item.accountType,
+          String(item.installationId),
+          item.suspendedAt ? "suspended" : "active",
+          formatDate(item.createdAt),
+        ]),
+        `No installation allowed for ${project.slug}: only owners and admins link its repositories. ` +
+          "Allow one with `acorn project installations allow <installation>`."
+      )
+    );
+  },
+};
+
+export const projectInstallationsAllow: Command = {
+  name: "project installations allow",
+  usage: "acorn project installations allow <installation id|account> [--project <project>]",
+  summary: "Let the project's admins link repositories of an installation (owners and admins only)",
+  async run(context) {
+    const installation = await installationArgument(context);
+    const project = await resolveProject(context);
+    const client = await context.client();
+    const allowed = await unwrap(
+      client.api.v1
+        .projects({ projectId: project.id })
+        .git.installations({ installationId: String(installation.id) })
+        .put()
+    );
+    emit(context, allowed, () => `The admins of ${project.slug} may now link repositories of ${installation.label}.\n`);
+  },
+};
+
+export const projectInstallationsDeny: Command = {
+  name: "project installations deny",
+  usage: "acorn project installations deny <installation id|account> [--project <project>]",
+  summary: "Stop new links to repositories of an installation; existing links stay (owners and admins only)",
+  async run(context) {
+    const installation = await installationArgument(context);
+    const project = await resolveProject(context);
+    const client = await context.client();
+    const accepted = await unwrap(
+      client.api.v1
+        .projects({ projectId: project.id })
+        .git.installations({ installationId: String(installation.id) })
+        .delete()
+    );
+    emit(
+      context,
+      accepted,
+      () =>
+        `The admins of ${project.slug} may no longer link repositories of ${installation.label}; ` +
+        "the resources already linked keep their repository.\n"
+    );
   },
 };
 

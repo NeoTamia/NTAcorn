@@ -10,6 +10,7 @@ import {
   type GitInstallation,
   type Preview,
   type PreviewPolicy,
+  type ProjectGitInstallation,
   type PutPreviewPolicy,
   type PutRepositoryLink,
   type RepositoryLink,
@@ -32,6 +33,8 @@ export interface GitState {
   app?: GitApp;
   installations: GitInstallation[];
   links: RepositoryLink[];
+  /** Lot J7: the installations each project may link repositories from. */
+  allowed: ProjectGitInstallation[];
   triggers: DeployTrigger[];
   /** The password is stored beside the policy, as the API keeps it encrypted beside its row. */
   policies: Map<string, { policy: PreviewPolicy; password?: string }>;
@@ -42,6 +45,7 @@ export interface GitState {
 export const createGitState = (): GitState => ({
   installations: [],
   links: [],
+  allowed: [],
   triggers: [],
   policies: new Map(),
   previews: [],
@@ -181,6 +185,35 @@ export function createFakeGitService(state: FakeState, git: GitState): Partial<G
       const link = git.links.find(item => item.resourceId === resourceId);
       if (!link) throw notFound("The resource has no linked repository");
       return link;
+    },
+    async projectInstallations(projectId: string) {
+      project(projectId);
+      return { items: git.allowed.filter(item => item.projectId === projectId) };
+    },
+    async allowInstallation(projectId: string, installationId: number) {
+      project(projectId);
+      requireApp();
+      const installation = git.installations.find(item => item.installationId === installationId);
+      if (!installation) throw notFound(`Installation ${installationId} not found`);
+      const existing = git.allowed.find(item => item.projectId === projectId && item.installationId === installationId);
+      if (existing) return existing;
+      const allowed: ProjectGitInstallation = {
+        projectId,
+        installationId,
+        accountLogin: installation.accountLogin,
+        accountType: installation.accountType,
+        createdAt: NOW,
+      };
+      git.allowed.push(allowed);
+      return allowed;
+    },
+    async denyInstallation(projectId: string, installationId: number) {
+      project(projectId);
+      const before = git.allowed.length;
+      git.allowed = git.allowed.filter(item => item.projectId !== projectId || item.installationId !== installationId);
+      if (git.allowed.length === before)
+        throw notFound(`Installation ${installationId} is not allowed for this project`);
+      return { status: "accepted" as const };
     },
     async linkRepository(resourceId: string, input: PutRepositoryLink) {
       resource(resourceId);
