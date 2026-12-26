@@ -249,6 +249,11 @@ describe("audit log", () => {
     expect(Value.Check(AuditQuerySchema, { limit: 50, before: PROJECT_ID, outcome: "denied" })).toBe(true);
     expect(Value.Check(AuditQuerySchema, { limit: 501 })).toBe(false);
   });
+
+  test("filters by time with ISO 8601 bounds", () => {
+    expect(Value.Check(AuditQuerySchema, { from: "2026-12-26T00:00:00.000Z", to: "2026-12-27T00:00:00Z" })).toBe(true);
+    expect(Value.Check(AuditQuerySchema, { from: "yesterday" })).toBe(false);
+  });
 });
 
 describe("M4 error codes", () => {

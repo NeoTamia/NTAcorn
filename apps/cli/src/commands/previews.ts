@@ -198,6 +198,7 @@ export const previewList: Command = {
 const NEXT_STEP: Record<Preview["state"], string> = {
   awaiting_approval: "it still waits for an approval",
   waiting_ci: "it deploys once the CI of its head commit passes",
+  deploying: "its first deployment is running",
   active: "it is deployed",
   deleting: "it is being destroyed",
 };

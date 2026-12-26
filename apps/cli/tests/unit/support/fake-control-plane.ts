@@ -14,7 +14,9 @@ import {
 // documents. Lot M implements the server services; until then these fakes stand in for them, as in
 // apps/api/tests/unit/app.test.ts. The API only exports its types, hence the relative imports.
 import { createApp } from "../../../../api/src/app";
+import { createAuditService } from "../../../../api/src/audit/service";
 import { createStaticTokenAuthenticator } from "../../../../api/src/auth/static-token";
+import { createAuthzService } from "../../../../api/src/authz/service";
 import type { ControlPlane } from "../../../../api/src/control-plane";
 
 export const TOKEN = "t".repeat(40);
@@ -223,8 +225,16 @@ function fakeControlPlane(state: FakeState, extra: Partial<ControlPlane>): Contr
     },
   };
 
+  // The guard (M4): the administrator token is decided without loading subjects, and the audit
+  // events of the routes go nowhere.
+  const authz = createAuthzService({ repositories: {}, store: {} } as never);
+  const audit = createAuditService({
+    repositories: { auditEvents: { record: async () => undefined } },
+    log: () => undefined,
+  } as never);
+
   // Only what these tests reach; anything else fails loudly.
-  return { servers, catalog, deployments, ...extra } as unknown as ControlPlane;
+  return { servers, catalog, deployments, authz, audit, ...extra } as unknown as ControlPlane;
 }
 
 /**

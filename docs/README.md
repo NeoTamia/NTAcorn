@@ -657,14 +657,28 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
 92. **A fork's head was unreachable**: `git clone` brings branches and tags only, while GitHub keeps
     a pull request head at `refs/pull/<n>/head`. **Resolved**: the git-cli fetcher fetches a full SHA
     that the clone did not bring (`fetchShaArgs`), which GitHub serves for any reachable commit.
-93. **Deployments carry the commit, not the ref**: `sourceRef.ref` is the commit SHA for every Git
-    trigger (spec M3 5 has `{ ref, commitSha }`), and GitHub deployments name the exact commit (lot
-    P), so a tag's deployment does not show `v1.0.0`. The acceptance matches GitHub deployments
+93. **Deployments carried the commit, not the ref**: `sourceRef.ref` was the commit SHA for every Git
+    trigger (spec M3 5 has `{ ref, commitSha }`), so a tag's deployment did not show `v1.0.0`.
+    **Resolved (NTA-92)**: a Git trigger records the full ref it matched (`refs/heads/main`,
+    `refs/tags/v1.0.0`, `refs/pull/3/head`) and the exact commit in the existing `source_ref` JSONB
+    (no migration, no contract field added); the pipeline fetches `commitSha` when it is set, and
+    GitHub deployments still name that commit. `acorn status <resource>` shows `v1.0.0@<sha>` in its
+    `SOURCE` column, the web `<url>@v1.0.0 (<sha>)`. The acceptance still matches GitHub deployments
     through `payload.deploymentId`.
-94. **A preview is `active` before its first deployment ends**: `acorn preview list` shows no URL
-    until the copied resource has its domains. The acceptance waits for the deployment, then the URL.
-95. **The bus events of M3 are not logged** (`trigger.dropped`...): the acceptance proves a dropped
-    trigger by a later CI success on the same commit that deploys nothing.
+94. **A preview was `active` before its first deployment ended**: `acorn preview list` showed no URL
+    until the copied resource had its domains. **Resolved (NTA-93)**: the additive `PreviewState`
+    `deploying` covers a preview whose environment exists while none of its deployments has been
+    activated, and `Preview.url` is given only from that activation on. The CLI (`acorn preview
+list`, `approve`) and the web badge know the new state. A preview whose first deployment failed
+    stays `deploying` until a later one is activated.
+95. **The bus events of M3 were not logged** (`trigger.dropped`...): the acceptance proved a dropped
+    trigger by a later CI success on the same commit that deploys nothing. **Resolved (NTA-94)**:
+    `logGitEvents` (`apps/api/src/git/events.ts`) writes one line per `git.event.received`,
+    `trigger.pending`, `trigger.fired`, `trigger.dropped`, `preview.created` and `preview.destroyed`,
+    under the event's name, with fields picked one by one (ids, `ref`, `commitSha`, `reason`,
+    `waitingFor`, `cause`, `pullRequest`, `gitEvent` for `X-GitHub-Event`), never a payload. The
+    acceptance now also reads `trigger.dropped` (cause `ci_failed`) and `preview.destroyed` (cause
+    `expired`) in the API log.
 96. **Acceptance names** (spec M3 6.4): criterion 9 replays M1 through `acorn-caddy-m3` and M2 in the
     Compose projects `ntacorn-m3-m2*` on ports 18620 to 18627, its edge `acorn-caddy-m3-m2`.
 
@@ -738,3 +752,13 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
 116.  **Ports of S6**: Compose project `ntacorn-s6`, PostgreSQL 55550, Redis 56470; the pilot moved the
       test API from 18620 (spec M4 4.5, now used by the M3 acceptance) to 18695. S6 starts no API
       listener in its tests.
+
+### Found during lot J3 (M3 follow-ups)
+
+117. **Criterion 9 of the M3 acceptance takes `M3_M2_*` overrides** for the ports, edge container and
+     platform network of its M2 run (see [docs/git.md](git.md)), so that two M3 runs can share a
+     Docker engine. The defaults are unchanged.
+118. **A deployment is `active` a moment before its resource is `running`**: the pipeline activates the
+     deployment, records the event, then sets the resource status. The window is one statement and
+     the deployment stays the source of truth, so the order is kept; the integration test
+     `runs to active` now waits for both.

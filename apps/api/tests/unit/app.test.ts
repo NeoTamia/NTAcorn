@@ -4,6 +4,7 @@ import { createFakeAgentRegistry, createFakeCertificateAuthority } from "@neotam
 import { createApp } from "@/app";
 import { createAuditService } from "@/audit/service";
 import { createAuthService } from "@/auth/service";
+import { createAuthzService } from "@/authz/service";
 import { createStaticTokenAuthenticator } from "@/auth/static-token";
 import type { ControlPlane } from "@/control-plane";
 import { createServerService } from "@/control-plane/servers";
@@ -55,9 +56,13 @@ const controlPlane = {
         list: async () => {
           throw new AcornError("NOT_IMPLEMENTED", "auditEvents.list is not implemented yet");
         },
+        record: async () => undefined,
       },
     },
+    log: () => undefined,
   } as never),
+  // The administrator token is decided without loading any subject: no repository is reached.
+  authz: createAuthzService({ repositories: {}, store: {} } as never),
   catalog: {
     async createProject(input: { slug: string }) {
       if (input.slug === "taken") throw new AcornError("SLUG_TAKEN", 'The project slug "taken" is already used');
