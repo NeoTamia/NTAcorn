@@ -21,6 +21,8 @@ import {
 } from "@neotamia/ntacorn-test-utils";
 import { Value } from "typebox/value";
 import { startAgent, type RunningAgent } from "@/bootstrap";
+import { createIdentityStore } from "@/certificates/identity";
+import { ensureIdentity } from "@/certificates/join";
 import { loadAgentEnv, type AgentEnv } from "@/env";
 import type { Logger } from "@/logger";
 import { clientFetch, startFakeControlPlane, type FakeControlPlane } from "../support/control-plane";
@@ -170,6 +172,48 @@ describe.skipIf(!opensslAvailable)("agent", () => {
     const joined = await start();
     expect(joined.serverId).toBe(plane.serverId);
     expect(plane.requests.length).toBeGreaterThan(2);
+  });
+
+  test("joins over plain HTTP only on loopback, or with the development flag", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "acorn-agent-http-"));
+    const calls: string[] = [];
+    const refuse = (async (input: string | URL | Request) => {
+      calls.push(String(input instanceof Request ? input.url : input));
+      return new Response(null, { status: 401 });
+    }) as unknown as typeof fetch;
+    const joinWith = (controlPlaneUrl: string, allowHttpControlPlane?: boolean) =>
+      ensureIdentity({
+        store: createIdentityStore(join(dir, "identity")),
+        controlPlaneUrl,
+        allowHttpControlPlane,
+        joinToken: "t".repeat(40),
+        endpoint: "https://node-2.example.test:7443",
+        agentVersion: "0.0.0",
+        fetch: refuse,
+        attempts: 1,
+      });
+    try {
+      // Refused before any request: the token never travels.
+      await expect(joinWith("http://acorn.example.test")).rejects.toThrow("https");
+      await expect(joinWith("http://10.0.0.5:8080")).rejects.toThrow("ACORN_ALLOW_HTTP_CONTROL_PLANE");
+      expect(calls).toEqual([]);
+      for (const allowed of ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"])
+        // oxlint-disable-next-line no-await-in-loop -- one join attempt at a time
+        await expect(joinWith(allowed)).rejects.toMatchObject({ code: "JOIN_TOKEN_INVALID" });
+      await expect(joinWith("http://acorn.example.test", true)).rejects.toMatchObject({ code: "JOIN_TOKEN_INVALID" });
+      await expect(joinWith("https://acorn.example.test")).rejects.toMatchObject({ code: "JOIN_TOKEN_INVALID" });
+      expect(calls).toHaveLength(5);
+      expect(
+        (
+          await loadAgentEnv({
+            ACORN_AGENT_ENDPOINT: "https://n.example.test:7443",
+            ACORN_ALLOW_HTTP_CONTROL_PLANE: "true",
+          })
+        ).allowHttpControlPlane
+      ).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("serves only the control plane certificate of the instance CA (I23)", async () => {

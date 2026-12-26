@@ -647,6 +647,8 @@ async function criteria(): Promise<void> {
       );
       await agentCompose(["up", "-d", "--no-build", "--pull", "never"], {
         ACORN_CONTROL_PLANE_URL: `http://${gateway}:${API_PORT}`,
+        // The lab API listens on plain HTTP behind the Docker gateway.
+        ACORN_ALLOW_HTTP_CONTROL_PLANE: "true",
         ACORN_JOIN_TOKEN_FILE: joinTokenFile,
       });
       node2 = await waitForStatus(NODE_SLUG, "online", 120_000);
@@ -688,6 +690,8 @@ async function criteria(): Promise<void> {
         "--rm",
         "--env",
         `ACORN_CONTROL_PLANE_URL=http://${gateway}:${API_PORT}`,
+        "--env",
+        "ACORN_ALLOW_HTTP_CONTROL_PLANE=true",
         "--env",
         `ACORN_JOIN_TOKEN=${joinToken}`,
         "--env",

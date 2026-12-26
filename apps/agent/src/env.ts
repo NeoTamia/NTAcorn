@@ -10,8 +10,13 @@ export interface HostPort {
 }
 
 export interface AgentEnv {
-  /** ACORN_CONTROL_PLANE_URL: the API the agent joins. Needed on the first start only. */
+  /**
+   * ACORN_CONTROL_PLANE_URL: the API the agent joins. Needed on the first start only, in https
+   * unless it is on loopback or `allowHttpControlPlane` is set.
+   */
   controlPlaneUrl: string | undefined;
+  /** Development only (ACORN_ALLOW_HTTP_CONTROL_PLANE=true): lets the first join use plain HTTP. */
+  allowHttpControlPlane: boolean;
   /**
    * ACORN_JOIN_TOKEN_FILE, else ACORN_JOIN_TOKEN: first start only; the saved state makes it
    * unnecessary afterwards.
@@ -96,6 +101,7 @@ export async function loadAgentEnv(source: EnvSource = process.env): Promise<Age
 
   return {
     controlPlaneUrl,
+    allowHttpControlPlane: source.ACORN_ALLOW_HTTP_CONTROL_PLANE === "true",
     joinToken,
     endpoint,
     listen,

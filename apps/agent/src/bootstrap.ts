@@ -68,6 +68,7 @@ export async function startAgent(env: AgentEnv, options: StartAgentOptions = {})
     await ensureIdentity({
       store,
       controlPlaneUrl: env.controlPlaneUrl,
+      allowHttpControlPlane: env.allowHttpControlPlane,
       joinToken: env.joinToken,
       endpoint: env.endpoint,
       agentVersion: AGENT_VERSION,
