@@ -286,8 +286,9 @@ export const SECRET_FILE_MODE = 0o400;
  * The per-deployment tmpfs of secret files on a node (M5-A), implemented by `@neotamia/ntacorn-
  * secrets/tmpfs` and used by the Docker runtime: one directory per deployment
  * (`secretsDirectory`), one file per secret, removed once the deployment is replaced or removed.
- * Every secret of the deployment is written, the `env` ones included, so that the node can redact
- * its logs after a restart; only the `file` targets are mounted.
+ * A deployment with a `file` secret gets every secret written, the `env` ones included, so that the
+ * node can redact its logs after a restart; only the `file` targets are mounted. One with `env`
+ * secrets only writes nothing: the runtime needs no tmpfs for it.
  */
 export interface DeploymentSecretFiles {
   /** Replaces the directory of the deployment; returns the path of each key's file. */
