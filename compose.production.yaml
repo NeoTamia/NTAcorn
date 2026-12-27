@@ -79,9 +79,10 @@ services:
       BETTER_AUTH_SECRET_FILE: /run/secrets/better_auth_secret
       BETTER_AUTH_URL: ${ACORN_API_URL:?set ACORN_API_URL}
       ACORN_WEB_URL: ${ACORN_URL:?set ACORN_URL}
-      # Rate limits and the audit read the client address from X-Forwarded-For only behind these
-      # proxies: acorn-caddy, on the fixed subnet of acorn-platform below.
-      ACORN_TRUSTED_PROXIES: ${ACORN_PLATFORM_SUBNET:-172.30.250.0/24}
+      # Rate limits and the audit read the client address from X-Forwarded-For only behind this
+      # proxy: acorn-caddy, at its fixed address on acorn-platform (security review L2). The web app
+      # shares that network, so trusting the whole subnet would let it choose its own client address.
+      ACORN_TRUSTED_PROXIES: ${ACORN_EDGE_ADDRESS:-172.30.250.2}
       ACORN_ADMIN_TOKEN_DISABLED: ${ACORN_ADMIN_TOKEN_DISABLED:-false}
       # Sign-in providers and invitation mail (docs/install.md): empty means disabled. A provider
       # needs its client id and its client secret, an optional secret below (NTA-95).
@@ -262,8 +263,10 @@ services:
       # Global option: the ACME account email.
       caddy.email: ${ACORN_ACME_EMAIL:?set ACORN_ACME_EMAIL}
     networks:
-      - acorn-platform
-      - acorn-edge-docker
+      # The only address the API trusts with X-Forwarded-For (L2), outside the range Docker hands out.
+      acorn-platform:
+        ipv4_address: ${ACORN_EDGE_ADDRESS:-172.30.250.2}
+      acorn-edge-docker: {}
     depends_on:
       acorn-docker-proxy:
         condition: service_healthy
@@ -323,12 +326,15 @@ networks:
     internal: true
   # Between the API and the optional apprise service; not internal, since Apprise delivers outside.
   notifications:
-  # The platform network of the instance: the edge, the API, the web app and every exposed resource.
+  # The platform network of the instance: the edge, the API and the web app. Docker hands out
+  # addresses from ip_range only, so no other container can take the edge's fixed address (L2).
   acorn-platform:
     name: acorn-platform
     ipam:
       config:
         - subnet: ${ACORN_PLATFORM_SUBNET:-172.30.250.0/24}
+          gateway: ${ACORN_PLATFORM_GATEWAY:-172.30.250.1}
+          ip_range: ${ACORN_PLATFORM_IP_RANGE:-172.30.250.128/25}
 
 volumes:
   postgres-data:

@@ -103,6 +103,39 @@ describe("openssl certificate authority", () => {
     for (const info of [server, client]) expect(info.notBefore.getTime()).toBeLessThan(skewed);
   });
 
+  test("signs only ECDSA P-256 keys (L6)", async () => {
+    const ca = createOpensslCertificateAuthority({ dir: join(root, "ca-key-types") });
+    const work = await mkdtemp(join(tmpdir(), "acorn-mtls-keys-"));
+    try {
+      const csrOf = async (algorithm: string[]) => {
+        const keyPath = join(work, "key.pem");
+        const key = Bun.spawnSync(["openssl", "genpkey", ...algorithm, "-out", keyPath]);
+        expect(key.exitCode).toBe(0);
+        const csr = Bun.spawnSync(["openssl", "req", "-new", "-key", keyPath, "-subj", "/CN=agent:x"]);
+        expect(csr.exitCode).toBe(0);
+        return csr.stdout.toString();
+      };
+      const options = { subject: "agent:x", sans: ["a.test"], days: 90 };
+      for (const algorithm of [
+        ["-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
+        ["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-384"],
+        ["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:secp256k1"],
+        ["-algorithm", "ED25519"],
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- one key file at a time
+        const refused = await ca.signCsr(await csrOf(algorithm), options).then(
+          () => "signed",
+          (error: unknown) => (error as { code?: string }).code
+        );
+        expect([algorithm.join(" "), refused]).toEqual([algorithm.join(" "), "VALIDATION_ERROR"]);
+      }
+      const p256 = await csrOf(["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"]);
+      expect(inspectCertificate(await ca.signCsr(p256, options)).subject).toBe("agent:x");
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  });
+
   test("refuses invalid CSRs, subjects, SANs and durations", async () => {
     const ca = createOpensslCertificateAuthority({ dir: join(root, "ca-refuse") });
     const { csrPem } = await createCsr({ subject: "agent:x", sans: [] });

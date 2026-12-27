@@ -38,6 +38,9 @@ export interface HeartbeatMonitor {
   check(serverId: string): Promise<Server | null>;
 }
 
+/** The only failure a heartbeat reports before the agent proved its identity (L5). */
+export const HEARTBEAT_FAILED = "The agent did not answer the heartbeat";
+
 const checked = (server: Server) =>
   server.kind === "remote" &&
   server.endpoint !== undefined &&
@@ -60,15 +63,19 @@ export function createHeartbeatMonitor(options: HeartbeatOptions): HeartbeatMoni
     if (!agent) throw new AcornError("AGENT_UNREACHABLE", `Server ${server.slug} has no agent`);
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
-      const answer = await Promise.race([
-        agent.health(),
-        new Promise<never>((_, reject) => {
-          deadline = setTimeout(
-            () => reject(new AcornError("AGENT_UNREACHABLE", "The health check timed out")),
-            timeoutMs
-          );
-        }),
-      ]);
+      let answer: AgentHealth;
+      try {
+        answer = await Promise.race([
+          agent.health(),
+          new Promise<never>((_, reject) => {
+            deadline = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+          }),
+        ]);
+      } catch {
+        // Security review L5: whoever joined chose the endpoint, so a refused connection, a
+        // timeout, a TLS failure and an invalid answer all read the same, telling no port state.
+        throw new AcornError("AGENT_UNREACHABLE", HEARTBEAT_FAILED);
+      }
       if (!answer.ok) throw new AcornError("AGENT_UNREACHABLE", "The agent reports it is unhealthy");
       // An agent answering for another server holds a certificate of this CA, but not this identity.
       if (answer.serverId !== undefined && answer.serverId !== server.id)
@@ -99,10 +106,11 @@ export function createHeartbeatMonitor(options: HeartbeatOptions): HeartbeatMoni
 
   async function seen(server: Server, answer: AgentHealth): Promise<Server | null> {
     misses.delete(server.id);
+    // The certificate expiry the agent reports is not stored (L6): the join and the renewal store
+    // the one of the certificate the CA signed, which schedules the renewal.
     const marked = await servers.markSeen(server.id, {
       agentVersion: answer.agentVersion,
       dockerVersion: answer.dockerVersion,
-      certificateExpiresAt: answer.certificateExpiresAt ? new Date(answer.certificateExpiresAt) : undefined,
     });
     if (!marked) return null;
     if (marked.status === "online" || marked.status === "removing") {

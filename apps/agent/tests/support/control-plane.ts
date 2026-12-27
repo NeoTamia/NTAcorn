@@ -1,4 +1,5 @@
 import {
+  AGENT_CA_PATH,
   AGENT_JOIN_PATH,
   JoinRequestSchema,
   agentSubject,
@@ -24,6 +25,10 @@ export interface FakeControlPlane {
   requests: JoinRequest[];
   /** Answers the next joins with this status (500 to test retries). */
   failWith: number | undefined;
+  /** Requests to AGENT_CA_PATH (NTA-112). */
+  caRequests: number;
+  /** The CA certificate AGENT_CA_PATH and the join answer give; default the test CA's. */
+  servedCaPem: { ca?: string | undefined; join?: string | undefined };
   stop(): Promise<void>;
 }
 
@@ -40,11 +45,17 @@ export async function startFakeControlPlane(ca: TestCa, options: { slug?: string
     client,
     requests: [],
     failWith: undefined,
+    caRequests: 0,
+    servedCaPem: {},
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
+      if (new URL(request.url).pathname === AGENT_CA_PATH && request.method === "GET") {
+        plane.caRequests += 1;
+        return Response.json({ caCertificatePem: plane.servedCaPem.ca ?? ca.caPem });
+      }
       if (new URL(request.url).pathname !== AGENT_JOIN_PATH || request.method !== "POST")
         return new Response(null, { status: 404 });
       const parsed = parseWith(JoinRequestSchema, undefined, await request.json());
@@ -62,7 +73,7 @@ export async function startFakeControlPlane(ca: TestCa, options: { slug?: string
         serverId,
         instanceId,
         certificatePem,
-        caCertificatePem: ca.caPem,
+        caCertificatePem: plane.servedCaPem.join ?? ca.caPem,
         controlPlaneSubject: controlPlaneSubject(instanceId),
       });
     },

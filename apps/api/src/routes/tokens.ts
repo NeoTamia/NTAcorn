@@ -5,6 +5,8 @@ import {
   ApproveDeviceLoginSchema,
   CreateApiTokenResultSchema,
   CreateApiTokenSchema,
+  DeviceLoginRequestSchema,
+  InspectDeviceLoginSchema,
   type Authenticator,
 } from "@neotamia/ntacorn-contracts";
 import { Elysia } from "elysia";
@@ -32,6 +34,11 @@ export function tokenRoutes({ authenticator, auth }: { authenticator: Authentica
       { params: ApiTokenParamsSchema, response: responses({ 202: AcceptedSchema }) },
       async ({ principal, params, status }) =>
         status(202, await auth.revokeToken(requirePrincipal(principal), params.tokenId))
+    )
+    .post(
+      "/tokens/device/inspect",
+      { body: InspectDeviceLoginSchema, response: responses({ 200: DeviceLoginRequestSchema }) },
+      ({ principal, body }) => auth.inspectDeviceLogin(requirePrincipal(principal), body)
     )
     .post(
       "/tokens/device/approve",

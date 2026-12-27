@@ -408,6 +408,11 @@ export interface CertificateAuthority {
   signCsr(csrPem: string, options: { subject: string; sans: string[]; days: number }): Promise<string>;
   /** SHA-256 of the certificate's DER encoding, lowercase hex. */
   fingerprint(certificatePem: string): string;
+  /**
+   * The expiry of a certificate this CA issued (security review L6): the renewal of an agent is
+   * scheduled from the certificate it pinned, never from what the agent reports.
+   */
+  notAfter(certificatePem: string): Date;
 }
 
 /**

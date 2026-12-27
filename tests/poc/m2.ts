@@ -14,7 +14,7 @@
 //   ntacorn-m2-edge (deploy/edge/compose.yaml):     acorn-agent (image built from docker/Dockerfile)
 //     acorn-caddy-m2 18564/18565, acorn-platform-m2   published 127.0.0.1:18561
 //   API on the host, 127.0.0.1:18560                acorn-caddy, published 127.0.0.1:18562/18563
-//     `--mTLS--> https://127.0.0.1:18561            `-- POST /api/v1/agents/join, once, through the
+//     `--mTLS--> https://127.0.0.1:18561            `-- GET /agents/ca, POST /agents/join, once, through the
 //   join relay <node gateway>:18560 <-----------------  relay (the node cannot reach the host loopback)
 //
 // Everything the run creates carries the label of a fresh NTAcorn instance, belongs to one of the
@@ -93,8 +93,10 @@ const NODE_EDGE = "acorn-caddy";
 const NODE_AGENT = "acorn-agent";
 /** Compose project of deploy/agent/compose.yaml inside node 2, as on a real node. */
 const AGENT_PROJECT = "ntacorn-agent";
-/** AGENT_JOIN_PATH of the contracts: the only control plane route a node calls (M2-A). */
+/** AGENT_JOIN_PATH of the contracts: with CA_PATH, the only control plane routes a node calls (M2-A). */
 const JOIN_PATH = "/api/v1/agents/join";
+/** AGENT_CA_PATH (NTA-112): the agent compares the instance CA with ACORN_CA_FINGERPRINT first. */
+const CA_PATH = "/api/v1/agents/ca";
 const AGENT_ENDPOINT = `https://127.0.0.1:${AGENT_PORT}`;
 const HEARTBEAT_MS = env.M2_HEARTBEAT_MS ?? "5000";
 /** Criterion 5: offline within 60 s of the agent stopping. */
@@ -278,8 +280,9 @@ async function stopApi(): Promise<void> {
 
 /**
  * The control plane is on the host loopback, which node 2 cannot reach. The relay listens on the
- * host side of the node's Compose network and forwards the join route only: the agent calls the
- * control plane once, to join (M2-A), and everything else goes from the control plane to the agent.
+ * host side of the node's Compose network and forwards the join route and the CA route (NTA-112)
+ * only: the agent calls the control plane once, to join (M2-A), and everything else goes from the
+ * control plane to the agent.
  */
 function startJoinRelay(): Bun.Server<undefined> {
   return Bun.serve({
@@ -287,12 +290,16 @@ function startJoinRelay(): Bun.Server<undefined> {
     port: Number(API_PORT),
     async fetch(request) {
       const { pathname } = new URL(request.url);
-      if (request.method !== "POST" || pathname !== JOIN_PATH) return new Response("Not found\n", { status: 404 });
-      const upstream = await fetch(`${apiUrl}${JOIN_PATH}`, {
-        method: "POST",
-        headers: { "content-type": request.headers.get("content-type") ?? "application/json" },
-        body: await request.arrayBuffer(),
-      });
+      const ca = request.method === "GET" && pathname === CA_PATH;
+      if (!ca && (request.method !== "POST" || pathname !== JOIN_PATH))
+        return new Response("Not found\n", { status: 404 });
+      const upstream = ca
+        ? await fetch(`${apiUrl}${CA_PATH}`)
+        : await fetch(`${apiUrl}${JOIN_PATH}`, {
+            method: "POST",
+            headers: { "content-type": request.headers.get("content-type") ?? "application/json" },
+            body: await request.arrayBuffer(),
+          });
       return new Response(await upstream.arrayBuffer(), {
         status: upstream.status,
         headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
@@ -634,6 +641,46 @@ async function criteria(): Promise<void> {
       );
       evidence.push(`join command: ${redact(created.joinCommand)}`);
 
+      // NTA-112: the join command pins the instance CA, as openssl prints its SHA-256.
+      const caFingerprint = /ACORN_CA_FINGERPRINT=([0-9a-f]{64})\b/.exec(created.joinCommand)?.[1] ?? "";
+      const printed = await must([
+        "openssl",
+        "x509",
+        "-noout",
+        "-fingerprint",
+        "-sha256",
+        "-in",
+        join(caDir, "ca.pem"),
+      ]);
+      check(
+        caFingerprint !== "" && printed.replaceAll(":", "").toLowerCase().includes(caFingerprint),
+        `the join command pins ${caFingerprint || "no CA"}, openssl gives ${printed.trim()}`
+      );
+      evidence.push(`join command: ACORN_CA_FINGERPRINT=${caFingerprint.slice(0, 16)}... = openssl x509 -fingerprint`);
+      // An agent expecting another CA stops before the token leaves: the token still joins below.
+      const otherCa = await nodeExec(
+        "run",
+        "--rm",
+        "--env",
+        `ACORN_CONTROL_PLANE_URL=http://${gateway}:${API_PORT}`,
+        "--env",
+        "ACORN_ALLOW_HTTP_CONTROL_PLANE=true",
+        "--env",
+        `ACORN_CA_FINGERPRINT=${"0".repeat(64)}`,
+        "--env",
+        `ACORN_JOIN_TOKEN=${joinToken}`,
+        "--env",
+        "ACORN_AGENT_ENDPOINT=https://node-2c.invalid:7443",
+        "--env",
+        "ACORN_AGENT_STATE_DIR=/tmp/acorn",
+        AGENT_IMAGE
+      );
+      const caRefusal = lines(redact(`${otherCa.stdout}\n${otherCa.stderr}`)).find(line =>
+        line.includes("AGENT_REJECTED")
+      );
+      check(otherCa.code !== 0 && caRefusal, `another CA fingerprint: exit ${otherCa.code}, no AGENT_REJECTED`);
+      evidence.push(`an agent expecting another CA exits ${otherCa.code} before sending the token: ${caRefusal}`);
+
       // As on a real node: deploy/agent/compose.yaml with the values of the join command, the token
       // in a file of the node readable by the agent's user (NTA-88). Compose mounts the secret from
       // the node's engine: the file goes in through the socket directory node 2 mounts, then sits at
@@ -653,6 +700,7 @@ async function criteria(): Promise<void> {
         ACORN_CONTROL_PLANE_URL: `http://${gateway}:${API_PORT}`,
         // The lab API listens on plain HTTP behind the Docker gateway.
         ACORN_ALLOW_HTTP_CONTROL_PLANE: "true",
+        ACORN_CA_FINGERPRINT: caFingerprint,
         ACORN_JOIN_TOKEN_FILE: joinTokenFile,
       });
       node2 = await waitForStatus(NODE_SLUG, "online", 120_000);
@@ -673,6 +721,12 @@ async function criteria(): Promise<void> {
         "acorn-agent did not get the join token as a file"
       );
       evidence.push("docker inspect acorn-agent: ACORN_JOIN_TOKEN_FILE=/run/secrets/acorn_join_token, no token value");
+      check(agentEnv.includes(`ACORN_CA_FINGERPRINT=${caFingerprint}`), "acorn-agent did not get the CA fingerprint");
+      const agentLogs = await nodeExec("logs", NODE_AGENT);
+      check(
+        !`${agentLogs.stdout}${agentLogs.stderr}`.includes("agent.ca_not_pinned"),
+        "acorn-agent joined without checking the CA"
+      );
 
       const openssl = (await nodeDocker("exec", NODE_AGENT, "openssl", "version")).trim();
       const [major, minor] = (/OpenSSL (\d+)\.(\d+)/.exec(openssl) ?? []).slice(1).map(Number);
@@ -696,6 +750,8 @@ async function criteria(): Promise<void> {
         `ACORN_CONTROL_PLANE_URL=http://${gateway}:${API_PORT}`,
         "--env",
         "ACORN_ALLOW_HTTP_CONTROL_PLANE=true",
+        "--env",
+        `ACORN_CA_FINGERPRINT=${caFingerprint}`,
         "--env",
         `ACORN_JOIN_TOKEN=${joinToken}`,
         "--env",

@@ -200,6 +200,8 @@ export const fakeCsrPem = (subject: string): string => fakePem("CERTIFICATE REQU
  */
 export function createFakeCertificateAuthority(): FakeCertificateAuthority {
   let serial = 0;
+  /** The expiry of each certificate signed, `days` from its signature. */
+  const expiries = new Map<string, Date>();
   const ca: FakeCertificateAuthority = {
     issued: [],
     async ensure() {
@@ -218,9 +220,16 @@ export function createFakeCertificateAuthority(): FakeCertificateAuthority {
         throw new AcornError("VALIDATION_ERROR", "The CSR is not a PEM certificate request");
       ca.issued.push({ subject, sans, days });
       serial += 1;
-      return fakePem("CERTIFICATE", `server:${subject}:${sans.join(",")}:${days}:${serial}`);
+      const certificatePem = fakePem("CERTIFICATE", `server:${subject}:${sans.join(",")}:${days}:${serial}`);
+      expiries.set(certificatePem, new Date(Date.now() + days * 86_400_000));
+      return certificatePem;
     },
     fingerprint: certificatePem => new Bun.CryptoHasher("sha256").update(certificatePem).digest("hex"),
+    notAfter(certificatePem) {
+      const expiry = expiries.get(certificatePem);
+      if (!expiry) throw new AcornError("VALIDATION_ERROR", "This fake CA did not sign the certificate");
+      return expiry;
+    },
   };
   return ca;
 }

@@ -64,6 +64,7 @@ Settings (environment variables, kept in <install dir>/.env):
   ACORN_API_IMAGE, ACORN_WEB_IMAGE, ACORN_CADDY_IMAGE   Full references, override the tag
   ACORN_SECRETS_DIR      Secret files (default <install dir>/secrets)
   ACORN_EDGE_BIND_ADDRESS, ACORN_EDGE_HTTP_PORT, ACORN_EDGE_HTTPS_PORT   Edge (0.0.0.0, 80, 443)
+  ACORN_PLATFORM_SUBNET  /24 of the acorn-platform network (172.30.250.0/24); the edge is its .2
   ACORN_LOCAL_AGENT      false for a control plane that runs no workload (default true)
 
 Sign-in providers and invitation mail (optional, kept in the .env; see docs/install.md):
@@ -236,6 +237,7 @@ confirm() {
 SETTINGS="ACORN_VERSION ACORN_IMAGE_REGISTRY ACORN_API_IMAGE ACORN_WEB_IMAGE ACORN_CADDY_IMAGE
 ACORN_URL ACORN_API_URL ACORN_WEB_HOST ACORN_API_HOST ACORN_BASE_DOMAIN ACORN_ACME_EMAIL
 ACORN_SECRETS_DIR DOCKER_GID ACORN_EDGE_BIND_ADDRESS ACORN_EDGE_HTTP_PORT ACORN_EDGE_HTTPS_PORT
+ACORN_PLATFORM_SUBNET ACORN_PLATFORM_GATEWAY ACORN_PLATFORM_IP_RANGE ACORN_EDGE_ADDRESS
 ACORN_LOCAL_AGENT ACORN_DEPLOY_CONCURRENCY
 ACORN_AUTH_GITHUB_CLIENT_ID ACORN_AUTH_GITHUB_CLIENT_SECRET_FILE
 ACORN_AUTH_GOOGLE_CLIENT_ID ACORN_AUTH_GOOGLE_CLIENT_SECRET_FILE
@@ -401,6 +403,7 @@ resolve_settings() {
   ACORN_EDGE_HTTPS_PORT=${ACORN_EDGE_HTTPS_PORT:-443}
   is_port "$ACORN_EDGE_HTTP_PORT" || die "ACORN_EDGE_HTTP_PORT must be a port"
   is_port "$ACORN_EDGE_HTTPS_PORT" || die "ACORN_EDGE_HTTPS_PORT must be a port"
+  resolve_platform_network
   ACORN_LOCAL_AGENT=${ACORN_LOCAL_AGENT:-true}
   is_bool "$ACORN_LOCAL_AGENT" || die "ACORN_LOCAL_AGENT must be true or false"
   ACORN_DEPLOY_CONCURRENCY=${ACORN_DEPLOY_CONCURRENCY:-2}
@@ -410,6 +413,31 @@ resolve_settings() {
   DOCKER_GID=$(stat -c %g "$DOCKER_SOCKET")
   resolve_sign_in
   resolve_images
+}
+
+# The acorn-platform network (security review L2): a /24 whose .2 is the edge's fixed address, the
+# only one the API trusts with X-Forwarded-For, and whose dynamic addresses come from the upper
+# half, so that the API and the web app never take it. The derived values are recomputed from the
+# subnet on every run. An existing network without them is recreated by Compose on the next start.
+resolve_platform_network() {
+  ACORN_PLATFORM_SUBNET=${ACORN_PLATFORM_SUBNET:-172.30.250.0/24}
+  matches "$ACORN_PLATFORM_SUBNET" '^([0-9]{1,3}\.){3}0/24$' \
+    || die "ACORN_PLATFORM_SUBNET must be an IPv4 /24 such as 172.30.250.0/24"
+  prefix=${ACORN_PLATFORM_SUBNET%.0/24}
+  old_ifs=$IFS
+  IFS=.
+  # shellcheck disable=SC2086 # split on the dots
+  set -- $prefix
+  IFS=$old_ifs
+  for octet in "$@"; do
+    [ "$octet" -le 255 ] || die "ACORN_PLATFORM_SUBNET must be an IPv4 /24 such as 172.30.250.0/24"
+  done
+  # shellcheck disable=SC2034 # read through eval by write_env_file
+  ACORN_PLATFORM_GATEWAY=$prefix.1
+  # shellcheck disable=SC2034
+  ACORN_PLATFORM_IP_RANGE=$prefix.128/25
+  # shellcheck disable=SC2034
+  ACORN_EDGE_ADDRESS=$prefix.2
 }
 
 # --- Sign-in providers and mail (NTA-95) -------------------------------------------------------

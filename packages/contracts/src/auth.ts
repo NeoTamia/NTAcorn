@@ -440,9 +440,12 @@ export const DeviceLoginSchema = Type.Object(
   {
     /** Secret of the CLI, polled with; only its hash is stored. */
     deviceCode: Type.String({ minLength: 32, maxLength: 256 }),
-    /** Short code the user types or confirms in the UI, `ABCD-EFGH`. */
+    /** Short code the user types in the UI, `ABCD-EFGH`. */
     userCode: Type.String({ pattern: "^[A-Z0-9]{4}-[A-Z0-9]{4}$" }),
-    /** UI page that approves the code, with the code prefilled. */
+    /**
+     * UI page that approves the code. It never carries the code (security review L1): a link alone
+     * cannot get an attacker's `acorn login` approved, the user types the code their terminal shows.
+     */
     verificationUrl: Type.String({ minLength: 1, maxLength: 4096 }),
     expiresAt: DateTimeSchema,
     interval: Type.Integer({ minimum: 1 }),
@@ -464,6 +467,28 @@ export const DeviceLoginResultSchema = Type.Union([
   Type.Object({ status: Type.Literal("approved"), ...CreateApiTokenResultSchema.properties }, strict),
 ]);
 export type DeviceLoginResult = StaticDecode<typeof DeviceLoginResultSchema>;
+
+/** POST /tokens/device/inspect, signed in: the request behind the code the user typed. */
+export const InspectDeviceLoginSchema = Type.Object(
+  { userCode: Type.String({ pattern: "^[A-Z0-9]{4}-[A-Z0-9]{4}$" }) },
+  strict
+);
+export type InspectDeviceLogin = Static<typeof InspectDeviceLoginSchema>;
+
+/**
+ * A pending device code, shown before the user approves it (security review L1): the name the
+ * client gave (`acorn login --name`, the host name by default) and when it asked.
+ */
+export const DeviceLoginRequestSchema = Type.Object(
+  {
+    /** Absent when the client gave none. */
+    clientName: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+    createdAt: DateTimeSchema,
+    expiresAt: DateTimeSchema,
+  },
+  strict
+);
+export type DeviceLoginRequest = StaticDecode<typeof DeviceLoginRequestSchema>;
 
 /** POST /tokens/device/approve, signed in: approves (or denies) the code for the caller. */
 export const ApproveDeviceLoginSchema = Type.Object(

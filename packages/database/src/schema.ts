@@ -104,6 +104,8 @@ export const servers = pgTable(
     status: text("status").notNull().default("pending"),
     // https://host:port of a remote agent, declared when it joins.
     endpoint: text("endpoint"),
+    // Host the endpoint must have at the join, declared at creation (security review L5).
+    expectedEndpointHost: text("expected_endpoint_host"),
     // Overrides the instance base domain for platform hostnames (M2-F).
     baseDomain: text("base_domain"),
     // SHA-256 of the agent certificate, pinned at join and renewal (I23).
@@ -652,10 +654,14 @@ export const webhookDeliveries = pgTable(
     deliveryId: text("delivery_id").primaryKey(),
     provider: text("provider").notNull(),
     event: text("event").notNull(),
+    // SHA-256 of the raw body (security review L10): the HMAC does not cover the delivery id, so a
+    // signed body replayed under a new id is a redelivery too. Null for deliveries stored before.
+    bodySha256: text("body_sha256"),
     receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
   },
   t => [
     index("webhook_deliveries_received_idx").on(t.receivedAt),
+    uniqueIndex("webhook_deliveries_body_key").on(t.bodySha256),
     check("webhook_deliveries_provider_valid", sql`${t.provider} in ('github')`),
   ]
 );

@@ -22,10 +22,16 @@ export interface PublicRule extends RuleBase {
   reason: string;
 }
 
-/** Any principal: the handler acts on the caller's own identity or checks a token itself. */
+/**
+ * Any principal: the handler acts on the caller's own identity or checks a token itself. A route
+ * that changes something (any method but GET and HEAD) needs a session or a token of scope `*`
+ * (security review L3): a narrowed API token, read-only for one, would otherwise act beyond its
+ * scope. `readOnly` marks a POST that reads and changes nothing.
+ */
 export interface SignedInRule extends RuleBase {
   kind: "signed-in";
   reason: string;
+  readOnly?: boolean | undefined;
 }
 
 /** A capability on a subject, loaded from the route parameters for the ABAC conditions. */
@@ -48,6 +54,12 @@ export type RouteRule = PublicRule | SignedInRule | CapabilityRule;
 
 const open = (reason: string, audit?: RuleBase["audit"]): PublicRule => ({ kind: "public", reason, audit });
 const signedIn = (reason: string, audit?: RuleBase["audit"]): SignedInRule => ({ kind: "signed-in", reason, audit });
+const signedInReadOnly = (reason: string): SignedInRule => ({ kind: "signed-in", reason, readOnly: true });
+
+/** Whether a signed-in route changes something, so that a narrowed API token may not call it (L3). */
+export function signedInChanges(rule: SignedInRule, method: string): boolean {
+  return !rule.readOnly && method !== "GET" && method !== "HEAD";
+}
 const can = (
   action: Capability,
   subject: SubjectType,
@@ -62,6 +74,7 @@ const V1 = "/api/v1";
 const RULES: Record<string, RouteRule> = {
   // Public: registered before the 401 guard, each authenticated by its own token or harmless.
   "POST /agents/join": open("The one-time join token in the body authenticates the agent (I22)", "server.joined"),
+  "GET /agents/ca": open("The instance CA certificate is public; agents check its fingerprint before joining"),
   "POST /webhooks/github": open("The HMAC of the raw body authenticates GitHub (I31)"),
   "GET /git/github/app/callback": open(
     "GitHub redirects the administrator's browser; the single-use manifest state authenticates it",
@@ -83,7 +96,9 @@ const RULES: Record<string, RouteRule> = {
     "The invited user holds no role before accepting; the handler checks the invited address",
     "invitation.accepted"
   ),
-  "POST /config/validate": signedIn("Validates a paas.yaml document given in the body; reads and changes nothing"),
+  "POST /config/validate": signedInReadOnly(
+    "Validates a paas.yaml document given in the body; reads and changes nothing"
+  ),
 
   // Users, invitations, personal API tokens and the audit log (M4).
   "GET /users": can("read", "Membership"),
@@ -98,6 +113,8 @@ const RULES: Record<string, RouteRule> = {
   "GET /tokens": can("read", "ApiToken", { own: true }),
   "POST /tokens": can("manage", "ApiToken", { own: true, audit: "token.created" }),
   "DELETE /tokens/:tokenId": can("manage", "ApiToken", { own: true, audit: "token.revoked" }),
+  // Lot J8 (security review L1): the approval page shows what asked for the code before approving.
+  "POST /tokens/device/inspect": can("manage", "ApiToken", { own: true }),
   "POST /tokens/device/approve": can("manage", "ApiToken", { own: true, audit: "token.device_approved" }),
   "GET /audit": can("read", "AuditEvent"),
 
@@ -205,13 +222,15 @@ const RULES: Record<string, RouteRule> = {
   // backup destinations) are read by every signed-in user, without their settings, and changed by
   // owners (`manageInstance`), until a lot adds subjects of their own (deviation 147).
   // Secret providers (lot AA): bindings pick which project reads which path, an owner's decision.
+  // Lot J8 (L9): the bindings (projects, Vault paths) are read by owners only, and so is the
+  // endpoint of a provider, which the list and the read leave out below `manageInstance`.
   "GET /secret-providers": can("read", "InstanceSettings"),
   "POST /secret-providers": audited("manageInstance", "InstanceSettings", "secret_provider.created"),
   "GET /secret-providers/:providerId": can("read", "InstanceSettings"),
   "PATCH /secret-providers/:providerId": audited("manageInstance", "InstanceSettings", "secret_provider.updated"),
   "DELETE /secret-providers/:providerId": audited("manageInstance", "InstanceSettings", "secret_provider.removed"),
   "POST /secret-providers/:providerId/test": can("manageInstance", "InstanceSettings"),
-  "GET /secret-providers/:providerId/bindings": can("read", "InstanceSettings"),
+  "GET /secret-providers/:providerId/bindings": can("manageInstance", "InstanceSettings"),
   "POST /secret-providers/:providerId/bindings": audited("manageInstance", "InstanceSettings", "secret_provider.bound"),
   "DELETE /secret-providers/:providerId/bindings/:bindingId": audited(
     "manageInstance",

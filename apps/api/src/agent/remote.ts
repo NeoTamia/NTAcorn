@@ -24,6 +24,7 @@ export function lazyCertificateAuthority(create: () => CertificateAuthority): Ce
     issueClient: subject => get().issueClient(subject),
     signCsr: (csrPem, options) => get().signCsr(csrPem, options),
     fingerprint: certificatePem => get().fingerprint(certificatePem),
+    notAfter: certificatePem => get().notAfter(certificatePem),
   };
 }
 

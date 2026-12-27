@@ -36,18 +36,21 @@ function emitJoin(context: Context, slug: string, result: RotateJoinTokenResult,
 
 export const serverAdd: Command = {
   name: "server add",
-  usage: "acorn server add <slug> [--name <name>] [--base-domain <host>]",
+  usage: "acorn server add <slug> [--name <name>] [--base-domain <host>] [--endpoint-host <host>]",
   summary: "Register a remote server and print its one-time join token and command",
-  options: { name: { type: "string" }, "base-domain": { type: "string" } },
+  options: { name: { type: "string" }, "base-domain": { type: "string" }, "endpoint-host": { type: "string" } },
   async run(context) {
     const slug = serverArgument(context);
     const baseDomain = stringOption(context.args.values, "base-domain")?.toLowerCase();
+    // The only host the agent may join from (security review L5); without it, any host.
+    const expectedEndpointHost = stringOption(context.args.values, "endpoint-host");
     const client = await context.client();
     const result = await unwrap(
       client.api.v1.servers.post({
         slug,
         name: stringOption(context.args.values, "name") ?? slug,
         ...(baseDomain === undefined ? {} : { baseDomain }),
+        ...(expectedEndpointHost === undefined ? {} : { expectedEndpointHost }),
       })
     );
     const { server } = result;
@@ -105,6 +108,7 @@ export function describeServer(server: Server): string {
     ["Kind", server.kind],
     ["Status", server.status],
     ["Endpoint", server.endpoint ?? "-"],
+    ["Expected endpoint host", server.expectedEndpointHost ?? "any"],
     ["Base domain", server.baseDomain ?? "instance default"],
     ["Agent version", server.agentVersion ?? "-"],
     ["Docker version", server.dockerVersion ?? "-"],

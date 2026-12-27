@@ -218,6 +218,24 @@ describe("webhook deliveries (I31)", () => {
     expect(await repositories.webhookDeliveries.record({ ...delivery, deliveryId: "other" })).toBe(true);
   });
 
+  test("a body already received under another id is a redelivery, until the retention (L10)", async () => {
+    const body = { ...delivery, deliveryId: "8f0f3d40-0000-11ef-8000-0000000000b1", bodySha256: "b".repeat(64) };
+    expect(await repositories.webhookDeliveries.record(body)).toBe(true);
+    const replay = { ...body, deliveryId: "8f0f3d40-0000-11ef-8000-0000000000b2", event: "pull_request" };
+    expect(await repositories.webhookDeliveries.record(replay)).toBe(false);
+    const concurrent = await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        repositories.webhookDeliveries.record({ ...body, deliveryId: `replay-${index}`, bodySha256: "c".repeat(64) })
+      )
+    );
+    expect(concurrent.filter(Boolean)).toHaveLength(1);
+    await database.db
+      .update(webhookDeliveries)
+      .set({ receivedAt: new Date(Date.now() - WEBHOOK_DELIVERY_RETENTION_MS - 60_000) })
+      .where(eq(webhookDeliveries.deliveryId, body.deliveryId));
+    expect(await repositories.webhookDeliveries.record(replay)).toBe(true);
+  });
+
   test("concurrent deliveries of one id get exactly one true", async () => {
     const results = await Promise.all(
       Array.from({ length: 10 }, () => repositories.webhookDeliveries.record(delivery))

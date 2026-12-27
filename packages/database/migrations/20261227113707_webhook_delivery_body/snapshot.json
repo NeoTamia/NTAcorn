@@ -1,0 +1,90 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "5671016d-41ed-4a04-ad38-6fc6120a9857",
+  "prevIds": [
+    "5edbd71d-1495-415b-96be-27a09ec5255a"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "webhook_deliveries",
+        "body_sha256"
+      ],
+      "writes": [
+        "s|col|public.webhook_deliveries.body_sha256",
+        "n|col|public.webhook_deliveries.body_sha256",
+        "e|col|public.webhook_deliveries.body_sha256"
+      ],
+      "reads": [
+        "n|tbl|public.webhook_deliveries",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "webhook_deliveries",
+        "webhook_deliveries_body_key"
+      ],
+      "writes": [
+        "s|idx|public.webhook_deliveries_body_key",
+        "n|idx|public.webhook_deliveries_body_key",
+        "e|idx|public.webhook_deliveries_body_key",
+        "n|rel|public.webhook_deliveries_body_key"
+      ],
+      "reads": [
+        "n|tbl|public.webhook_deliveries",
+        "n|sch|public",
+        "n|col|public.webhook_deliveries.body_sha256"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "body_sha256",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "webhook_deliveries",
+        "name": "webhook_deliveries_body_key",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "body_sha256",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

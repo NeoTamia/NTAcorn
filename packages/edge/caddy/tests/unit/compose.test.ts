@@ -13,7 +13,8 @@ interface Service {
   user?: string;
   command?: string[];
   environment?: Record<string, string>;
-  networks?: string[];
+  /** A list, or a map when a network carries options (acorn-caddy's fixed address, L2). */
+  networks?: string[] | Record<string, { ipv4_address?: string } | null>;
   volumes?: string[];
   depends_on?: Record<string, { condition: string }>;
   read_only?: boolean;
@@ -22,8 +23,14 @@ interface Service {
 }
 interface Compose {
   services: Record<string, Service>;
-  networks: Record<string, { internal?: boolean; name?: string } | null>;
+  networks: Record<
+    string,
+    { internal?: boolean; name?: string; ipam?: { config?: { subnet?: string; ip_range?: string }[] } } | null
+  >;
 }
+
+const networksOf = (service: Service | undefined): string[] =>
+  Array.isArray(service?.networks) ? service.networks : Object.keys(service?.networks ?? {});
 
 const read = async (file: string) => Bun.YAML.parse(await Bun.file(join(ROOT, file)).text()) as Compose;
 
@@ -33,7 +40,7 @@ describe.each(FILES)("%s", file => {
     const caddy = compose.services["acorn-caddy"];
     expect(caddy?.volumes?.some(volume => volume.includes("docker.sock"))).toBe(false);
     expect(caddy?.environment?.["DOCKER_HOST"]).toBe("tcp://acorn-docker-proxy:2375");
-    expect(caddy?.networks).toContain("acorn-edge-docker");
+    expect(networksOf(caddy)).toContain("acorn-edge-docker");
     expect(caddy?.depends_on?.["acorn-docker-proxy"]?.condition).toBe("service_healthy");
   });
 
@@ -49,7 +56,7 @@ describe.each(FILES)("%s", file => {
     expect(proxy?.user).toStartWith("65534:${DOCKER_GID:?");
     const others = Object.entries(compose.services)
       .filter(([name]) => name !== "acorn-caddy" && name !== "acorn-docker-proxy")
-      .filter(([, service]) => service.networks?.includes("acorn-edge-docker"));
+      .filter(([, service]) => networksOf(service).includes("acorn-edge-docker"));
     expect(others).toEqual([]);
   });
 });
@@ -103,5 +110,41 @@ describe("acorn-docker-proxy", () => {
       "/v1.47/info/../containers/create",
     ])
       expect(allowed.test(path)).toBe(false);
+  });
+});
+
+// Security review L2: the web app and the API share acorn-platform with the edge, so the API trusts
+// X-Forwarded-For from the edge's own address only, which Docker never hands out to another container.
+describe("compose.production.yaml: the edge is the only trusted proxy (L2)", () => {
+  const defaultOf = (value: string | undefined) => /^\$\{[A-Z_]+:-([^}]+)\}$/.exec(value ?? "")?.[1];
+  const octets = (address: string) => address.split(".").map(Number);
+  const inRange = (address: string, cidr: string) => {
+    const [base = "", bits = "32"] = cidr.split("/");
+    const toNumber = (value: string) => octets(value).reduce((sum, octet) => sum * 256 + octet, 0);
+    const size = 2 ** (32 - Number(bits));
+    return Math.floor(toNumber(address) / size) === Math.floor(toNumber(base) / size);
+  };
+
+  test("acorn-caddy has a fixed address in the subnet, outside the range Docker hands out", async () => {
+    const compose = await read("compose.production.yaml");
+    const caddy = compose.services["acorn-caddy"]?.networks;
+    const fixed = Array.isArray(caddy) ? undefined : defaultOf(caddy?.["acorn-platform"]?.ipv4_address ?? undefined);
+    const [config] = compose.networks["acorn-platform"]?.ipam?.config ?? [];
+    const subnet = defaultOf(config?.subnet);
+    const range = defaultOf(config?.ip_range);
+    expect(fixed).toBe("172.30.250.2");
+    expect(subnet).toBe("172.30.250.0/24");
+    expect(range).toBeDefined();
+    expect(inRange(fixed ?? "", subnet ?? "")).toBe(true);
+    expect(inRange(fixed ?? "", range ?? "")).toBe(false);
+    expect(compose.services["acorn-caddy"]?.networks).toHaveProperty(["acorn-platform", "ipv4_address"]);
+  });
+
+  test("the API trusts that address alone, not the subnet", async () => {
+    const compose = await read("compose.production.yaml");
+    const trusted = compose.services["api"]?.environment?.["ACORN_TRUSTED_PROXIES"];
+    const caddy = compose.services["acorn-caddy"]?.networks;
+    expect(trusted).toBe(Array.isArray(caddy) ? "" : caddy?.["acorn-platform"]?.ipv4_address);
+    expect(defaultOf(trusted)).toBe("172.30.250.2");
   });
 });

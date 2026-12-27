@@ -9,17 +9,18 @@
 
   // Adding a server (spec M2 4.3): the join token and command come back once, in this answer.
   const adding = ref(false);
-  const form = reactive({ slug: "", name: "", baseDomain: "" });
+  const form = reactive({ slug: "", name: "", baseDomain: "", endpointHost: "" });
   const created = ref<CreateServerResult>();
   const create = useMutation(api =>
     api.api.v1.servers.post({
       slug: form.slug.trim(),
       name: form.name.trim() || form.slug.trim(),
       ...(form.baseDomain.trim() ? { baseDomain: form.baseDomain.trim().toLowerCase() } : {}),
+      ...(form.endpointHost.trim() ? { expectedEndpointHost: form.endpointHost.trim() } : {}),
     })
   );
   function openAdd() {
-    Object.assign(form, { slug: "", name: "", baseDomain: "" });
+    Object.assign(form, { slug: "", name: "", baseDomain: "", endpointHost: "" });
     created.value = undefined;
     create.reset();
     adding.value = true;
@@ -93,6 +94,14 @@
           hint="Platform hostnames of its environments; default the instance base domain."
         >
           <UiInput id="server-domain" v-model="form.baseDomain" placeholder="node-2.example.com" />
+        </OpsField>
+        <OpsField
+          id="server-endpoint-host"
+          label="Agent host"
+          optional
+          hint="The only host its agent may join from; any host when empty."
+        >
+          <UiInput id="server-endpoint-host" v-model="form.endpointHost" placeholder="node-2.example.com" />
         </OpsField>
         <OpsFormError :failure="create.failure.value" />
       </form>

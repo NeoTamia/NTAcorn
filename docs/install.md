@@ -21,6 +21,14 @@ endpoints only; anything else, writes, container files and logs included, answer
 bug in the edge therefore no longer gives the Docker engine, so root on the host. The API keeps the
 real socket: it attaches the edge to the apps' networks and writes the manual certificates into it.
 
+**Only the edge is a trusted proxy.** The API reads the client address of its rate limits and of
+the audit log from `X-Forwarded-For` only when the request comes from `acorn-caddy`. The edge has a
+fixed address on `acorn-platform`, the `.2` of `ACORN_PLATFORM_SUBNET` (`172.30.250.2` by default),
+and `ACORN_TRUSTED_PROXIES` holds that address alone: the web app shares the network, and trusting
+the whole subnet would let a compromised web container choose its own rate-limit bucket and audit
+address. Docker hands out the other addresses of the network from its upper half (`.128/25`), so no
+container can take the edge's.
+
 **Why the LocalAgent and not an agent container.** The local server is driven by the API itself
 (`ACORN_LOCAL_AGENT=true`), as in M1 and M2. An `acorn-agent` container on the same host would need
 the join flow (`acorn server add`, a join token, mutual TLS) before the first deployment, so an
@@ -193,6 +201,10 @@ same release restricts repository links: only owners and admins link new reposit
 allow installations of the GitHub App per project (`acorn project installations allow`); the
 existing links keep working.
 
+Upgrading to the release of lot J8 gives `acorn-caddy` its fixed address on `acorn-platform`:
+Compose recreates the network once, with the API, the web app and the edge (a few seconds of
+downtime); the API then attaches the edge to the apps' networks again when it starts.
+
 Migrations stay compatible with the previous release, so going back is the same command with the
 previous version. They are not reversed: restore a dump with `pg_restore` only to undo the data.
 
@@ -216,23 +228,24 @@ secrets and the install directory. Nothing can be recovered afterwards.
 
 ## Settings
 
-| Variable                       | Default                            | Meaning                                                          |
-| ------------------------------ | ---------------------------------- | ---------------------------------------------------------------- |
-| `ACORN_URL`                    | asked                              | Public URL of the web app (`https://`, no path)                  |
-| `ACORN_API_URL`                | `https://api.<ACORN_URL host>`     | Public URL of the API, also the join URL of remote agents        |
-| `ACORN_BASE_DOMAIN`            | `apps.<ACORN_URL host>`            | Base domain of the apps' platform hostnames                      |
-| `ACORN_ACME_EMAIL`             | asked                              | Email of the ACME account                                        |
-| `ACORN_VERSION`                | `sha-<commit>` in a Git checkout   | Image tag                                                        |
-| `ACORN_IMAGE_REGISTRY`         | `ghcr.io/neotamia`                 | Registry of the `ntacorn-*` images                               |
-| `ACORN_API_IMAGE` ...          | `<registry>/ntacorn-api:<version>` | Full image references (also `WEB` and `CADDY`)                   |
-| `ACORN_INSTALL_DIR`            | `/opt/acorn`                       | Install directory                                                |
-| `ACORN_SECRETS_DIR`            | `<install dir>/secrets`            | Secret files                                                     |
-| `ACORN_EDGE_BIND_ADDRESS`      | `0.0.0.0`                          | Address the edge listens on                                      |
-| `ACORN_EDGE_HTTP_PORT`         | `80`                               | HTTP port of the edge                                            |
-| `ACORN_EDGE_HTTPS_PORT`        | `443`                              | HTTPS port of the edge, kept in the URLs sent to GitHub          |
-| `ACORN_LOCAL_AGENT`            | `true`                             | `false`: this host runs no app, only remote servers do           |
-| `ACORN_DEPLOY_CONCURRENCY`     | `2`                                | Deployments run at the same time                                 |
-| `ACORN_AUTH_*`, `ACORN_SMTP_*` | empty (off)                        | Sign-in providers and mail, [above](#sign-in-providers-and-mail) |
+| Variable                       | Default                            | Meaning                                                                 |
+| ------------------------------ | ---------------------------------- | ----------------------------------------------------------------------- |
+| `ACORN_URL`                    | asked                              | Public URL of the web app (`https://`, no path)                         |
+| `ACORN_API_URL`                | `https://api.<ACORN_URL host>`     | Public URL of the API, also the join URL of remote agents               |
+| `ACORN_BASE_DOMAIN`            | `apps.<ACORN_URL host>`            | Base domain of the apps' platform hostnames                             |
+| `ACORN_ACME_EMAIL`             | asked                              | Email of the ACME account                                               |
+| `ACORN_VERSION`                | `sha-<commit>` in a Git checkout   | Image tag                                                               |
+| `ACORN_IMAGE_REGISTRY`         | `ghcr.io/neotamia`                 | Registry of the `ntacorn-*` images                                      |
+| `ACORN_API_IMAGE` ...          | `<registry>/ntacorn-api:<version>` | Full image references (also `WEB` and `CADDY`)                          |
+| `ACORN_INSTALL_DIR`            | `/opt/acorn`                       | Install directory                                                       |
+| `ACORN_SECRETS_DIR`            | `<install dir>/secrets`            | Secret files                                                            |
+| `ACORN_EDGE_BIND_ADDRESS`      | `0.0.0.0`                          | Address the edge listens on                                             |
+| `ACORN_EDGE_HTTP_PORT`         | `80`                               | HTTP port of the edge                                                   |
+| `ACORN_EDGE_HTTPS_PORT`        | `443`                              | HTTPS port of the edge, kept in the URLs sent to GitHub                 |
+| `ACORN_PLATFORM_SUBNET`        | `172.30.250.0/24`                  | `/24` of `acorn-platform`; the edge is its `.2`, the only proxy trusted |
+| `ACORN_LOCAL_AGENT`            | `true`                             | `false`: this host runs no app, only remote servers do                  |
+| `ACORN_DEPLOY_CONCURRENCY`     | `2`                                | Deployments run at the same time                                        |
+| `ACORN_AUTH_*`, `ACORN_SMTP_*` | empty (off)                        | Sign-in providers and mail, [above](#sign-in-providers-and-mail)        |
 
 Hostnames under `.localhost` get certificates from Caddy's own CA (`tls internal`) instead of ACME,
 which is how the install test runs.
@@ -263,8 +276,9 @@ it sent; a threshold already alerted is not sent again.
 throwaway Docker-in-Docker host (Compose project `ntacorn-loty`), and runs the installer there as on
 a fresh server, with the edge published on `127.0.0.1:18670` and `18671`. It checks the refusals,
 the non-interactive install, the secret files, `status`, the API and the web app through the edge in
-`tls internal`, the edge's read-only Docker proxy (no socket in `acorn-caddy`, writes and files
-refused), the owner bootstrap (the route answers 501 until sign-in is implemented), an app
+`tls internal`, the edge as the only trusted proxy (its fixed address, and a forged
+`X-Forwarded-For` from the web container that still lands in that container's rate-limit bucket),
+the edge's read-only Docker proxy (no socket in `acorn-caddy`, writes and files refused), the owner bootstrap (the route answers 501 until sign-in is implemented), an app
 deployed by the LocalAgent, a second run, `rotate-bootstrap`, the GitHub sign-in and SMTP password
 files (refusal of half a provider, copies and modes, what the API reads, a replaced secret, the
 provider on the login page), `upgrade` to `t2`, `uninstall`, a reinstall on the kept data and

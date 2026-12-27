@@ -209,8 +209,44 @@ describe("auth pages", () => {
 
   test("the device page normalizes the code of acorn login", async () => {
     serve(OWNER);
-    const wrapper = await mountSuspended(DeviceApproval, { route: "/auth/device?code=abcd efgh" });
+    const wrapper = await mountSuspended(DeviceApproval, { route: "/auth/device" });
     await settle();
+    await wrapper.get("#code").setValue("abcd efgh");
     expect((wrapper.get("#code").element as HTMLInputElement).value).toBe("ABCD-EFGH");
+  });
+
+  test("the device page makes the user type the code, names the client, and defaults to read and deploy (L1)", async () => {
+    const createdAt = new Date(Date.now() - 120_000).toISOString();
+    const fake = serve(OWNER, {
+      "POST /tokens/device/inspect": {
+        body: { clientName: "acorn on laptop", createdAt, expiresAt: new Date(Date.now() + 480_000).toISOString() },
+      },
+      "POST /tokens/device/approve": { status: 202, body: { accepted: true } },
+    });
+    // A code in the link is ignored: a phishing link cannot fill it in.
+    const wrapper = await mountSuspended(DeviceApproval, { route: "/auth/device?code=ABCD-EFGH" });
+    await settle();
+    expect((wrapper.get("#code").element as HTMLInputElement).value).toBe("");
+    expect(wrapper.find("#device-request").exists()).toBe(false);
+
+    await wrapper.get("#code").setValue("abcdefgh");
+    await wrapper.get("form").trigger("submit");
+    await settle();
+    const inspect = fake.calls.find(call => call.url.endsWith("/tokens/device/inspect"));
+    expect(await inspect?.clone().json()).toEqual({ userCode: "ABCD-EFGH" });
+    const shown = wrapper.get("#device-request").text();
+    expect(shown).toContain("acorn on laptop");
+    expect(shown).toContain("2 minutes ago");
+    expect((wrapper.get("#token-name").element as HTMLInputElement).value).toBe("acorn on laptop");
+
+    await wrapper.get("form").trigger("submit");
+    await settle();
+    const approve = fake.calls.find(call => call.url.endsWith("/tokens/device/approve"));
+    expect(await approve?.clone().json()).toMatchObject({
+      userCode: "ABCD-EFGH",
+      approve: true,
+      name: "acorn on laptop",
+      scopes: ["read", "deploy"],
+    });
   });
 });

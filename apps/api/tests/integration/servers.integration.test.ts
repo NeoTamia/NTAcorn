@@ -182,6 +182,8 @@ describe("agent join (I22, I23)", () => {
       certificateFingerprint: h.ca.fingerprint(joined.body.certificatePem),
       agentVersion: "0.1.0",
     });
+    // The expiry of the certificate the CA signed, which schedules the renewal (L6).
+    expect(new Date(stored.certificateExpiresAt)).toEqual(h.ca.notAfter(joined.body.certificatePem));
 
     expect(await join(joinToken)).toMatchObject({ status: 401, body: { code: "JOIN_TOKEN_INVALID" } });
     expect(await join("x".repeat(43))).toMatchObject({ status: 401, body: { code: "JOIN_TOKEN_INVALID" } });
@@ -202,6 +204,55 @@ describe("agent join (I22, I23)", () => {
     expect((await join(first.body.joinToken)).status).toBe(401);
     expect((await join(second.body.joinToken)).status).toBe(200);
     expect(await h.api("POST", `/servers/${LOCAL_SERVER_ID}/join-token`)).toMatchObject({ status: 403 });
+  });
+
+  test("a declared endpoint host is the only one the token may join from; none keeps any host (L5)", async () => {
+    const { server, joinToken, joinCommand } = await createServer({ expectedEndpointHost: "Node-3.Example.Test" });
+    expect(joinCommand).toContain("ACORN_AGENT_ENDPOINT=https://node-3.example.test:7443");
+    expect((await h.api("GET", `/servers/${server.id}`)).body.expectedEndpointHost).toBe("node-3.example.test");
+    // Another host is refused before the token is spent, and nothing is signed or pinned.
+    const issued = h.ca.issued.length;
+    const elsewhere = await join(joinToken, "https://127.0.0.1:5432");
+    expect(elsewhere).toMatchObject({ status: 422, body: { code: "VALIDATION_ERROR" } });
+    expect(h.ca.issued).toHaveLength(issued);
+    expect((await h.api("GET", `/servers/${server.id}`)).body.endpoint).toBeUndefined();
+    expect((await join(joinToken, "https://NODE-3.example.test:7443/")).status).toBe(200);
+
+    // An IPv6 host, normalized as the CA writes it; PATCH replaces the host, null accepts any.
+    const v6 = await createServer({ expectedEndpointHost: "[2001:DB8::0:1]" });
+    expect(v6.joinCommand).toContain("ACORN_AGENT_ENDPOINT=https://[2001:db8::1]:7443");
+    expect((await join(v6.joinToken, "https://[2001:db8:0::1]:7443")).status).toBe(200);
+    const patched = await createServer({ expectedEndpointHost: "10.0.0.7" });
+    const moved = await h.api("PATCH", `/servers/${patched.server.id}`, { expectedEndpointHost: "10.0.0.8" });
+    expect(moved.body.expectedEndpointHost).toBe("10.0.0.8");
+    expect((await join(patched.joinToken, "https://10.0.0.7:7443")).status).toBe(422);
+    const cleared = await h.api("PATCH", `/servers/${patched.server.id}`, { expectedEndpointHost: null });
+    expect(cleared.body.expectedEndpointHost).toBeUndefined();
+    expect((await join(patched.joinToken, "https://10.0.0.7:7443")).status).toBe(200);
+
+    // A server created without one, as before, joins from any host.
+    const open = await createServer();
+    expect(open.joinCommand).toContain("ACORN_AGENT_ENDPOINT=https://<node-address>:7443");
+    expect((await join(open.joinToken, "https://10.0.0.42:7443")).status).toBe(200);
+  });
+
+  test("the join command pins the instance CA, which any agent may read first (NTA-112)", async () => {
+    const { caCertificatePem } = await h.ca.ensure();
+    const fingerprint = h.ca.fingerprint(caCertificatePem);
+    const { server, joinCommand } = await createServer();
+    expect(joinCommand).toContain(`ACORN_CA_FINGERPRINT=${fingerprint} `);
+    const rotated = await h.api("POST", `/servers/${server.id}/join-token`);
+    expect(rotated.body.joinCommand).toContain(`ACORN_CA_FINGERPRINT=${fingerprint} `);
+    // No token: the agent reads it before sending its own.
+    const app = createApp({
+      corsOrigins: [],
+      isDatabaseReady: async () => true,
+      authenticator: createStaticTokenAuthenticator(undefined),
+      controlPlane: h.controlPlane,
+    });
+    const answer = await app.handle(new Request("http://localhost/api/v1/agents/ca"));
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ caCertificatePem });
   });
 
   test("a CSR the CA refuses leaves the token usable: only a successful join spends it", async () => {

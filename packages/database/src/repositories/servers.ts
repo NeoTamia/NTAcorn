@@ -49,6 +49,7 @@ export function toServer(row: ServerRow): Server {
     kind: row.kind as ServerKind,
     status: row.status as ServerStatus,
     endpoint: opt(row.endpoint),
+    expectedEndpointHost: opt(row.expectedEndpointHost),
     baseDomain: opt(row.baseDomain),
     certificateFingerprint: opt(row.certificateFingerprint),
     certificateExpiresAt: opt(row.certificateExpiresAt),
@@ -84,6 +85,7 @@ export function createServerRepository(db: Database): ServerRepository {
               kind: "remote",
               status: "pending",
               baseDomain: input.baseDomain ?? null,
+              expectedEndpointHost: input.expectedEndpointHost ?? null,
             })
             .returning()
       );
@@ -105,6 +107,7 @@ export function createServerRepository(db: Database): ServerRepository {
         .set({
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.baseDomain !== undefined ? { baseDomain: input.baseDomain } : {}),
+          ...(input.expectedEndpointHost !== undefined ? { expectedEndpointHost: input.expectedEndpointHost } : {}),
           updatedAt: sql`now()`,
         })
         .where(eq(servers.id, serverId))

@@ -159,6 +159,43 @@ describe("invitations", () => {
     expect(accept.status).toBe(403);
   });
 
+  test("a read-only API token cannot accept an invitation; the session can (L3)", async () => {
+    const email = address("narrowed");
+    const browser = h.browser();
+    const first = await invite(email);
+    const signUp = await browser.request("POST", "/api/v1/auth/sign-up/email", {
+      body: { email, password: "narrowed-password-123", name: "Narrowed" },
+      headers: { "x-acorn-invitation": first.token },
+    });
+    expect(signUp.status).toBe(200);
+    const created = await browser.request("POST", "/api/v1/tokens", { body: { name: "ro", scopes: ["read"] } });
+    expect(created.status).toBe(201);
+    const bearer = { authorization: `Bearer ${created.body.secret}` };
+
+    // A promotion to admin, accepted with the read-only token: refused before the handler runs.
+    const promotion = await invite(email, "admin");
+    const refused = await h.send("POST", "/api/v1/invitations/accept", {
+      body: { token: promotion.token },
+      headers: bearer,
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe("FORBIDDEN");
+    expect((await h.send("POST", "/api/v1/invitations/inspect", { body: { token: promotion.token } })).status).toBe(
+      200
+    );
+    // Reading and the read-only POST stay open to the token.
+    expect((await h.send("GET", "/api/v1/users/me", { headers: bearer })).body.principal.roles).toEqual(["member"]);
+    const validated = await h.send("POST", "/api/v1/config/validate", {
+      body: { content: "version: 1\n" },
+      headers: bearer,
+    });
+    expect(validated.status).not.toBe(403);
+
+    const accepted = await browser.request("POST", "/api/v1/invitations/accept", { body: { token: promotion.token } });
+    expect(accepted.status).toBe(200);
+    expect((await browser.request("GET", "/api/v1/users/me")).body.principal.roles).toEqual(["admin"]);
+  });
+
   test("inviting again replaces the pending invitation; revoking kills the link", async () => {
     const email = address("twice");
     const first = await invite(email);
@@ -372,7 +409,9 @@ describe("device flow of acorn login", () => {
       const stdout = new Response(cli.stdout).text();
       await until(() => /code [A-Z0-9]{4}-[A-Z0-9]{4}/.test(printed), 10_000);
       const userCode = /code ([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(printed)?.[1];
-      expect(printed).toContain(`${WEB_ORIGIN}/auth/device?code=${userCode}`);
+      // The link carries no code (L1): the user types the one printed here.
+      expect(printed).toContain(`open ${WEB_ORIGIN}/auth/device\n`);
+      expect(printed).not.toContain(`code=${userCode}`);
 
       // A wrong code is refused; the UI approves the right one, typed in lowercase.
       expect(
@@ -451,6 +490,33 @@ describe("device flow of acorn login", () => {
     expect(approve.status).toBe(401);
     const poll = await h.send("POST", "/api/v1/tokens/device/token", { body: { deviceCode: late.body.deviceCode } });
     expect(poll.body.code).toBe("TOKEN_EXPIRED");
+  });
+
+  test("the approval page sees the client's name and age, never in the link (L1)", async () => {
+    const started = await h.send("POST", "/api/v1/tokens/device", { body: { clientName: "acorn on laptop" } });
+    expect(started.status).toBe(201);
+    expect(started.body.verificationUrl).toBe(`${WEB_ORIGIN}/auth/device`);
+    const { userCode } = started.body;
+    const inspected = await owner.request("POST", "/api/v1/tokens/device/inspect", { body: { userCode } });
+    expect(inspected.status).toBe(200);
+    expect(inspected.body.clientName).toBe("acorn on laptop");
+    const age = Date.now() - new Date(inspected.body.createdAt).getTime();
+    expect(age).toBeGreaterThanOrEqual(-5_000);
+    expect(age).toBeLessThan(60_000);
+    expect(new Date(inspected.body.expiresAt).getTime()).toBeGreaterThan(Date.now());
+    expect(Object.keys(inspected.body).toSorted()).toEqual(["clientName", "createdAt", "expiresAt"]);
+
+    // An unknown code, or one already decided, shows nothing.
+    const unknown = await owner.request("POST", "/api/v1/tokens/device/inspect", { body: { userCode: "ZZZZ-ZZZZ" } });
+    expect(unknown.status).toBe(401);
+    expect(unknown.body.code).toBe("TOKEN_EXPIRED");
+    await owner.request("POST", "/api/v1/tokens/device/approve", { body: { userCode, approve: false } });
+    const decided = await owner.request("POST", "/api/v1/tokens/device/inspect", { body: { userCode } });
+    expect(decided.status).toBe(401);
+
+    // Anonymous callers learn nothing.
+    const anonymous = await h.send("POST", "/api/v1/tokens/device/inspect", { body: { userCode } });
+    expect(anonymous.status).toBe(401);
   });
 
   test("only hashes of the codes are stored", async () => {

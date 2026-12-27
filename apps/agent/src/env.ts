@@ -18,6 +18,11 @@ export interface AgentEnv {
   /** Development only (ACORN_ALLOW_HTTP_CONTROL_PLANE=true): lets the first join use plain HTTP. */
   allowHttpControlPlane: boolean;
   /**
+   * ACORN_CA_FINGERPRINT (NTA-112): SHA-256 of the instance CA, from the join command, lowercase hex
+   * without colons. The first join refuses a control plane whose CA has another one.
+   */
+  caFingerprint: string | undefined;
+  /**
    * ACORN_JOIN_TOKEN_FILE, else ACORN_JOIN_TOKEN: first start only; the saved state makes it
    * unnecessary afterwards.
    */
@@ -90,6 +95,10 @@ export async function loadAgentEnv(source: EnvSource = process.env): Promise<Age
   if (joinToken !== undefined && (joinToken.length < 32 || joinToken.length > 256))
     throw new Error("The join token (ACORN_JOIN_TOKEN or ACORN_JOIN_TOKEN_FILE) must hold 32 to 256 characters");
 
+  const caFingerprint = source.ACORN_CA_FINGERPRINT?.replaceAll(":", "").toLowerCase() || undefined;
+  if (caFingerprint !== undefined && !/^[0-9a-f]{64}$/.test(caFingerprint))
+    throw new Error("ACORN_CA_FINGERPRINT must be the SHA-256 of the instance CA, 64 hex characters");
+
   const edgeContainer = source.ACORN_EDGE_CONTAINER || DEFAULT_EDGE_CONTAINER;
   // Port 0 picks a free port (tests).
   const listen = parseHostPort(source.ACORN_AGENT_LISTEN || DEFAULT_LISTEN, "ACORN_AGENT_LISTEN", undefined, true);
@@ -102,6 +111,7 @@ export async function loadAgentEnv(source: EnvSource = process.env): Promise<Age
   return {
     controlPlaneUrl,
     allowHttpControlPlane: source.ACORN_ALLOW_HTTP_CONTROL_PLANE === "true",
+    caFingerprint,
     joinToken,
     endpoint,
     listen,

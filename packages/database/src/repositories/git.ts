@@ -19,7 +19,7 @@ import {
   type UpdateDeployTrigger,
   type ExternalDeployment,
 } from "@neotamia/ntacorn-contracts";
-import { eq, lt, sql } from "drizzle-orm";
+import { and, eq, lt, or, sql } from "drizzle-orm";
 import type { Database } from "../client";
 import { webhookDeliveries } from "../schema";
 import type { SecretCipher } from "./cipher";
@@ -200,12 +200,13 @@ export interface ExternalDeploymentRepository extends ExternalDeploymentStore {
 
 export interface WebhookDeliveryRepository {
   /**
-   * True the first time a delivery id is seen within the retention (I31), false for a redelivery.
-   * An id older than the retention counts as new again. One statement: concurrent deliveries of
-   * the same id get exactly one true.
+   * True the first time a delivery id, and the SHA-256 of its body when given (security review
+   * L10), are seen within the retention (I31); false for a redelivery, or for a body already
+   * received under another id. Entries older than the retention count as new again. Concurrent
+   * deliveries of the same id or body get exactly one true.
    */
   record(
-    input: { deliveryId: string; provider: GitProviderKind; event: string },
+    input: { deliveryId: string; provider: GitProviderKind; event: string; bodySha256?: string | undefined },
     options?: { retentionMs?: number | undefined }
   ): Promise<boolean>;
   /** Forgets a delivery that could not be queued, so that GitHub's redelivery is handled. */
@@ -222,16 +223,21 @@ export function createWebhookDeliveryRepository(db: Database): WebhookDeliveryRe
   return {
     async record(input, options) {
       const retentionMs = options?.retentionMs ?? WEBHOOK_DELIVERY_RETENTION_MS;
-      // The insert wins for a new id; the conditional update only for an id past the retention.
-      // A redelivery within it matches neither and returns no row.
+      // What is past the retention is forgotten first; then the insert wins only when neither the
+      // id nor the body is known (any unique conflict returns no row), atomically.
+      const same = input.bodySha256
+        ? or(eq(webhookDeliveries.deliveryId, input.deliveryId), eq(webhookDeliveries.bodySha256, input.bodySha256))
+        : eq(webhookDeliveries.deliveryId, input.deliveryId);
+      await db.delete(webhookDeliveries).where(and(same, olderThan(retentionMs)));
       const rows = await db
         .insert(webhookDeliveries)
-        .values({ deliveryId: input.deliveryId, provider: input.provider, event: input.event })
-        .onConflictDoUpdate({
-          target: webhookDeliveries.deliveryId,
-          set: { provider: input.provider, event: input.event, receivedAt: sql`now()` },
-          setWhere: olderThan(retentionMs),
+        .values({
+          deliveryId: input.deliveryId,
+          provider: input.provider,
+          event: input.event,
+          bodySha256: input.bodySha256 ?? null,
         })
+        .onConflictDoNothing()
         .returning({ deliveryId: webhookDeliveries.deliveryId });
       return rows.length === 1;
     },

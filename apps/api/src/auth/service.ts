@@ -17,7 +17,9 @@ import {
   type CreateInvitationResult,
   type CurrentPrincipal,
   type DeviceLogin,
+  type DeviceLoginRequest,
   type DeviceLoginResult,
+  type InspectDeviceLogin,
   type Invitation,
   type InvitationList,
   type InvitationPreview,
@@ -545,7 +547,8 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
       return {
         deviceCode,
         userCode,
-        verificationUrl: `${webUrl()}/auth/device?code=${userCode}`,
+        // No code in the link (security review L1): the user types the one their terminal shows.
+        verificationUrl: `${webUrl()}/auth/device`,
         expiresAt,
         interval: DEVICE_POLL_INTERVAL_S,
       };
@@ -568,6 +571,16 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
         // The user went away between the approval and the poll.
         throw new AcornError("TOKEN_EXPIRED", "The device code can no longer be used");
       }
+    },
+    /**
+     * Signed in: the request behind the code the user typed (security review L1), so that the
+     * approval page names the client and says when it asked. TOKEN_EXPIRED as for the approval.
+     */
+    async inspectDeviceLogin(principal: Principal, input: InspectDeviceLogin): Promise<DeviceLoginRequest> {
+      userOf(principal);
+      const request = await repositories.deviceLogins.inspect(hashToken(normalizeUserCode(input.userCode)));
+      if (!request) throw new AcornError("TOKEN_EXPIRED", "The code is unknown or expired");
+      return request;
     },
     /** Signed in: the UI approves or denies the user code for the caller. */
     async approveDeviceLogin(principal: Principal, input: ApproveDeviceLogin): Promise<Accepted> {

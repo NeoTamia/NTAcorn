@@ -19,7 +19,11 @@ import type { ConfigVariable } from "./config";
 
 const strict = { additionalProperties: false } as const;
 const Name = Type.String({ minLength: 1, maxLength: 100 });
-const Url = Type.String({ pattern: "^https?://", maxLength: 2048 });
+/**
+ * An http(s) URL without userinfo (security review L9): `https://user:pass@vault` would keep a
+ * credential in the endpoint, which the API shows, outside the encrypted settings.
+ */
+const Url = Type.String({ pattern: "^https?://[^/?#@\\s]+([/?#]\\S*)?$", maxLength: 2048 });
 const Credential = Type.String({ minLength: 1, maxLength: 8192 });
 const list = <T extends Parameters<typeof Type.Array>[0]>(item: T) => Type.Object({ items: Type.Array(item) }, strict);
 
@@ -360,7 +364,26 @@ export type UpdateSecretProvider = Static<typeof UpdateSecretProviderSchema>;
 
 /** `settings.kind` must match the provider kind. */
 export function validateSecretProviderSettings(kind: SecretProviderKind, settings: SecretProviderSettings): Issue[] {
-  return settings.kind === kind ? [] : [issue("/settings/kind", "VALIDATION_ERROR", `Settings of a ${kind} provider`)];
+  if (settings.kind !== kind) return [issue("/settings/kind", "VALIDATION_ERROR", `Settings of a ${kind} provider`)];
+  const urls: [string, string | undefined][] =
+    settings.kind === "infisical"
+      ? [["siteUrl", settings.siteUrl]]
+      : settings.kind === "doppler"
+        ? [["apiUrl", settings.apiUrl]]
+        : settings.kind === "vault"
+          ? [["address", settings.address]]
+          : [];
+  return urls.flatMap(([field, value]) => {
+    if (value === undefined) return [];
+    let url: URL | undefined;
+    try {
+      url = new URL(value);
+    } catch {
+      url = undefined;
+    }
+    if (url && url.username === "" && url.password === "") return [];
+    return [issue(`/settings/${field}`, "VALIDATION_ERROR", "A URL without credentials (no user:password@)")];
+  });
 }
 
 /** POST /secret-providers/:providerId/bindings. `scope.kind` must be the provider kind. */

@@ -313,7 +313,8 @@
             </p>
           </div>
           <div class="flex items-center gap-2">
-            <UiButton variant="outline" size="sm" @click="selected = provider">Bindings</UiButton>
+            <!-- L9: only owners read the bindings (manageInstance). -->
+            <UiButton v-if="canManage" variant="outline" size="sm" @click="selected = provider">Bindings</UiButton>
             <UiButton
               v-if="canManage"
               variant="outline"

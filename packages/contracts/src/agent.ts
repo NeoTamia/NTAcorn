@@ -46,6 +46,14 @@ export const AGENT_PATHS = {
 } as const;
 /** On the control plane, without the admin token: the join token authenticates the call. */
 export const AGENT_JOIN_PATH = "/api/v1/agents/join";
+/**
+ * On the control plane, public (NTA-112): the instance CA certificate, which an agent compares
+ * with ACORN_CA_FINGERPRINT before it sends its join token and its CSR.
+ */
+export const AGENT_CA_PATH = "/api/v1/agents/ca";
+
+export const AgentCaSchema = Type.Object({ caCertificatePem: Pem }, strict);
+export type AgentCa = Static<typeof AgentCaSchema>;
 
 // Join (spec M2 4.3).
 

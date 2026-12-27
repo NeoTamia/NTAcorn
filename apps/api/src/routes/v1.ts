@@ -1,5 +1,6 @@
 import {
   AcceptedSchema,
+  AgentCaSchema,
   CreateDeploymentSchema,
   CreateDeployTriggerSchema,
   CreateGitAppManifestSchema,
@@ -124,6 +125,8 @@ export function v1Routes({
       .post("/agents/join", { body: JoinRequestSchema, response: responses({ 200: JoinResponseSchema }) }, ({ body }) =>
         servers.join(body)
       )
+      // NTA-112: the instance CA certificate is public; an agent checks its fingerprint first.
+      .get("/agents/ca", { response: responses({ 200: AgentCaSchema }) }, () => servers.caCertificate())
       // GitHub webhooks (spec M3 4): authenticated by the HMAC of the raw body (I31), so the body is
       // kept as bytes. 202 at once; the events are processed from a Redis queue.
       .post(
