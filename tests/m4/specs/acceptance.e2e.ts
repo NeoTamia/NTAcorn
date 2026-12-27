@@ -515,8 +515,17 @@ test("[5] Live logs, restart and terminal (admin) from the UI", async ({ browser
       .getByRole("alertdialog", { name: "Restart this resource?" })
       .getByRole("button", { name: "Restart" })
       .click();
-    // The API answers once the agent restarted the containers: slower on a CI runner.
-    await expect(page.getByRole("status").filter({ hasText: "Restart requested" })).toBeVisible({ timeout: 90_000 });
+    // The API answers once the agent restarted the containers, a long request that the browser may
+    // lose while the edge reloads (the dialog then says the API cannot be reached). Either way the
+    // proof is the container's new start time, checked right after.
+    const requested = page.getByRole("status").filter({ hasText: "Restart requested" });
+    const lost = page
+      .getByRole("alertdialog", { name: "Restart this resource?" })
+      .getByText("The API cannot be reached");
+    await expect(requested.or(lost)).toBeVisible({ timeout: 90_000 });
+    if (await lost.isVisible()) {
+      test.info().annotations.push({ type: "note", description: "restart: the browser lost the API response" });
+    }
   });
   await expect
     .poll(async () => (await productionContainer()).startedAt, { timeout: 120_000 })
