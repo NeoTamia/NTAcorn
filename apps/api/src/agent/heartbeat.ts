@@ -106,10 +106,11 @@ export function createHeartbeatMonitor(options: HeartbeatOptions): HeartbeatMoni
 
   async function seen(server: Server, answer: AgentHealth): Promise<Server | null> {
     misses.delete(server.id);
+    // The certificate expiry the agent reports is not stored (L6): the join and the renewal store
+    // the one of the certificate the CA signed, which schedules the renewal.
     const marked = await servers.markSeen(server.id, {
       agentVersion: answer.agentVersion,
       dockerVersion: answer.dockerVersion,
-      certificateExpiresAt: answer.certificateExpiresAt ? new Date(answer.certificateExpiresAt) : undefined,
     });
     if (!marked) return null;
     if (marked.status === "online" || marked.status === "removing") {

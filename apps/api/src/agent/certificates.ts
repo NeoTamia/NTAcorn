@@ -298,7 +298,8 @@ export function createCertificateRenewal(options: CertificateRenewalOptions): Ce
     }
     const pinned = await repositories.servers.setIdentity(server.id, {
       certificateFingerprint: signed,
-      certificateExpiresAt: new Date(installed.notAfter),
+      // The expiry of the certificate signed and pinned, not the one the agent reports (L6).
+      certificateExpiresAt: ca.notAfter(certificatePem),
     });
     if (!pinned) throw new AcornError("SERVER_NOT_FOUND", `Server ${server.id} not found`);
     // The registry closes the connection pinned to the old certificate and builds a new one.
@@ -313,12 +314,15 @@ export function createCertificateRenewal(options: CertificateRenewalOptions): Ce
 
   async function renewDue(): Promise<Server[]> {
     const limit = now().getTime() + renewBeforeMs;
+    // No certificate of this CA lives longer than LEAF_CERTIFICATE_DAYS: a later expiry was reported
+    // by the agent before lot J8 (L6), and the certificate is renewed so that the CA sets it.
+    const latest = now().getTime() + LEAF_CERTIFICATE_DAYS * DAY_MS + DAY_MS;
     const due = (await repositories.servers.list()).filter(
       server =>
         server.kind === "remote" &&
         server.status === "online" &&
         server.certificateExpiresAt !== undefined &&
-        server.certificateExpiresAt.getTime() <= limit
+        (server.certificateExpiresAt.getTime() <= limit || server.certificateExpiresAt.getTime() > latest)
     );
     const renewed: Server[] = [];
     for (const server of due) {

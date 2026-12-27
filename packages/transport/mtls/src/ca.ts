@@ -1,4 +1,4 @@
-import { generateKeyPair, randomBytes } from "node:crypto";
+import { createPublicKey, generateKeyPair, randomBytes } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,16 @@ import {
 } from "@neotamia/ntacorn-contracts";
 import { certificateFingerprint, certificateMatchesKey, inspectCertificate } from "./certificate";
 import { assertSubject, sanEntry } from "./names";
-import { CA_CONFIG, caCertificateArgs, csrArgs, leafExtensions, runOpenssl, signArgs, verifyCsrArgs } from "./openssl";
+import {
+  CA_CONFIG,
+  caCertificateArgs,
+  csrArgs,
+  csrPublicKeyArgs,
+  leafExtensions,
+  runOpenssl,
+  signArgs,
+  verifyCsrArgs,
+} from "./openssl";
 
 const generateKeyPairAsync = promisify(generateKeyPair);
 const MAX_LEAF_DAYS = 3_650;
@@ -65,6 +74,19 @@ export interface OpensslCertificateAuthorityOptions {
 export interface OpensslCertificateAuthority extends CertificateAuthority {
   /** Paths of the CA files, for diagnostics. */
   readonly paths: { key: string; certificate: string };
+}
+
+/**
+ * M2-C: agent keys are ECDSA P-256 (security review L6). The CSR's own key is checked, so an agent
+ * cannot get an RSA, Ed25519 or other-curve key certified by the instance CA.
+ */
+function isEcdsaP256(publicKeyPem: string): boolean {
+  try {
+    const key = createPublicKey(publicKeyPem);
+    return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1";
+  } catch {
+    return false;
+  }
 }
 
 function assertDays(days: number): number {
@@ -194,11 +216,15 @@ export function createOpensslCertificateAuthority(
       const days = assertDays(signOptions.days);
       if (!csrPem.includes("-----BEGIN CERTIFICATE REQUEST-----"))
         throw new AcornError("VALIDATION_ERROR", "Not a PEM certificate signing request");
+      let publicKeyPem: string;
       try {
         await runOpenssl(openssl, verifyCsrArgs(), csrPem);
+        publicKeyPem = await runOpenssl(openssl, csrPublicKeyArgs(), csrPem);
       } catch {
         throw new AcornError("VALIDATION_ERROR", "The certificate signing request is invalid");
       }
+      if (!isEcdsaP256(publicKeyPem))
+        throw new AcornError("VALIDATION_ERROR", "The certificate signing request must hold an ECDSA P-256 key");
       return sign(csrPem, { subject, sans: signOptions.sans, days, usage: "server" });
     },
 
@@ -211,5 +237,6 @@ export function createOpensslCertificateAuthority(
     },
 
     fingerprint: certificateFingerprint,
+    notAfter: certificatePem => inspectCertificate(certificatePem).notAfter,
   };
 }

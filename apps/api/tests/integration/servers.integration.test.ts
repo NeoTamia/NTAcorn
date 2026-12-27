@@ -182,6 +182,8 @@ describe("agent join (I22, I23)", () => {
       certificateFingerprint: h.ca.fingerprint(joined.body.certificatePem),
       agentVersion: "0.1.0",
     });
+    // The expiry of the certificate the CA signed, which schedules the renewal (L6).
+    expect(new Date(stored.certificateExpiresAt)).toEqual(h.ca.notAfter(joined.body.certificatePem));
 
     expect(await join(joinToken)).toMatchObject({ status: 401, body: { code: "JOIN_TOKEN_INVALID" } });
     expect(await join("x".repeat(43))).toMatchObject({ status: 401, body: { code: "JOIN_TOKEN_INVALID" } });

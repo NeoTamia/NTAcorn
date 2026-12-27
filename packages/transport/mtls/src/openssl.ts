@@ -54,6 +54,9 @@ export function csrArgs(input: { subject: string; sans: readonly string[] }): st
 /** Checks the self-signature of the CSR read on stdin. */
 export const verifyCsrArgs = (): string[] => ["req", "-verify", "-noout", "-in", STDIN];
 
+/** Prints the public key (SPKI PEM) of the CSR read on stdin. */
+export const csrPublicKeyArgs = (): string[] => ["req", "-noout", "-pubkey", "-in", STDIN];
+
 export interface SignArgs {
   caCertificatePath: string;
   caKeyPath: string;

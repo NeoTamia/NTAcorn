@@ -161,8 +161,8 @@ export function createServerService(dependencies: ControlPlaneDependencies) {
       const pinned = await repositories.servers.setIdentity(server.id, {
         endpoint: request.endpoint.replace(/\/$/, ""),
         certificateFingerprint: ca.fingerprint(certificatePem),
-        // Until the first heartbeat reports the exact notAfter of the certificate.
-        certificateExpiresAt: new Date(Date.now() + LEAF_CERTIFICATE_DAYS * 86_400_000),
+        // The expiry of the certificate just signed, which the renewal follows (L6).
+        certificateExpiresAt: ca.notAfter(certificatePem),
         agentVersion: request.agentVersion,
       });
       if (!pinned) throw new AcornError("JOIN_TOKEN_INVALID", "The join token is unknown, expired or already used");

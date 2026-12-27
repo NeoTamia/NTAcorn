@@ -131,6 +131,16 @@ describe("heartbeat monitor", () => {
     expect(rows.get(ID)?.status).toBe("offline");
   });
 
+  test("the certificate expiry an agent reports is never stored (L6)", async () => {
+    const agent = createFakeAgent();
+    agent.health = async () => ({ ok: true, runtime: "docker", certificateExpiresAt: "2099-01-01T00:00:00.000Z" });
+    const pinned = new Date(Date.now() + 10 * 86_400_000);
+    const { rows, heartbeat } = monitor(agent, { certificateExpiresAt: pinned });
+    await heartbeat.tick();
+    expect(rows.get(ID)?.lastSeenAt).toBeInstanceOf(Date);
+    expect(rows.get(ID)?.certificateExpiresAt).toEqual(pinned);
+  });
+
   test("a refused port, a TLS failure, a bad answer and a timeout read the same (L5)", async () => {
     // Whoever holds the join token chooses the endpoint: the heartbeat must not tell open ports apart.
     const failures: (() => Promise<never>)[] = [
@@ -250,7 +260,32 @@ describe("certificate renewal", () => {
     expect((await job.renewDue()).map(server => server.id)).toEqual([ID]);
     expect(ca.issued).toEqual([{ subject: "agent:node-2", sans: ["10.0.0.2"], days: 90 }]);
     expect(rows.get(ID)?.certificateFingerprint).not.toBe("a".repeat(64));
-    expect(rows.get(ID)?.certificateExpiresAt).toEqual(new Date("2027-03-25T00:00:00.000Z"));
+  });
+
+  test("the stored expiry is the signed certificate's, never the one the agent reports (L6)", async () => {
+    let installed = "";
+    const { rows, ca, job } = renewal(async (pem: string) => {
+      installed = pem;
+      return {
+        fingerprint: new Bun.CryptoHasher("sha256").update(pem).digest("hex"),
+        notAfter: "2099-01-01T00:00:00.000Z",
+      };
+    });
+    expect(await job.renewDue()).toHaveLength(1);
+    expect(rows.get(ID)?.certificateExpiresAt).toEqual(ca.notAfter(installed));
+    expect(rows.get(ID)?.certificateExpiresAt?.getTime()).toBeLessThan(Date.now() + 91 * 86_400_000);
+  });
+
+  test("an expiry no certificate of the CA can have is renewed at once (L6)", async () => {
+    const { rows, job } = renewal(async (pem: string) => ({
+      fingerprint: new Bun.CryptoHasher("sha256").update(pem).digest("hex"),
+      notAfter: "2099-01-01T00:00:00.000Z",
+    }));
+    // An agent reported this before lot J8; the CA signs for 90 days at most.
+    const row = rows.get(ID);
+    if (row) rows.set(ID, { ...row, certificateExpiresAt: new Date("2099-01-01T00:00:00.000Z") });
+    expect((await job.renewDue()).map(server => server.id)).toEqual([ID]);
+    expect(rows.get(ID)?.certificateExpiresAt?.getTime()).toBeLessThan(Date.now() + 91 * 86_400_000);
   });
 
   test("the pin is the certificate the CA signed: another reported fingerprint keeps the old pin (L4)", async () => {
