@@ -56,17 +56,58 @@ RUN apt-get update \
     && test "$(awk -F: '$1 == "fpr" { print $10; exit }' /tmp/docker.keys)" = "${DOCKER_APT_KEY_FINGERPRINT}" \
     && gpg --dearmor --output /docker.gpg /tmp/docker.asc
 
+# The Compose and Buildx plugins, rebuilt from their release tags with a current Go toolchain and
+# dependencies raised above what upstream requires, to clear fixed HIGH vulnerabilities that the image
+# scan rejects (lot J9): Docker's packages of the same versions embed Go 1.27.4, golang.org/x/net
+# v0.60.0 (Compose) or v0.62.0 (Buildx) and github.com/moby/go-archive v0.2.0 (Buildx). Each tag is
+# checked against its commit. The version flags match the official builds, so `docker compose version`
+# and `docker buildx version` report the release. Drop an override once the upstream release requires
+# that version itself (its go.mod, and its Dockerfile's GO_VERSION for Go), and go back to the
+# docker-compose-plugin or docker-buildx-plugin package once nothing is left to override.
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS docker-plugin-base
+ENV CGO_ENABLED=0
+# golang.org/x/net: v0.64.0 for both plugins (Compose v5.8.1 requires v0.60.0, Buildx v0.39.1 v0.62.0).
+ARG GOLANG_X_NET_VERSION=v0.64.0
+WORKDIR /src
+
+FROM docker-plugin-base AS docker-compose-build
+ARG DOCKER_COMPOSE_VERSION=v5.8.1
+ARG DOCKER_COMPOSE_COMMIT=60046ef6022f64924562cb01806aaee0353ea5a1
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    git clone --quiet --depth 1 --branch "${DOCKER_COMPOSE_VERSION}" https://github.com/docker/compose.git . \
+    && test "$(git rev-parse HEAD)" = "${DOCKER_COMPOSE_COMMIT}" \
+    && go get "golang.org/x/net@${GOLANG_X_NET_VERSION}" \
+    && go build -trimpath \
+        -ldflags "-w -X github.com/docker/compose/v5/internal.Version=${DOCKER_COMPOSE_VERSION}" \
+        -o /out/docker-compose ./cmd
+
+FROM docker-plugin-base AS docker-buildx-build
+ARG DOCKER_BUILDX_VERSION=v0.39.1
+ARG DOCKER_BUILDX_COMMIT=334b63fe2bb0f0e89a8fd067704a0d113f57ec25
+# github.com/moby/go-archive: v0.3.3 (Buildx v0.39.1 requires v0.2.0, fixed in v0.3.0).
+ARG MOBY_GO_ARCHIVE_VERSION=v0.3.3
+# Buildx vendors its dependencies: the vendor directory follows go.mod after the upgrade.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    git clone --quiet --depth 1 --branch "${DOCKER_BUILDX_VERSION}" https://github.com/docker/buildx.git . \
+    && test "$(git rev-parse HEAD)" = "${DOCKER_BUILDX_COMMIT}" \
+    && go get "golang.org/x/net@${GOLANG_X_NET_VERSION}" "github.com/moby/go-archive@${MOBY_GO_ARCHIVE_VERSION}" \
+    && go mod vendor \
+    && go build -trimpath \
+        -ldflags "-s -w -X github.com/docker/buildx/version.Version=${DOCKER_BUILDX_VERSION} -X github.com/docker/buildx/version.Revision=${DOCKER_BUILDX_COMMIT} -X github.com/docker/buildx/version.Package=github.com/docker/buildx" \
+        -o /out/docker-buildx ./cmd/buildx
+
 # The control plane drives the local Docker engine (LocalAgent) and acorn-agent the engine of its node
 # (M2): both need the Docker CLI with the Compose and Buildx plugins to apply emitted Compose files and
 # build, git to fetch sources, and openssl for the instance CA and the agent key and CSR (M2-C). The
-# Docker tools come from Docker's APT repository at pinned versions (NTA-89): Debian's lag behind the
-# minimum API version of current engines. The socket itself is mounted at run time. /var/lib/acorn
-# holds the API worker state (ACORN_STATE_DIR in compose.production.yaml) or the agent key,
-# certificates and runtime state: a named volume mounted there starts with the bun user's ownership.
+# Docker CLI comes from Docker's APT repository at a pinned version (NTA-89): Debian's lags behind the
+# minimum API version of current engines. The plugins are the builds above (lot J9). The socket itself
+# is mounted at run time. /var/lib/acorn holds the API worker state (ACORN_STATE_DIR in
+# compose.production.yaml) or the agent key, certificates and runtime state: a named volume mounted
+# there starts with the bun user's ownership.
 FROM runtime AS docker-runtime
 ARG DOCKER_CLI_VERSION=5:29.10.2-1~debian.13~trixie
-ARG DOCKER_COMPOSE_VERSION=5.8.1-1~debian.13~trixie
-ARG DOCKER_BUILDX_VERSION=0.39.1-1~debian.13~trixie
 COPY --from=docker-apt-key /docker.gpg /etc/apt/keyrings/docker.gpg
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates git openssl \
@@ -74,13 +115,12 @@ RUN apt-get update \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian ${VERSION_CODENAME} stable" \
         > /etc/apt/sources.list.d/docker.list \
     && apt-get update \
-    && apt-get install --yes --no-install-recommends \
-        "docker-ce-cli=${DOCKER_CLI_VERSION}" \
-        "docker-compose-plugin=${DOCKER_COMPOSE_VERSION}" \
-        "docker-buildx-plugin=${DOCKER_BUILDX_VERSION}" \
+    && apt-get install --yes --no-install-recommends "docker-ce-cli=${DOCKER_CLI_VERSION}" \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /var/lib/acorn \
     && chown bun:bun /var/lib/acorn
+COPY --from=docker-compose-build /out/docker-compose /usr/libexec/docker/cli-plugins/docker-compose
+COPY --from=docker-buildx-build /out/docker-buildx /usr/libexec/docker/cli-plugins/docker-buildx
 
 FROM docker-runtime AS api
 COPY --from=api-build --chown=bun:bun /app/apps/api/dist ./dist

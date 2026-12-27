@@ -661,7 +661,8 @@ Left open, turned into tickets (20, 21, 22 and 24 resolved by lot J, `lot/j-m1-f
     that raises its minimum API version above 1.45. **Resolved (NTA-89)**: the `docker-runtime`
     stage installs `docker-ce-cli` 29.10.2 (API 1.57), `docker-compose-plugin` 5.8.1 and
     `docker-buildx-plugin` 0.39.1 from Docker's APT repository, pinned, with its key checked against
-    the published fingerprint in a throwaway stage (no gpg in the images).
+    the published fingerprint in a throwaway stage (no gpg in the images). Since lot J9 (224) the two
+    plugins are rebuilt from source instead of installed from APT.
 58. **CLI `resource restart` and `resource stop`** were added by lot O (criterion 4).
 
 ### Found during lot J2 (M2 follow-ups)
@@ -1419,3 +1420,23 @@ conflict do nothing`, instead of the conditional update of the delivery id.
      `ntacorn-j8-m2` (edge `ntacorn-j8-m2-edge`, node `ntacorn-j8-m2-node2`, network
      `acorn-platform-j8m2`, edge container `acorn-caddy-j8m2`), PostgreSQL 55711, Redis 56721, API
      18980, agent 18981, node edge 18982 and 18983, local edge 18984 and 18985.
+
+### Found during lot J9 (Docker plugins)
+
+224. **The image scan rejected the Docker plugins**: Docker's `docker-compose-plugin` 5.8.1 and
+     `docker-buildx-plugin` 0.39.1, already the latest releases, embed Go 1.27.4 and
+     `golang.org/x/net` v0.60.0 or v0.62.0, and Buildx `github.com/moby/go-archive` v0.2.0: seven
+     fixed HIGH each in Trivy. `docker/Dockerfile` now builds them, as `deploy/caddy` builds Caddy,
+     in the stages `docker-compose-build` and `docker-buildx-build` (`golang:1.27.5-trixie`, pinned
+     by digest): a clone of tag `v5.8.1` and `v0.39.1` checked against its commit, `go get` of
+     `golang.org/x/net` v0.64.0 (and `github.com/moby/go-archive` v0.3.3 for Buildx, which vendors
+     its modules), and a static build (`CGO_ENABLED=0`) with the official version flags.
+     `docker-runtime` keeps `docker-ce-cli` from APT (its binary scans clean) and copies the two
+     plugins into `/usr/libexec/docker/cli-plugins/`. The Dockerfile comments say when to drop each
+     override. A cold build of the `agent` target went from 57 to 88 seconds (Buildx, about 70
+     seconds, is the longest step and runs alongside the Bun stages); cached layers skip it.
+225. **Ports of J9**: the install test ran as `ntacorn-lotj9-install` on 18995 and 18996
+     (`LOTY_*`); the M2 acceptance as `ntacorn-j9-m2` (edge `ntacorn-j9-m2-edge`, node
+     `ntacorn-j9-m2-node2`, network `acorn-platform-j9m2`, edge container `acorn-caddy-j9m2`),
+     PostgreSQL 55730, Redis 56740, API 18997, agent 18998, node edge 18999 and 19096, local edge
+     19097 and 19098.

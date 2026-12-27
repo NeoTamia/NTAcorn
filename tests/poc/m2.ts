@@ -732,7 +732,8 @@ async function criteria(): Promise<void> {
       const [major, minor] = (/OpenSSL (\d+)\.(\d+)/.exec(openssl) ?? []).slice(1).map(Number);
       check(major !== undefined && minor !== undefined && major >= 3, `the agent image has ${openssl}`);
       evidence.push(`agent image ${AGENT_IMAGE}: ${openssl} (3.0 or later)`);
-      // NTA-89: the Docker CLI and its plugins come from Docker's APT repository, not Debian's.
+      // NTA-89: the Docker CLI comes from Docker's APT repository, not Debian's; lot J9 rebuilds
+      // the Compose and Buildx plugins from their release tags.
       const tools = await Promise.all(
         [
           ["docker", "version", "--format", "{{.Client.Version}} (API {{.Client.APIVersion}})"],
