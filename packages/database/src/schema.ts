@@ -104,6 +104,8 @@ export const servers = pgTable(
     status: text("status").notNull().default("pending"),
     // https://host:port of a remote agent, declared when it joins.
     endpoint: text("endpoint"),
+    // Host the endpoint must have at the join, declared at creation (security review L5).
+    expectedEndpointHost: text("expected_endpoint_host"),
     // Overrides the instance base domain for platform hostnames (M2-F).
     baseDomain: text("base_domain"),
     // SHA-256 of the agent certificate, pinned at join and renewal (I23).

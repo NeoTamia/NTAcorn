@@ -40,6 +40,12 @@ export function canTransitionServer(from: ServerStatus, to: ServerStatus): boole
 
 /** Public URL of an agent, `https://host:port`, declared when it joins. */
 export const ServerEndpointSchema = Type.String({ pattern: "^https://[^/?#\\s]+(:[0-9]{1,5})?/?$", maxLength: 2048 });
+/**
+ * Host (DNS name or IP address, IPv6 with or without brackets, no port) the agent of a server must declare in
+ * its endpoint when it joins (security review L5): the join token alone no longer chooses where the
+ * heartbeat connects. Compared case-insensitively.
+ */
+export const EndpointHostSchema = Type.String({ pattern: "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.:-]+)$", maxLength: 253 });
 /** SHA-256 of the DER certificate, lowercase hex without separators. */
 export const CertificateFingerprintSchema = Type.String({ pattern: "^[0-9a-f]{64}$" });
 /** Join token in clear, returned once at creation or rotation; only its SHA-256 is stored (I22). */
@@ -73,6 +79,8 @@ export const ServerSchema = Type.Object(
     kind: ServerKindSchema,
     status: ServerStatusSchema,
     endpoint: Type.Optional(ServerEndpointSchema),
+    /** The host the agent's endpoint must have at the join (L5). Absent: any host is accepted. */
+    expectedEndpointHost: Type.Optional(EndpointHostSchema),
     /** Overrides the instance base domain for the platform hostnames of this server (M2-F). */
     baseDomain: Type.Optional(HostnameSchema),
     certificateFingerprint: Type.Optional(CertificateFingerprintSchema),
@@ -92,16 +100,31 @@ export type ServerList = StaticDecode<typeof ServerListSchema>;
 
 export const ServerParamsSchema = Type.Object({ serverId: IdSchema }, strict);
 
-/** POST /servers: creates a `pending` remote server and its first join token. */
+/**
+ * POST /servers: creates a `pending` remote server and its first join token. `expectedEndpointHost`
+ * (optional, L5) is the host the agent's endpoint must have when it joins.
+ */
 export const CreateServerSchema = Type.Object(
-  { slug: SlugSchema, name: Name, baseDomain: Type.Optional(HostnameSchema) },
+  {
+    slug: SlugSchema,
+    name: Name,
+    baseDomain: Type.Optional(HostnameSchema),
+    expectedEndpointHost: Type.Optional(EndpointHostSchema),
+  },
   strict
 );
 export type CreateServer = Static<typeof CreateServerSchema>;
 
-/** PATCH /servers/:serverId. A null baseDomain falls back to the instance base domain. */
+/**
+ * PATCH /servers/:serverId. A null baseDomain falls back to the instance base domain; a null
+ * expectedEndpointHost accepts any host at the next join.
+ */
 export const UpdateServerSchema = Type.Object(
-  { name: Type.Optional(Name), baseDomain: Type.Optional(Type.Union([HostnameSchema, Type.Null()])) },
+  {
+    name: Type.Optional(Name),
+    baseDomain: Type.Optional(Type.Union([HostnameSchema, Type.Null()])),
+    expectedEndpointHost: Type.Optional(Type.Union([EndpointHostSchema, Type.Null()])),
+  },
   { ...strict, minProperties: 1 }
 );
 export type UpdateServer = Static<typeof UpdateServerSchema>;

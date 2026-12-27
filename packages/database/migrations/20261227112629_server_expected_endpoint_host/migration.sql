@@ -1,0 +1,1 @@
+ALTER TABLE "servers" ADD COLUMN "expected_endpoint_host" text;

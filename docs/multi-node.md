@@ -139,12 +139,21 @@ needs no SSH access for NTAcorn.
 1. On the control plane side, register the node:
 
    ```bash
-   acorn server add node-2 --name "Node 2" --base-domain node-2.example.com
+   acorn server add node-2 --name "Node 2" --base-domain node-2.example.com \
+     --endpoint-host node-2.example.com
    ```
 
    The join token and command are printed once and the token expires after one hour; `acorn server
 token node-2` issues a new one and revokes the previous. Treat the token as a secret: anyone who
    uses it first gets the node's place.
+
+   `--endpoint-host` (optional, `expectedEndpointHost` of `POST /servers`, security review L5)
+   declares the host of the agent's endpoint: the join command is filled in with it, and a join
+   whose `ACORN_AGENT_ENDPOINT` has another host is refused (`VALIDATION_ERROR`) before the token
+   is spent. Without it, any host is accepted, as before, and the holder of the token chooses
+   where the heartbeat connects. `PATCH /servers/:id` changes it, `null` removes it. Whatever the
+   host, a failed heartbeat only reports `AGENT_UNREACHABLE` with one message, so it tells nothing
+   about the ports of that host.
 
 2. On the node, open the agent port to the control plane only (firewall or security group), and 80
    and 443 to the clients of the hosted applications. Create the tmpfs directory of the deployment

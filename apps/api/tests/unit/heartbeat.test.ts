@@ -131,6 +131,51 @@ describe("heartbeat monitor", () => {
     expect(rows.get(ID)?.status).toBe("offline");
   });
 
+  test("a refused port, a TLS failure, a bad answer and a timeout read the same (L5)", async () => {
+    // Whoever holds the join token chooses the endpoint: the heartbeat must not tell open ports apart.
+    const failures: (() => Promise<never>)[] = [
+      async () => {
+        throw new AcornError("AGENT_UNREACHABLE", "The agent could not be reached", { networkCode: "ECONNREFUSED" });
+      },
+      async () => {
+        throw new AcornError("AGENT_REJECTED", "TLS handshake failed: wrong version number");
+      },
+      async () => {
+        throw new AcornError("AGENT_REJECTED", "The agent sent an invalid health answer");
+      },
+      async () => {
+        throw new TypeError("fetch failed");
+      },
+      () => untilAborted(new AbortController().signal),
+    ];
+    const seen: string[] = [];
+    for (const failure of failures) {
+      const agent = createFakeAgent();
+      agent.health = failure;
+      const { repository } = memoryServers();
+      const lines: object[] = [];
+      const heartbeat = createHeartbeatMonitor({
+        servers: repository,
+        agents: { agentOf: () => agent, remember: () => undefined, forget: () => undefined },
+        timeoutMs: 20,
+        log: (_level, event, fields) => {
+          if (event === "server.heartbeat_missed") lines.push(fields ?? {});
+        },
+      });
+      // oxlint-disable-next-line no-await-in-loop -- one monitor per failure, in turn
+      await heartbeat.tick();
+      expect(lines).toHaveLength(1);
+      seen.push(JSON.stringify(lines[0]));
+    }
+    expect(new Set(seen).size).toBe(1);
+    expect(JSON.parse(seen[0] ?? "{}")).toEqual({
+      serverId: ID,
+      missed: 1,
+      errorType: "AcornError",
+      errorCode: "AGENT_UNREACHABLE",
+    });
+  });
+
   test("a joined pending server goes online at its first health check; one not joined is never called", async () => {
     let calls = 0;
     const agent = createFakeAgent();

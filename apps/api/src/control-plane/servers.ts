@@ -21,16 +21,33 @@ const ENDPOINT_PLACEHOLDER = "https://<node-address>:7443";
 const PUBLIC_URL_PLACEHOLDER = "<ACORN_PUBLIC_URL>";
 const BIND_PLACEHOLDER = "<node-address>";
 
-/** The first start of deploy/agent/compose.yaml (lot K), ready to copy once the placeholders are set. */
-export function joinCommand(token: string, publicUrl: string | undefined): string {
+/** The host of an endpoint, as the CA writes it in the SAN: no brackets, lower case. */
+const hostOf = (endpoint: string): string => endpointSan(endpoint).toLowerCase();
+const normalizeHost = (host: string): string => host.replace(/^\[|\]$/g, "").toLowerCase();
+
+/**
+ * The first start of deploy/agent/compose.yaml (lot K), ready to copy once the placeholders are set.
+ * With the server's expected endpoint host (L5), the endpoint is filled in with it.
+ */
+export function joinCommand(token: string, publicUrl: string | undefined, endpointHost?: string): string {
+  const endpoint = endpointHost
+    ? `https://${endpointHost.includes(":") ? `[${endpointHost}]` : endpointHost}:7443`
+    : ENDPOINT_PLACEHOLDER;
   return [
     "DOCKER_GID=$(stat -c %g /var/run/docker.sock)",
     `ACORN_CONTROL_PLANE_URL=${publicUrl ?? PUBLIC_URL_PLACEHOLDER}`,
     `ACORN_JOIN_TOKEN=${token}`,
-    `ACORN_AGENT_ENDPOINT=${ENDPOINT_PLACEHOLDER}`,
+    `ACORN_AGENT_ENDPOINT=${endpoint}`,
     `ACORN_BIND_ADDRESS=${BIND_PLACEHOLDER}`,
     "docker compose -f deploy/agent/compose.yaml up -d",
   ].join(" ");
+}
+
+/** A declared host, checked as the CA checks a SAN (L5). */
+function expectedHost(host: string): string {
+  const normalized = normalizeHost(host);
+  const bracketed = normalized.includes(":") ? `[${normalized}]` : normalized;
+  return hostOf(`https://${bracketed}:7443`);
 }
 
 /**
@@ -56,14 +73,23 @@ export function createServerService(dependencies: ControlPlaneDependencies) {
   async function issueToken(server: Server): Promise<RotateJoinTokenResult> {
     if (server.kind === "local") throw new AcornError("FORBIDDEN", "The local server needs no join token");
     const { token, record } = await repositories.joinTokens.issue(server.id, { ttlMs: JOIN_TOKEN_TTL_MS });
-    return { joinToken: token, joinCommand: joinCommand(token, dependencies.publicUrl), expiresAt: record.expiresAt };
+    return {
+      joinToken: token,
+      joinCommand: joinCommand(token, dependencies.publicUrl, server.expectedEndpointHost),
+      expiresAt: record.expiresAt,
+    };
   }
 
   return {
     list: async (): Promise<ServerList> => ({ items: await repositories.servers.list() }),
 
     async create(input: CreateServer): Promise<CreateServerResult> {
-      const server = await repositories.servers.create(input);
+      const server = await repositories.servers.create({
+        ...input,
+        ...(input.expectedEndpointHost === undefined
+          ? {}
+          : { expectedEndpointHost: expectedHost(input.expectedEndpointHost) }),
+      });
       agents.remember?.(server);
       log("info", "server.created", { serverId: server.id });
       return { server, ...(await issueToken(server)) };
@@ -79,7 +105,11 @@ export function createServerService(dependencies: ControlPlaneDependencies) {
 
     async update(serverId: string, input: UpdateServer): Promise<Server> {
       await find(serverId);
-      const updated = await repositories.servers.update(serverId, input);
+      const host = input.expectedEndpointHost;
+      const updated = await repositories.servers.update(serverId, {
+        ...input,
+        ...(host === undefined || host === null ? {} : { expectedEndpointHost: expectedHost(host) }),
+      });
       if (!updated) throw new AcornError("SERVER_NOT_FOUND", `Server ${serverId} not found`);
       agents.remember?.(updated);
       return updated;
@@ -113,6 +143,10 @@ export function createServerService(dependencies: ControlPlaneDependencies) {
       if (!server || server.kind !== "remote" || server.status === "removing") throw invalid();
       const instance = await repositories.instance.get();
       if (!instance) throw new AcornError("INTERNAL_ERROR", "The instance settings are not initialized");
+      // L5: the token holder no longer chooses where the heartbeat connects when the operator
+      // declared the host. Checked before the token is spent, so the right agent may still join.
+      if (server.expectedEndpointHost !== undefined && hostOf(request.endpoint) !== server.expectedEndpointHost)
+        throw new AcornError("VALIDATION_ERROR", "The agent endpoint is not on the host declared for this server");
 
       // The CA imposes the CN and the SAN, whatever the CSR asks for: only its key is used.
       const certificatePem = await ca.signCsr(request.csrPem, {

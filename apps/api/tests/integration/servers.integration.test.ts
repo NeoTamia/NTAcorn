@@ -204,6 +204,36 @@ describe("agent join (I22, I23)", () => {
     expect(await h.api("POST", `/servers/${LOCAL_SERVER_ID}/join-token`)).toMatchObject({ status: 403 });
   });
 
+  test("a declared endpoint host is the only one the token may join from; none keeps any host (L5)", async () => {
+    const { server, joinToken, joinCommand } = await createServer({ expectedEndpointHost: "Node-3.Example.Test" });
+    expect(joinCommand).toContain("ACORN_AGENT_ENDPOINT=https://node-3.example.test:7443");
+    expect((await h.api("GET", `/servers/${server.id}`)).body.expectedEndpointHost).toBe("node-3.example.test");
+    // Another host is refused before the token is spent, and nothing is signed or pinned.
+    const issued = h.ca.issued.length;
+    const elsewhere = await join(joinToken, "https://127.0.0.1:5432");
+    expect(elsewhere).toMatchObject({ status: 422, body: { code: "VALIDATION_ERROR" } });
+    expect(h.ca.issued).toHaveLength(issued);
+    expect((await h.api("GET", `/servers/${server.id}`)).body.endpoint).toBeUndefined();
+    expect((await join(joinToken, "https://NODE-3.example.test:7443/")).status).toBe(200);
+
+    // An IPv6 host, normalized as the CA writes it; PATCH replaces the host, null accepts any.
+    const v6 = await createServer({ expectedEndpointHost: "[2001:DB8::0:1]" });
+    expect(v6.joinCommand).toContain("ACORN_AGENT_ENDPOINT=https://[2001:db8::1]:7443");
+    expect((await join(v6.joinToken, "https://[2001:db8:0::1]:7443")).status).toBe(200);
+    const patched = await createServer({ expectedEndpointHost: "10.0.0.7" });
+    const moved = await h.api("PATCH", `/servers/${patched.server.id}`, { expectedEndpointHost: "10.0.0.8" });
+    expect(moved.body.expectedEndpointHost).toBe("10.0.0.8");
+    expect((await join(patched.joinToken, "https://10.0.0.7:7443")).status).toBe(422);
+    const cleared = await h.api("PATCH", `/servers/${patched.server.id}`, { expectedEndpointHost: null });
+    expect(cleared.body.expectedEndpointHost).toBeUndefined();
+    expect((await join(patched.joinToken, "https://10.0.0.7:7443")).status).toBe(200);
+
+    // A server created without one, as before, joins from any host.
+    const open = await createServer();
+    expect(open.joinCommand).toContain("ACORN_AGENT_ENDPOINT=https://<node-address>:7443");
+    expect((await join(open.joinToken, "https://10.0.0.42:7443")).status).toBe(200);
+  });
+
   test("a CSR the CA refuses leaves the token usable: only a successful join spends it", async () => {
     const { joinToken } = await createServer();
     const refused = await join(

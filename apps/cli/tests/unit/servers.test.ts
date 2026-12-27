@@ -77,7 +77,7 @@ describe("server command parsing", () => {
   test("documents the commands", () =>
     session(async ({ acorn }) => {
       expect((await acorn("server", "add", "--help")).out).toContain(
-        "Usage: acorn server add <slug> [--name <name>] [--base-domain <host>]"
+        "Usage: acorn server add <slug> [--name <name>] [--base-domain <host>] [--endpoint-host <host>]"
       );
       expect((await acorn("--help")).out).toMatch(/server token\s+Issue a new join token/);
     }));
