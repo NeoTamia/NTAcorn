@@ -521,6 +521,13 @@ describe("webhooks (I31)", () => {
     expect(again.status).toBe(202);
     await h.processGitEvents();
     expect((await deploymentsOf(resource.id)).length).toBe(1);
+    // L10: the HMAC does not cover the delivery id: the captured body replayed under a new id is a
+    // redelivery too.
+    const replayed = await deliver("push", payload);
+    expect(replayed.status).toBe(202);
+    expect(replayed.deliveryId).not.toBe(first.deliveryId);
+    await h.processGitEvents();
+    expect((await deploymentsOf(resource.id)).length).toBe(1);
 
     const forged = await deliver("push", payload, { signature: `sha256=${"0".repeat(64)}` });
     expect(forged).toMatchObject({ status: 401, body: { code: "WEBHOOK_SIGNATURE_INVALID" } });

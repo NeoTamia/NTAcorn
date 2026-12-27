@@ -386,7 +386,9 @@ export function createGitService(
       const deliveryId = request.headers.get("x-github-delivery") ?? verified.value[0]?.deliveryId;
       if (!deliveryId) throw new AcornError("VALIDATION_ERROR", "The webhook has no delivery id");
       if (!queue) throw new AcornError("RUNTIME_UNAVAILABLE", "The webhook queue is not configured (REDIS_URL)");
-      if (!(await repositories.webhookDeliveries.record({ deliveryId, provider: "github", event }))) {
+      // L10: the HMAC covers the body, not the delivery id, so the body is deduplicated too.
+      const bodySha256 = new Bun.CryptoHasher("sha256").update(request.body).digest("hex");
+      if (!(await repositories.webhookDeliveries.record({ deliveryId, provider: "github", event, bodySha256 }))) {
         log("info", "git.webhook_redelivered");
         return ACCEPTED;
       }
