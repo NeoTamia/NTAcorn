@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { LOCAL_SERVER_ID } from "@neotamia/ntacorn-contracts";
-import { variables } from "@neotamia/ntacorn-database";
+import { organizations, projects, variables } from "@neotamia/ntacorn-database";
 import { eq } from "drizzle-orm";
 import { createHarness, seed, slug, WHOAMI, type Harness } from "./harness";
 
@@ -284,5 +284,35 @@ describe("orchestrated deletion (spec 2.5)", () => {
     expect((await h.api("GET", `/projects/${project.id}`)).status).toBe(404);
     expect((await h.api("GET", `/environments/${environment.id}`)).status).toBe(404);
     expect(h.removed.map(entry => entry.ref.resourceId)).toContain(resource.id);
+  });
+});
+
+describe("secret providers across organizations (L8)", () => {
+  test("a provider is bound to the projects of its own organization only", async () => {
+    const created = await h.api("POST", "/secret-providers", {
+      name: slug("doppler"),
+      kind: "doppler",
+      settings: { kind: "doppler", apiUrl: "https://doppler.test", token: "dp.st.l8" },
+    });
+    expect(created.status).toBe(201);
+    // M4 has one organization through the API: a second one, and its project, are written directly.
+    const other = Bun.randomUUIDv7();
+    await h.database.db.insert(organizations).values({ id: other, slug: slug("other-org"), name: "Other" });
+    const { project } = await seed(h);
+    await h.database.db.update(projects).set({ orgId: other }).where(eq(projects.id, project.id));
+    const scope = { kind: "doppler", project: "acorn", config: "prd" };
+    const refused = await h.api("POST", `/secret-providers/${created.body.id}/bindings`, {
+      projectId: project.id,
+      scope,
+    });
+    expect(refused).toMatchObject({ status: 404, body: { code: "PROJECT_NOT_FOUND" } });
+    expect((await h.api("GET", `/secret-providers/${created.body.id}/bindings`)).body.items).toEqual([]);
+
+    const own = await seed(h);
+    const bound = await h.api("POST", `/secret-providers/${created.body.id}/bindings`, {
+      projectId: own.project.id,
+      scope,
+    });
+    expect(bound.status).toBe(201);
   });
 });

@@ -118,6 +118,37 @@ describe("secret provider registry", () => {
     });
   });
 
+  test("a provider of another organization than the environment's is unknown to it (L8)", async () => {
+    const PROVIDER = "0194d2f0-0000-7000-8000-0000000000b1";
+    const PROJECT = "0194d2f0-0000-7000-8000-0000000000c1";
+    const OURS = "0194d2f0-0000-7000-8000-0000000000f1";
+    const THEIRS = "0194d2f0-0000-7000-8000-0000000000f2";
+    const read: string[] = [];
+    const across = (providerOrg: string) =>
+      createSecretProviderRegistry({
+        repositories: {
+          ...(repositories as object),
+          environments: { findById: async () => ({ id: ENV, projectId: PROJECT, kind: "permanent" }) },
+          projects: { findById: async () => ({ id: PROJECT, orgId: OURS }) },
+          secretProviders: {
+            findById: async () => ({ id: PROVIDER, orgId: providerOrg, kind: "doppler", name: "doppler" }),
+            settings: async (id: string) => {
+              read.push(id);
+              return { kind: "doppler", token: "dp.st.x" };
+            },
+          },
+        } as never,
+      });
+    const reference = { provider: PROVIDER, key: "API_KEY" };
+    await expect(across(THEIRS).forRef(reference, { environmentId: ENV })).rejects.toMatchObject({
+      code: "SECRET_PROVIDER_UNAVAILABLE",
+    });
+    // Its settings were never decrypted for the other organization.
+    expect(read).toEqual([]);
+    expect((await across(OURS).forRef(reference, { environmentId: ENV })).kind).toBe("doppler");
+    expect(read).toEqual([PROVIDER]);
+  });
+
   test("shows the endpoint of the settings, never a credential", () => {
     expect(endpointOf({ kind: "doppler", token: "dp.st.x" })).toBe("https://api.doppler.com");
     expect(endpointOf({ kind: "vault", address: "https://vault.test", auth: { method: "token", token: "t" } })).toBe(

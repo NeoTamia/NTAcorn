@@ -104,7 +104,9 @@ export function createSecretService(
       if (input.scope.kind !== provider.kind)
         invalid([{ path: "/scope/kind", message: `The scope of a ${provider.kind} provider` }]);
       const project = await dependencies.repositories.projects.findById(input.projectId);
-      if (!project) throw new AcornError("PROJECT_NOT_FOUND", `Project ${input.projectId} not found`);
+      // A provider is bound to the projects of its own organization only (security review L8).
+      if (!project || (project.orgId ?? DEFAULT_ORGANIZATION_ID) !== provider.orgId)
+        throw new AcornError("PROJECT_NOT_FOUND", `Project ${input.projectId} not found`);
       if (input.environmentId !== undefined) {
         const environment = await dependencies.repositories.environments.findById(input.environmentId);
         if (environment?.projectId !== input.projectId)
