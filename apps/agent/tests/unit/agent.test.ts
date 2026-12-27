@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect } from "node:tls";
 import { X509Certificate } from "node:crypto";
+import packageJson from "../../package.json" with { type: "json" };
 import {
   AGENT_PATHS,
   AgentHealthSchema,
@@ -134,7 +135,11 @@ describe.skipIf(!opensslAvailable)("agent", () => {
     const first = await start();
     expect(first).toMatchObject({ serverId: plane.serverId, instanceId: plane.instanceId });
     const [request] = plane.requests;
-    expect(request).toMatchObject({ token: plane.token, endpoint: "https://127.0.0.1:18520", agentVersion: "0.0.0" });
+    expect(request).toMatchObject({
+      token: plane.token,
+      endpoint: "https://127.0.0.1:18520",
+      agentVersion: packageJson.version,
+    });
     expect(request?.csrPem).toContain("BEGIN CERTIFICATE REQUEST");
 
     for (const file of ["agent-key.pem", "agent.json"])
@@ -188,7 +193,7 @@ describe.skipIf(!opensslAvailable)("agent", () => {
         allowHttpControlPlane,
         joinToken: "t".repeat(40),
         endpoint: "https://node-2.example.test:7443",
-        agentVersion: "0.0.0",
+        agentVersion: packageJson.version,
         fetch: refuse,
         attempts: 1,
       });
@@ -253,7 +258,7 @@ describe.skipIf(!opensslAvailable)("agent", () => {
       ok: false,
       runtime: "docker",
       serverId: plane.serverId,
-      agentVersion: "0.0.0",
+      agentVersion: packageJson.version,
       edge: { container: "acorn-caddy-unit", running: false },
     });
 
