@@ -46,7 +46,7 @@
       "typescript": "7.1.2",
       "vitest": "5.1.2",
       "vue": "3.5.48",
-      "vue-router": "5.7.6"
+      "vue-router": "5.7.7"
     },
     "catalogs": {
       "vue-compiler": {
