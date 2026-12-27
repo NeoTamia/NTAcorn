@@ -8,7 +8,7 @@ import {
 import { decisionWithoutSubject } from "@neotamia/ntacorn-permissions";
 import type { AuditService, ClientAddress } from "../audit/service";
 import { requestMeta } from "../audit/service";
-import { ruleFor, type CapabilityRule, type RouteRule } from "./routes";
+import { ruleFor, signedInChanges, type CapabilityRule, type RouteRule } from "./routes";
 import type { AuthzService } from "./service";
 import { targetOf } from "./subjects";
 
@@ -18,6 +18,7 @@ import { targetOf } from "./subjects";
 //
 // - 401 UNAUTHENTICATED without a principal;
 // - 403 FORBIDDEN without the route's capability on its subject, recorded as `authz.denied`;
+// - a signed-in route that changes something needs a session or a token of scope `*` (L3);
 // - a route without a rule in authz/routes.ts is refused (403): new routes are closed by default;
 // - once the route answers, its audit action is recorded with the outcome.
 
@@ -113,7 +114,20 @@ export function createAuthzGuard({ authenticator, authz, audit }: GuardDependenc
       if (!principal) throw new AcornError("UNAUTHENTICATED", "Sign in, or send Authorization: Bearer <token>");
       const state: GuardState = { principal, denied: false };
       states.set(request, state);
-      if (rule?.kind === "signed-in") return;
+      if (rule?.kind === "signed-in") {
+        // A session and the administrator token carry `*`; an API token carries its own scopes.
+        if (!signedInChanges(rule, request.method) || principal.scopes.includes("*")) return;
+        state.denied = true;
+        await audit.record({
+          actor: auditActor(principal),
+          action: "authz.denied",
+          outcome: "denied",
+          target: targetOf("Route", ids),
+          ...requestMeta(request, server),
+          data: { route: `${request.method} ${route ?? ""}`, scope: "*" },
+        });
+        throw new AcornError("FORBIDDEN", "This route needs a session or an API token of scope *");
+      }
 
       const [allowed, subject] = rule ? await decide(rule, principal, ids) : [false, "unknown"];
       if (allowed) return;

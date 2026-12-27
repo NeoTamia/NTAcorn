@@ -22,10 +22,16 @@ export interface PublicRule extends RuleBase {
   reason: string;
 }
 
-/** Any principal: the handler acts on the caller's own identity or checks a token itself. */
+/**
+ * Any principal: the handler acts on the caller's own identity or checks a token itself. A route
+ * that changes something (any method but GET and HEAD) needs a session or a token of scope `*`
+ * (security review L3): a narrowed API token, read-only for one, would otherwise act beyond its
+ * scope. `readOnly` marks a POST that reads and changes nothing.
+ */
 export interface SignedInRule extends RuleBase {
   kind: "signed-in";
   reason: string;
+  readOnly?: boolean | undefined;
 }
 
 /** A capability on a subject, loaded from the route parameters for the ABAC conditions. */
@@ -48,6 +54,12 @@ export type RouteRule = PublicRule | SignedInRule | CapabilityRule;
 
 const open = (reason: string, audit?: RuleBase["audit"]): PublicRule => ({ kind: "public", reason, audit });
 const signedIn = (reason: string, audit?: RuleBase["audit"]): SignedInRule => ({ kind: "signed-in", reason, audit });
+const signedInReadOnly = (reason: string): SignedInRule => ({ kind: "signed-in", reason, readOnly: true });
+
+/** Whether a signed-in route changes something, so that a narrowed API token may not call it (L3). */
+export function signedInChanges(rule: SignedInRule, method: string): boolean {
+  return !rule.readOnly && method !== "GET" && method !== "HEAD";
+}
 const can = (
   action: Capability,
   subject: SubjectType,
@@ -83,7 +95,9 @@ const RULES: Record<string, RouteRule> = {
     "The invited user holds no role before accepting; the handler checks the invited address",
     "invitation.accepted"
   ),
-  "POST /config/validate": signedIn("Validates a paas.yaml document given in the body; reads and changes nothing"),
+  "POST /config/validate": signedInReadOnly(
+    "Validates a paas.yaml document given in the body; reads and changes nothing"
+  ),
 
   // Users, invitations, personal API tokens and the audit log (M4).
   "GET /users": can("read", "Membership"),

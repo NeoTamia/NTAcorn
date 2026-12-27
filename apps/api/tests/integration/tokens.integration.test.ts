@@ -159,6 +159,43 @@ describe("invitations", () => {
     expect(accept.status).toBe(403);
   });
 
+  test("a read-only API token cannot accept an invitation; the session can (L3)", async () => {
+    const email = address("narrowed");
+    const browser = h.browser();
+    const first = await invite(email);
+    const signUp = await browser.request("POST", "/api/v1/auth/sign-up/email", {
+      body: { email, password: "narrowed-password-123", name: "Narrowed" },
+      headers: { "x-acorn-invitation": first.token },
+    });
+    expect(signUp.status).toBe(200);
+    const created = await browser.request("POST", "/api/v1/tokens", { body: { name: "ro", scopes: ["read"] } });
+    expect(created.status).toBe(201);
+    const bearer = { authorization: `Bearer ${created.body.secret}` };
+
+    // A promotion to admin, accepted with the read-only token: refused before the handler runs.
+    const promotion = await invite(email, "admin");
+    const refused = await h.send("POST", "/api/v1/invitations/accept", {
+      body: { token: promotion.token },
+      headers: bearer,
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe("FORBIDDEN");
+    expect((await h.send("POST", "/api/v1/invitations/inspect", { body: { token: promotion.token } })).status).toBe(
+      200
+    );
+    // Reading and the read-only POST stay open to the token.
+    expect((await h.send("GET", "/api/v1/users/me", { headers: bearer })).body.principal.roles).toEqual(["member"]);
+    const validated = await h.send("POST", "/api/v1/config/validate", {
+      body: { content: "version: 1\n" },
+      headers: bearer,
+    });
+    expect(validated.status).not.toBe(403);
+
+    const accepted = await browser.request("POST", "/api/v1/invitations/accept", { body: { token: promotion.token } });
+    expect(accepted.status).toBe(200);
+    expect((await browser.request("GET", "/api/v1/users/me")).body.principal.roles).toEqual(["admin"]);
+  });
+
   test("inviting again replaces the pending invitation; revoking kills the link", async () => {
     const email = address("twice");
     const first = await invite(email);
