@@ -167,6 +167,23 @@ edge_proxy_answers() {
   on_host docker exec acorn-caddy sh -c 'wget -S -q -O /dev/null $1 "http://acorn-docker-proxy:2375$2" 2>&1 | head -n 1' \
     sh "$data" "$3" | grep -q " $1 "
 }
+# Security review L2: acorn-caddy has the fixed address of acorn-platform, the only proxy the API trusts.
+edge_platform_address_is() {
+  [ "$(on_host docker inspect --format '{{(index .NetworkSettings.Networks "acorn-platform").IPAddress}}' acorn-caddy)" = "$1" ]
+}
+api_trusts_only() { [ "$(on_host docker exec "$(container_of api)" printenv ACORN_TRUSTED_PROXIES)" = "$1" ]; }
+# The web app shares acorn-platform: 21 device-code requests from it, each with another forged
+# X-Forwarded-For, all land in its own bucket of 20 (POST /tokens/device), so the last one is limited.
+forged_forwarded_for_limited() {
+  # shellcheck disable=SC2016 # expanded on the throwaway host
+  last=$(on_host sh -c 'i=0; while [ $i -le 20 ]; do
+      code=$(docker exec "$1" curl --silent --max-time 10 --output /dev/null --write-out "%{http_code}" \
+        -X POST -H "content-type: application/json" -H "x-forwarded-for: 203.0.113.$i" --data "{}" \
+        http://api:8080/api/v1/tokens/device)
+      i=$((i + 1))
+    done; printf "%s" "$code"' sh "$(container_of web)")
+  [ "$last" = 429 ]
+}
 api_image() { on_host docker inspect --format '{{.Config.Image}}' "$(container_of api)"; }
 # secret_modes_ok [count]: that many secret files (7 by default), each 0600 and owned by uid 1000.
 secret_modes_ok() {
@@ -290,6 +307,12 @@ check "API /ready answers 200 over HTTPS" eventually_edge "$API_HOST" /ready 200
 check "web app answers 200 over HTTPS" eventually_edge "$WEB_HOST" / 200
 check "the API refuses /api/v1 without a token (401)" code_is 401 "$API_HOST" /api/v1/projects
 check "the administrator token is accepted" admin_code_is 200 /api/v1/projects
+
+log "Only the edge is a trusted proxy (L2)"
+check "acorn-caddy has the fixed address 172.30.250.2 on acorn-platform" edge_platform_address_is 172.30.250.2
+check "  which is the only proxy the API trusts" api_trusts_only 172.30.250.2
+check "  and the .env records it" env_records ACORN_EDGE_ADDRESS=172.30.250.2
+check "a forged X-Forwarded-For from the web container chooses no rate-limit bucket" forged_forwarded_for_limited
 
 log "The edge's Docker API proxy (read-only)"
 check "acorn-caddy mounts no Docker socket" edge_without_socket
