@@ -172,6 +172,9 @@ describe.skipIf(!ready)("manual certificates through the agent (M5-L)", () => {
         `${edge}-whoami`,
         "--label",
         instanceLabel(),
+        // A managed container, as the runtime writes it: servedBy reads only those (L13).
+        "--label",
+        `${LABELS.managed}=true`,
         "--network",
         network,
         "--label",

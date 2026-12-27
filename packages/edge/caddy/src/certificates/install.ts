@@ -1,4 +1,4 @@
-import { AcornError, MANUAL_CERTIFICATE_DIR, manualCertificatePaths } from "@neotamia/ntacorn-contracts";
+import { AcornError, LABELS, MANUAL_CERTIFICATE_DIR, manualCertificatePaths } from "@neotamia/ntacorn-contracts";
 
 // Installs manual certificates where acorn-caddy reads them (M5-L), through the Docker Engine API
 // the agent already holds: the files go into the edge container with `PUT /containers/:id/archive`
@@ -68,7 +68,11 @@ export interface ManualCertificateInstaller {
   install(certificateId: string, pems: { certificatePem: string; keyPem: string }): Promise<void>;
   /** CONFIG_CONFLICT while a container label still serves it: Caddy could no longer load its config. */
   remove(certificateId: string): Promise<void>;
-  /** Containers whose Caddy labels name the certificate's files. */
+  /**
+   * Managed containers whose `tls` label (`caddy.tls`, `caddy_<n>.tls`, as labels.ts writes it)
+   * names the certificate's files. Any other label is ignored (security review L13): the custom
+   * label allowlist lets a header value name a path, which would keep another tenant's certificate.
+   */
   servedBy(certificateId: string): Promise<string[]>;
 }
 
@@ -124,6 +128,9 @@ function checkedId(certificateId: string): string {
   if (!ID.test(certificateId)) throw new AcornError("VALIDATION_ERROR", "Invalid certificate id");
   return certificateId;
 }
+
+/** The `tls` key of a site, the only one that loads a manual certificate. */
+const TLS_LABEL = /^caddy(?:_\d+)?\.tls$/;
 
 interface ContainerSummary {
   Names?: string[];
@@ -200,11 +207,15 @@ export function createManualCertificateInstaller(
     const response = await expectOk(await engine("/containers/json?all=true"), "list the containers");
     const containers = (await response.json()) as ContainerSummary[];
     return containers
-      .filter(container =>
-        Object.entries(container.Labels ?? {}).some(
-          ([label, value]) => label.startsWith("caddy") && (value.includes(certificate) || value.includes(key))
-        )
-      )
+      .filter(container => {
+        const labels = container.Labels ?? {};
+        if (labels[LABELS.managed] !== "true") return false;
+        return Object.entries(labels).some(([label, value]) => {
+          if (!TLS_LABEL.test(label)) return false;
+          const files = value.trim().split(/\s+/);
+          return files.includes(certificate) || files.includes(key);
+        });
+      })
       .map(container => (container.Names?.[0] ?? "").replace(/^\//, ""));
   }
 
