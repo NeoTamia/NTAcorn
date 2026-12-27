@@ -216,6 +216,32 @@ describe.skipIf(!opensslAvailable)("agent", () => {
     }
   });
 
+  test("joins only a control plane whose CA has ACORN_CA_FINGERPRINT, checked before the token leaves (NTA-112)", async () => {
+    await fresh();
+    const expected = ca.fingerprint(ca.caPem);
+    // Another CA on the CA route: refused before any join request, so the token never travels.
+    await expect(start({ ACORN_CA_FINGERPRINT: foreignCa.fingerprint(foreignCa.caPem) })).rejects.toMatchObject({
+      code: "AGENT_REJECTED",
+      message: expect.stringContaining("ACORN_CA_FINGERPRINT"),
+    });
+    expect(plane.caRequests).toBe(1);
+    expect(plane.requests).toEqual([]);
+    // The right CA on its route, then another one in the join answer: refused too, nothing saved.
+    plane.servedCaPem = { join: foreignCa.caPem };
+    await expect(start({ ACORN_CA_FINGERPRINT: expected })).rejects.toMatchObject({ code: "AGENT_REJECTED" });
+    expect(await createIdentityStore(join(stateDir, "identity")).load()).toBeNull();
+    await plane.stop();
+    await fresh();
+
+    // The fingerprint as openssl prints it (colons, upper case) joins.
+    const printed = (ca.fingerprint(ca.caPem).toUpperCase().match(/../g) ?? []).join(":");
+    const joined = await start({ ACORN_CA_FINGERPRINT: printed });
+    expect(joined.serverId).toBe(plane.serverId);
+    expect(plane.caRequests).toBe(1);
+    expect(logLines.join("\n")).not.toContain("agent.ca_not_pinned");
+    await expect(env({ ACORN_CA_FINGERPRINT: "abc" })).rejects.toThrow("ACORN_CA_FINGERPRINT");
+  });
+
   test("serves only the control plane certificate of the instance CA (I23)", async () => {
     await fresh();
     await start();

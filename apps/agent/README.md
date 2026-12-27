@@ -8,7 +8,8 @@ git CLI fetcher and the Caddy edge labels.
 ```text
 control plane --mTLS--> acorn-agent --unix socket--> Docker engine
                              |                          `--> acorn-caddy (acorn-platform network)
-                             `-- once, at the first start: POST /api/v1/agents/join
+                             `-- once, at the first start: GET /api/v1/agents/ca,
+                                 then POST /api/v1/agents/join
 ```
 
 ## Running a node
@@ -19,7 +20,8 @@ default; a real node sets its public address.
 
 ```bash
 DOCKER_GID=$(stat -c %g /var/run/docker.sock) \
-ACORN_CONTROL_PLANE_URL=https://acorn.example.com ACORN_JOIN_TOKEN=<token from acorn server add> \
+ACORN_CONTROL_PLANE_URL=https://acorn.example.com ACORN_CA_FINGERPRINT=<from the join command> \
+ACORN_JOIN_TOKEN=<token from acorn server add> \
 ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=203.0.113.10 \
 docker compose -f deploy/agent/compose.yaml up -d
 ```
@@ -28,6 +30,7 @@ docker compose -f deploy/agent/compose.yaml up -d
 | -------------------------------- | ---------------------------- | ---------------------------------------------------------------- |
 | `ACORN_AGENT_ENDPOINT`           | required                     | `https://host:port` the control plane calls; its host is the SAN |
 | `ACORN_CONTROL_PLANE_URL`        | first start only             | API the agent joins, `https` (plain `http` on localhost only)    |
+| `ACORN_CA_FINGERPRINT`           | first start only             | SHA-256 of the instance CA (NTA-112), checked before the join    |
 | `ACORN_JOIN_TOKEN`               | first start only             | One-time join token (I22); never logged nor stored               |
 | `ACORN_JOIN_TOKEN_FILE`          | unset                        | File holding the token, read once at start; wins over the above  |
 | `ACORN_AGENT_LISTEN`             | `0.0.0.0:7443`               | mTLS listener, `host:port` or `[ipv6]:port`                      |
@@ -45,6 +48,16 @@ therefore refuses an `http` control plane URL for the join unless its host is `l
 or test network only; never set it on a node reached over an untrusted network. The join request
 follows no redirect.
 
+**The instance CA is pinned by the join command (NTA-112).** `acorn server add` and `acorn server
+token` print `ACORN_CA_FINGERPRINT`, the SHA-256 of the instance CA certificate (the DER, in hex;
+colons and upper case are accepted, as `openssl x509 -fingerprint -sha256` prints it). On the first
+start the agent first reads `GET /api/v1/agents/ca`, which is public and carries no secret, and
+compares the fingerprint of the certificate it gets: another CA, or none, stops the agent with
+`AGENT_REJECTED` before the join token and the CSR are sent. The join answer must then bring the
+same CA. A control plane reached by mistake, or an attacker on the path who answers with their own
+CA, therefore never gets the node. Without `ACORN_CA_FINGERPRINT` (a join command of an older
+control plane) the agent logs `agent.ca_not_pinned` and trusts the CA the join returns, as before.
+
 With `ACORN_JOIN_TOKEN_FILE=<path on the node>`, `deploy/agent/compose.yaml` mounts that file as the
 secret `/run/secrets/acorn_join_token` and points the agent at it, so the token never shows in
 `docker inspect`. The mount keeps the file's owner and mode: make it readable by uid 1000, the
@@ -57,8 +70,11 @@ Docker-in-Docker node), `DOCKER_GID` (group of the socket on the host).
 
 ## Join and state (spec M2 4.3)
 
-On the first start the agent makes an ECDSA P-256 key and a CSR (SAN: the endpoint host), then calls
-`AGENT_JOIN_PATH` with `{ token, csrPem, endpoint, agentVersion }`. It retries network failures and
+On the first start the agent makes an ECDSA P-256 key and a CSR (SAN: the endpoint host), checks the
+CA of `AGENT_CA_PATH` against `ACORN_CA_FINGERPRINT` when it is set, then calls `AGENT_JOIN_PATH`
+with `{ token, csrPem, endpoint, agentVersion }`. The control plane signs only an ECDSA P-256 key
+(security review L6), and refuses an endpoint whose host is not the one declared for the server,
+when one was (L5). It retries network failures and
 5xx answers with a backoff, and stops at once on 401 (`JOIN_TOKEN_INVALID`). Before trusting the
 answer it checks that the certificate matches its key and was issued by the returned CA, and that
 `controlPlaneSubject` is `control-plane:<instanceId>`.

@@ -74,6 +74,7 @@ const V1 = "/api/v1";
 const RULES: Record<string, RouteRule> = {
   // Public: registered before the 401 guard, each authenticated by its own token or harmless.
   "POST /agents/join": open("The one-time join token in the body authenticates the agent (I22)", "server.joined"),
+  "GET /agents/ca": open("The instance CA certificate is public; agents check its fingerprint before joining"),
   "POST /webhooks/github": open("The HMAC of the raw body authenticates GitHub (I31)"),
   "GET /git/github/app/callback": open(
     "GitHub redirects the administrator's browser; the single-use manifest state authenticates it",

@@ -174,6 +174,8 @@ describe("every API v1 route is guarded", () => {
         ["GET /api/v1/auth-config", "public"],
         ["GET /api/v1/git/github/app/callback", "public"],
         ["POST /api/v1/agents/join", "public"],
+        // NTA-112: the instance CA certificate, which agents check before joining.
+        ["GET /api/v1/agents/ca", "public"],
         ["POST /api/v1/bootstrap", "public"],
         ["POST /api/v1/invitations/inspect", "public"],
         ["POST /api/v1/tokens/device", "public"],

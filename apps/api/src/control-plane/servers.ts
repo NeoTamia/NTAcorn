@@ -4,6 +4,7 @@ import {
   LEAF_CERTIFICATE_DAYS,
   agentSubject,
   controlPlaneSubject,
+  type AgentCa,
   type CreateServer,
   type CreateServerResult,
   type JoinRequest,
@@ -29,13 +30,20 @@ const normalizeHost = (host: string): string => host.replace(/^\[|\]$/g, "").toL
  * The first start of deploy/agent/compose.yaml (lot K), ready to copy once the placeholders are set.
  * With the server's expected endpoint host (L5), the endpoint is filled in with it.
  */
-export function joinCommand(token: string, publicUrl: string | undefined, endpointHost?: string): string {
+export function joinCommand(
+  token: string,
+  publicUrl: string | undefined,
+  endpointHost?: string,
+  caFingerprint?: string
+): string {
   const endpoint = endpointHost
     ? `https://${endpointHost.includes(":") ? `[${endpointHost}]` : endpointHost}:7443`
     : ENDPOINT_PLACEHOLDER;
   return [
     "DOCKER_GID=$(stat -c %g /var/run/docker.sock)",
     `ACORN_CONTROL_PLANE_URL=${publicUrl ?? PUBLIC_URL_PLACEHOLDER}`,
+    // NTA-112: the agent joins only a control plane whose CA has this SHA-256.
+    ...(caFingerprint ? [`ACORN_CA_FINGERPRINT=${caFingerprint}`] : []),
     `ACORN_JOIN_TOKEN=${token}`,
     `ACORN_AGENT_ENDPOINT=${endpoint}`,
     `ACORN_BIND_ADDRESS=${BIND_PLACEHOLDER}`,
@@ -70,12 +78,19 @@ export function createServerService(dependencies: ControlPlaneDependencies) {
     return dependencies.certificateAuthority;
   };
 
+  /** SHA-256 of the instance CA certificate (NTA-112); undefined without a CA. */
+  async function caFingerprint(): Promise<string | undefined> {
+    const ca = dependencies.certificateAuthority;
+    if (!ca) return undefined;
+    return ca.fingerprint((await ca.ensure()).caCertificatePem);
+  }
+
   async function issueToken(server: Server): Promise<RotateJoinTokenResult> {
     if (server.kind === "local") throw new AcornError("FORBIDDEN", "The local server needs no join token");
     const { token, record } = await repositories.joinTokens.issue(server.id, { ttlMs: JOIN_TOKEN_TTL_MS });
     return {
       joinToken: token,
-      joinCommand: joinCommand(token, dependencies.publicUrl, server.expectedEndpointHost),
+      joinCommand: joinCommand(token, dependencies.publicUrl, server.expectedEndpointHost, await caFingerprint()),
       expiresAt: record.expiresAt,
     };
   }
@@ -130,6 +145,12 @@ export function createServerService(dependencies: ControlPlaneDependencies) {
 
     /** A fresh token: the unused ones are revoked. Also how an agent that lost its state joins again. */
     rotateJoinToken: async (serverId: string): Promise<RotateJoinTokenResult> => issueToken(await find(serverId)),
+
+    /** Public (NTA-112): the CA certificate an agent checks against ACORN_CA_FINGERPRINT first. */
+    async caCertificate(): Promise<AgentCa> {
+      const { caCertificatePem } = await certificateAuthority().ensure();
+      return { caCertificatePem };
+    },
 
     /** Authenticated by the join token (I22), not by the admin token. The token is never logged. */
     async join(request: JoinRequest): Promise<JoinResponse> {

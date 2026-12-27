@@ -236,6 +236,25 @@ describe("agent join (I22, I23)", () => {
     expect((await join(open.joinToken, "https://10.0.0.42:7443")).status).toBe(200);
   });
 
+  test("the join command pins the instance CA, which any agent may read first (NTA-112)", async () => {
+    const { caCertificatePem } = await h.ca.ensure();
+    const fingerprint = h.ca.fingerprint(caCertificatePem);
+    const { server, joinCommand } = await createServer();
+    expect(joinCommand).toContain(`ACORN_CA_FINGERPRINT=${fingerprint} `);
+    const rotated = await h.api("POST", `/servers/${server.id}/join-token`);
+    expect(rotated.body.joinCommand).toContain(`ACORN_CA_FINGERPRINT=${fingerprint} `);
+    // No token: the agent reads it before sending its own.
+    const app = createApp({
+      corsOrigins: [],
+      isDatabaseReady: async () => true,
+      authenticator: createStaticTokenAuthenticator(undefined),
+      controlPlane: h.controlPlane,
+    });
+    const answer = await app.handle(new Request("http://localhost/api/v1/agents/ca"));
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ caCertificatePem });
+  });
+
   test("a CSR the CA refuses leaves the token usable: only a successful join spends it", async () => {
     const { joinToken } = await createServer();
     const refused = await join(

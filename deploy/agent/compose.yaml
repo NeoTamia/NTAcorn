@@ -3,8 +3,8 @@
 # control plane drives the agent over mutual TLS; the agent drives the local Docker engine. Create the
 # server with `acorn server add <slug>`, then start the node with the join command it prints:
 #   DOCKER_GID=$(stat -c %g /var/run/docker.sock) \
-#   ACORN_CONTROL_PLANE_URL=https://acorn.example.com ACORN_JOIN_TOKEN=<token> \
-#   ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=<public IP> \
+#   ACORN_CONTROL_PLANE_URL=https://acorn.example.com ACORN_CA_FINGERPRINT=<SHA-256 of the instance CA> \
+#   ACORN_JOIN_TOKEN=<token> ACORN_AGENT_ENDPOINT=https://node-2.example.com:7443 ACORN_BIND_ADDRESS=<public IP> \
 #   docker compose -f deploy/agent/compose.yaml up -d
 # The join token is used once, on the first start: the agent key and certificates then live in the
 # acorn-agent-state volume, and later starts need no token. To keep it out of `docker inspect`, give
@@ -26,6 +26,8 @@ services:
       ACORN_CONTROL_PLANE_URL: ${ACORN_CONTROL_PLANE_URL:-}
       # Development only: lets the first join use plain http outside loopback (apps/agent/README.md).
       ACORN_ALLOW_HTTP_CONTROL_PLANE: ${ACORN_ALLOW_HTTP_CONTROL_PLANE:-false}
+      # NTA-112: SHA-256 of the instance CA, from the join command; the first join refuses another CA.
+      ACORN_CA_FINGERPRINT: ${ACORN_CA_FINGERPRINT:-}
       # First start only; unused once the state volume holds the agent identity. The file variant
       # points at the secret below only when ACORN_JOIN_TOKEN_FILE is given.
       ACORN_JOIN_TOKEN: ${ACORN_JOIN_TOKEN:-}
