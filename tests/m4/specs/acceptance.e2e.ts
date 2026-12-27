@@ -822,6 +822,8 @@ test("[7] NTA-44: a variable changed during a deployment becomes a pending chang
 /** Routes reachable without a principal (apps/api/src/authz/routes.ts, `open(...)`). */
 const PUBLIC_ROUTES = new Set([
   "POST /api/v1/agents/join",
+  // The instance CA certificate, public by design: an agent compares its fingerprint before joining (NTA-112).
+  "GET /api/v1/agents/ca",
   "POST /api/v1/webhooks/github",
   "GET /api/v1/git/github/app/callback",
   "GET /api/v1/auth-config",
