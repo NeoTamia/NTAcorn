@@ -64,7 +64,7 @@ export function createControlPlane(dependencies: ControlPlaneDependencies) {
       find
     ),
     // M5 (spec M5 3.2): one service per lot, answering 501 until the lot implements it.
-    secrets: createSecretService(dependencies),
+    secrets: createSecretService(dependencies, { authorizer: authz.authorizer }),
     observability: createObservabilityService(dependencies),
     notifications,
     backups: createBackupService(dependencies, {

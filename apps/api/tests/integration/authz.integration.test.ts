@@ -53,6 +53,7 @@ beforeAll(async () => {
     projectMember("deployer", { projectId, conditions: { environmentKinds: ["preview"] } })
   );
   principals.set("admin-user", TEST_PRINCIPALS.admin);
+  principals.set("owner-user", TEST_PRINCIPALS.owner);
 });
 afterAll(async () => {
   await h.close();
@@ -212,5 +213,43 @@ describe("audit log on PostgreSQL", () => {
   test("only who may read the audit log reads it", async () => {
     expect((await h.api("GET", "/audit", undefined, bearer("viewer"))).status).toBe(403);
     expect((await h.api("GET", "/audit", undefined, bearer("admin-user"))).status).toBe(200);
+  });
+});
+
+describe("secret providers below manageInstance (L9)", () => {
+  test("only owners read a provider's endpoint and its bindings; URLs carry no credentials", async () => {
+    const withUserinfo = await h.api("POST", "/secret-providers", {
+      name: slug("vault-userinfo"),
+      kind: "vault",
+      settings: { kind: "vault", address: "https://user:pass@vault.test", auth: { method: "token", token: "t" } },
+    });
+    expect(withUserinfo).toMatchObject({ status: 422, body: { code: "VALIDATION_ERROR" } });
+    const created = await h.api("POST", "/secret-providers", {
+      name: slug("vault"),
+      kind: "vault",
+      settings: { kind: "vault", address: "https://vault.test:8200", auth: { method: "token", token: "t" } },
+    });
+    expect(created).toMatchObject({ status: 201, body: { endpoint: "https://vault.test:8200" } });
+    const id = created.body.id as string;
+    const bound = await h.api("POST", `/secret-providers/${id}/bindings`, {
+      projectId: seeded.project.id,
+      scope: { kind: "vault", path: "shop/production" },
+    });
+    expect(bound.status).toBe(201);
+
+    for (const who of ["viewer", "admin-user"]) {
+      const listed = await h.api("GET", "/secret-providers", undefined, bearer(who));
+      const mine = listed.body.items.find((provider: { id: string }) => provider.id === id);
+      expect([who, mine?.name]).toEqual([who, created.body.name]);
+      expect([who, mine?.endpoint]).toEqual([who, undefined]);
+      const read = await h.api("GET", `/secret-providers/${id}`, undefined, bearer(who));
+      expect([who, read.status, read.body.endpoint]).toEqual([who, 200, undefined]);
+      const bindings = await h.api("GET", `/secret-providers/${id}/bindings`, undefined, bearer(who));
+      expect([who, bindings.status]).toEqual([who, 403]);
+    }
+    const owner = await h.api("GET", `/secret-providers/${id}`, undefined, bearer("owner-user"));
+    expect(owner.body.endpoint).toBe("https://vault.test:8200");
+    const ownerBindings = await h.api("GET", `/secret-providers/${id}/bindings`, undefined, bearer("owner-user"));
+    expect(ownerBindings.body.items).toHaveLength(1);
   });
 });

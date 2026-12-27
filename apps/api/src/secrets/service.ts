@@ -5,6 +5,7 @@ import {
   type CreateSecretProvider,
   type CreateSecretProviderBinding,
   type DeploymentSecretVersionList,
+  type Authorizer,
   type Principal,
   type SecretProviderBinding,
   type SecretProviderBindingList,
@@ -45,10 +46,26 @@ function invalid(issues: { path: string; message: string }[]): never {
   });
 }
 
+export interface SecretServiceOptions {
+  registry?: ApiSecretProviderRegistry | undefined;
+  /**
+   * Who may read a provider's endpoint (security review L9): `manageInstance`. Without it (a
+   * control plane built for its routes alone), endpoints are never shown in a list or a read.
+   */
+  authorizer?: Pick<Authorizer, "can"> | undefined;
+}
+
 export function createSecretService(
   dependencies: ControlPlaneDependencies,
-  registryOverride?: ApiSecretProviderRegistry
+  options: SecretServiceOptions = {}
 ): SecretService {
+  const registryOverride = options.registry;
+  /** A list or a read shows the endpoint (Vault address, Infisical site) to owners only. */
+  const shown = (principal: Principal, provider: SecretProviderConfig): SecretProviderConfig => {
+    if (options.authorizer?.can(principal, "manageInstance", "InstanceSettings")) return provider;
+    const { endpoint: _endpoint, ...rest } = provider;
+    return rest;
+  };
   // Read on use: a control plane built for its routes alone (unit tests) has no repositories.
   const providers = () => dependencies.repositories.secretProviders;
   let registry = registryOverride;
@@ -64,9 +81,9 @@ export function createSecretService(
 
   return {
     async list(principal) {
-      return { items: await providers().list(orgOf(principal)) };
+      return { items: (await providers().list(orgOf(principal))).map(provider => shown(principal, provider)) };
     },
-    get: owned,
+    get: async (principal, providerId) => shown(principal, await owned(principal, providerId)),
     async create(principal, input) {
       const issues = validateSecretProviderSettings(input.kind, input.settings);
       if (issues.length > 0) invalid(issues);

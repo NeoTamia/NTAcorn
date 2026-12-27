@@ -221,13 +221,15 @@ const RULES: Record<string, RouteRule> = {
   // backup destinations) are read by every signed-in user, without their settings, and changed by
   // owners (`manageInstance`), until a lot adds subjects of their own (deviation 147).
   // Secret providers (lot AA): bindings pick which project reads which path, an owner's decision.
+  // Lot J8 (L9): the bindings (projects, Vault paths) are read by owners only, and so is the
+  // endpoint of a provider, which the list and the read leave out below `manageInstance`.
   "GET /secret-providers": can("read", "InstanceSettings"),
   "POST /secret-providers": audited("manageInstance", "InstanceSettings", "secret_provider.created"),
   "GET /secret-providers/:providerId": can("read", "InstanceSettings"),
   "PATCH /secret-providers/:providerId": audited("manageInstance", "InstanceSettings", "secret_provider.updated"),
   "DELETE /secret-providers/:providerId": audited("manageInstance", "InstanceSettings", "secret_provider.removed"),
   "POST /secret-providers/:providerId/test": can("manageInstance", "InstanceSettings"),
-  "GET /secret-providers/:providerId/bindings": can("read", "InstanceSettings"),
+  "GET /secret-providers/:providerId/bindings": can("manageInstance", "InstanceSettings"),
   "POST /secret-providers/:providerId/bindings": audited("manageInstance", "InstanceSettings", "secret_provider.bound"),
   "DELETE /secret-providers/:providerId/bindings/:bindingId": audited(
     "manageInstance",
