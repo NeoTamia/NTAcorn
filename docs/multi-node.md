@@ -48,6 +48,10 @@ M2_NODE_HTTP_PORT=18782 M2_NODE_HTTPS_PORT=18783 M2_EDGE_HTTP_PORT=18784 M2_EDGE
 bun run test:acceptance:m2
 ```
 
+Lot J8 ran it with the projects `ntacorn-j8-m2`, `ntacorn-j8-m2-node2` and `ntacorn-j8-m2-edge`, the
+edge container `acorn-caddy-j8m2` on `acorn-platform-j8m2`, PostgreSQL 55711, Redis 56721 and the
+ports 18980 to 18985 (API, agent, node edge HTTP and HTTPS, local edge HTTP and HTTPS).
+
 ### Layout
 
 ```text
@@ -57,7 +61,7 @@ host Docker engine (server "local")              node 2: docker:29.10.1-dind, pr
   API: bun apps/api/src/index.ts, 127.0.0.1:18560    acorn-caddy  <- image built from deploy/caddy
     |                                                 own images, containers, networks, volumes
     `-- mTLS --> https://127.0.0.1:18561 ---------> 7443
-  join relay <gateway of ntacorn-m2-node2>:18560 <-- POST /api/v1/agents/join, once
+  join relay <gateway of ntacorn-m2-node2>:18560 <-- GET /api/v1/agents/ca, POST /api/v1/agents/join, once
 ```
 
 [`tests/poc/m2.ts`](../tests/poc/m2.ts):

@@ -1376,3 +1376,46 @@ installations allow|deny|list`, and a Repository access panel on the project pag
 214. **Ports of J7**: Compose project `ntacorn-lotj7`, PostgreSQL 55700, Redis 56710, the test edge,
      proxy and agent on 18960 to 18969; the install test ran as `ntacorn-lotj7-install` on 18970 and
      18971 (`LOTY_*`). The edge tests reuse an image with `ACORN_CADDY_TEST_IMAGE`.
+
+### Found during lot J8 (low findings of the security review)
+
+215. **Device approval** (L1): `DeviceLogin.verificationUrl` no longer carries the code, and the web
+     page ignores one in its URL. `POST /tokens/device/inspect` (rule `manage ApiToken`, own) gives
+     the pending code's `clientName`, `createdAt` and `expiresAt` (contract `DeviceLoginRequest`,
+     repository `deviceLogins.inspect`); `TOKEN_EXPIRED` for an unknown or decided code. The page
+     takes several scopes (checkboxes), `read` and `deploy` by default.
+216. **Trusted proxy** (L2): `acorn-platform` gets `gateway` and `ip_range` (`.1`, `.128/25`) next
+     to its subnet, `acorn-caddy` the fixed `ipv4_address` `.2`, and `ACORN_TRUSTED_PROXIES` that
+     address (`ACORN_EDGE_ADDRESS`). `install.sh` writes `ACORN_PLATFORM_SUBNET` (a `/24`),
+     `ACORN_PLATFORM_GATEWAY`, `ACORN_PLATFORM_IP_RANGE` and `ACORN_EDGE_ADDRESS` to the `.env`,
+     the last three derived on every run. An instance upgraded from an earlier release gets its
+     network recreated once by Compose (with the API, web and edge containers).
+217. **Signed-in rules** (L3): `SignedInRule.readOnly`; a signed-in route with another method than
+     GET or HEAD needs `*` in the principal's scopes (a session, the administrator token, a `*`
+     token). `POST /config/validate` is the only read-only POST.
+218. **Expected endpoint host** (L5): `servers.expected_endpoint_host` (migration
+     `20261227112629_server_expected_endpoint_host`), `Server`, `CreateServer` and `UpdateServer`
+     `expectedEndpointHost` (`EndpointHostSchema`, normalized as the CA writes a SAN). The join
+     answers `VALIDATION_ERROR` (422) for another host, before signing; the agent does not retry
+     it. The heartbeat's failures before the agent proved its identity are all `AGENT_UNREACHABLE`
+     with `HEARTBEAT_FAILED`; the answer for another server and an unhealthy agent keep their own.
+219. **`CertificateAuthority.notAfter`** (L6): a required method of the port, so every
+     implementation needs it (the openssl CA, `lazyCertificateAuthority`, the fake of test-utils,
+     which knows the expiry of what it signed). `signCsr` refuses a non ECDSA P-256 key with
+     `VALIDATION_ERROR`. `AgentHealth.certificateExpiresAt` is still sent but no longer stored.
+220. **Secret providers** (L8, L9): `createSecretService(dependencies, { registry, authorizer })`
+     replaces the second positional `registryOverride`; without an authorizer the endpoint is never
+     shown. `SecretProviderRegistryOptions.repositories` needs `projects`. The settings' URLs refuse
+     userinfo in the schema and in `validateSecretProviderSettings`.
+221. **Webhook bodies** (L10): `webhook_deliveries.body_sha256` with the unique index
+     `webhook_deliveries_body_key` (migration `20261227113707_webhook_delivery_body`).
+     `record` deletes the rows of the id or the body past the retention, then inserts with `on
+conflict do nothing`, instead of the conditional update of the delivery id.
+222. **CA fingerprint** (NTA-112): `AGENT_CA_PATH` and `AgentCaSchema` in the contracts, public route
+     `GET /agents/ca`, `ACORN_CA_FINGERPRINT` in the join command (after the control plane URL) and
+     in `deploy/agent/compose.yaml`. The M2 acceptance's join relay forwards that route too.
+223. **Ports of J8**: Compose project `ntacorn-lotj8`, PostgreSQL 55710, Redis 56720; the install
+     test ran as `ntacorn-lotj8-install` on 18990 and 18991 (`LOTY_*`); the M2 acceptance as
+     `ntacorn-j8-m2` (edge `ntacorn-j8-m2-edge`, node `ntacorn-j8-m2-node2`, network
+     `acorn-platform-j8m2`, edge container `acorn-caddy-j8m2`), PostgreSQL 55711, Redis 56721, API
+     18980, agent 18981, node edge 18982 and 18983, local edge 18984 and 18985.

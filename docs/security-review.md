@@ -6,16 +6,19 @@ covers `dev` at `3ab8232` (M1 to M5 delivered) and the fixes of branch `lot/secu
 below with its commit and its regression test. Lot J7 (branch `lot/j7-edge-hardening`, owner
 decisions of 2026-12-27) then hardened the edge: a read-only Docker API proxy for `acorn-caddy`, an
 allowlist of custom label directives in place of the H6 denylist (which closes M12), and repository
-links restricted per project (M13).
+links restricted per project (M13). Lot J8 (branch `lot/j8-low-findings`) then fixed the nine low
+findings left as tickets and the CA fingerprint of M5 (NTA-112), each with its regression test.
 
 ## Summary
 
-| Severity | Found | Fixed (security review) | Fixed (lot J6) | Fixed (lot J7) | Left as tickets |
-| -------- | ----- | ----------------------- | -------------- | -------------- | --------------- |
-| Critical | 0     | 0                       | 0              | 0              | 0               |
-| High     | 7     | 7                       | 0              | 0              | 0               |
-| Medium   | 13    | 0                       | 12             | 1 (M13)        | 0               |
-| Low      | 13    | 0                       | 4              | 0              | 9               |
+| Severity | Found | Fixed (security review) | Fixed (lot J6) | Fixed (lot J7) | Fixed (lot J8) | Left as tickets |
+| -------- | ----- | ----------------------- | -------------- | -------------- | -------------- | --------------- |
+| Critical | 0     | 0                       | 0              | 0              | 0              | 0               |
+| High     | 7     | 7                       | 0              | 0              | 0              | 0               |
+| Medium   | 13    | 0                       | 12             | 1 (M13)        | 0              | 0               |
+| Low      | 13    | 0                       | 4              | 0              | 9              | 0               |
+
+Lot J8 also finished M5, which lot J6 had fixed in part: the join command now pins the instance CA.
 
 M12 was fixed first by lot J6 (`caddy validate` on the edge); lot J7 closes it at the API with the
 allowlist of directives, and keeps the `caddy validate` check as a second barrier. Lot J7 also
@@ -185,8 +188,10 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 
 ### M5. An agent's first join over plain HTTP trusts whoever answers
 
-- **Fixed** in `60fa200` `fix(agent): require https for the first join outside loopback` (NTA-112): the first join refuses an `http` control plane URL unless its host is `localhost`, `127.0.0.0/8` or `::1`, or `ACORN_ALLOW_HTTP_CONTROL_PLANE=true` (development only, documented in `apps/agent/README.md` and forwarded by `deploy/agent/compose.yaml`); the join follows no redirect. The CA fingerprint in `joinCommand` is not done.
+- **Fixed** in `60fa200` `fix(agent): require https for the first join outside loopback` (NTA-112): the first join refuses an `http` control plane URL unless its host is `localhost`, `127.0.0.0/8` or `::1`, or `ACORN_ALLOW_HTTP_CONTROL_PLANE=true` (development only, documented in `apps/agent/README.md` and forwarded by `deploy/agent/compose.yaml`); the join follows no redirect. The CA fingerprint in `joinCommand` was left to lot J8 (below).
 - **Regression test:** `apps/agent/tests/unit/agent.test.ts`, "joins over plain HTTP only on loopback, or with the development flag".
+- **Completed** by lot J8 in `e40b799` `fix(agent): check the instance CA fingerprint before the first join` (NTA-112): the join command of `POST /servers` and of a rotation carries `ACORN_CA_FINGERPRINT`, the SHA-256 of the instance CA certificate. On its first start the agent reads the certificate from the public `GET /api/v1/agents/ca`, compares its fingerprint and stops with `AGENT_REJECTED` before the token and the CSR leave; the join answer must bring the same CA. Without the variable (a join command of an older control plane) it logs `agent.ca_not_pinned` and joins as before.
+- **Regression tests (lot J8):** `apps/agent/tests/unit/agent.test.ts`, "joins only a control plane whose CA has ACORN_CA_FINGERPRINT, checked before the token leaves (NTA-112)"; `apps/api/tests/integration/servers.integration.test.ts`, "the join command pins the instance CA, which any agent may read first (NTA-112)"; the M2 acceptance, criterion 1.
 - **Status:** needs validation (is `http://` meant for production?).
 - **Principal:** a network attacker on the path of a node's first join.
 - **Scenario:** `ACORN_CONTROL_PLANE_URL` accepts `http:`. The attacker either answers with their own CA and `controlPlaneSubject` (consistent with themselves, so `checkJoinResponse` accepts it, and they then drive the node's Docker), or replays the sniffed token first and gets the node's place.
@@ -268,7 +273,7 @@ Docker runtime integration test passes, and the unit suites of `secrets`, `edge-
 - **Evidence:** `apps/api/src/control-plane/git.ts:131-156, 207-226`; `PROJECT_ADMIN_EXTRA_GRANTS` in `packages/permissions/src/grants.ts`.
 - **Fix:** a per-project allowlist of installations or repositories, set by an organization admin.
 
-## Low findings (tickets)
+## Low findings
 
 | Id  | Finding                                                                                                                                                                                                                      | Evidence                                                                                  | Fix                                                                                     |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -293,7 +298,17 @@ Fixed by lot J6 (NTA-121), each with its regression test:
 - **L11** in `77eaf2c` `fix(api): read paas.yaml only from inside the checkout`: a symlink is followed only inside the clone, the file is capped at 1 MiB (`apps/api/tests/unit/workspace.test.ts`).
 - **L12** in `e7955b2` `fix(api): never replace a configured GitHub App through the manifest`: the manifest request and its callback answer `CONFIG_CONFLICT` while an App is configured (`git.integration.test.ts`, the manifest flow).
 
-L6 (CSR key type, renewal scheduled from the reported expiry) and L10 (webhook replay under a new delivery id) were not done: neither is local to one function.
+Fixed by lot J8 (NTA-121), each with its regression test, checked to fail without the fix:
+
+- **L1** in `d95fd7e` `fix(web): have the device page ask for the code and name the client`: the verification URL no longer carries the code and the page ignores one in its URL, so the user types the code the terminal shows; `POST /tokens/device/inspect` returns the client name, when it asked and when the code expires, which the page shows before the approval; the scopes default to `read` and `deploy`, `*` is opt-in (`tokens.integration.test.ts`, "the approval page sees the client's name and age, never in the link (L1)"; `apps/web/tests/unit/components/core.test.ts`, "(L1)").
+- **L2** in `62b90dd` `fix(deploy): trust X-Forwarded-For from acorn-caddy's address only`: `acorn-caddy` has the fixed address `.2` of `ACORN_PLATFORM_SUBNET` (`172.30.250.2`), outside the `ip_range` (`.128/25`) Docker hands out on `acorn-platform`, and `ACORN_TRUSTED_PROXIES` holds that address alone; `install.sh` derives the gateway, the range and the address from the subnet (`packages/edge/caddy/tests/unit/compose.test.ts`, "the edge is the only trusted proxy (L2)"; the install test, "Only the edge is a trusted proxy (L2)", where 21 device-code requests from the web container with forged `X-Forwarded-For` end in 429).
+- **L3** in `b2220c1` `fix(api): keep narrowed API tokens off mutating signed-in routes`: a `signed-in` route other than GET and HEAD needs a session or a token of scope `*` (`POST /config/validate` is marked read-only); otherwise `FORBIDDEN`, audited as `authz.denied` (`tokens.integration.test.ts`, "a read-only API token cannot accept an invitation; the session can (L3)").
+- **L5** in `1081f7d` `fix(api): compare the agent endpoint with the host declared for it`: `POST /servers` takes an optional `expectedEndpointHost` (`PATCH` changes it, `null` removes it; `acorn server add --endpoint-host`, the web form; migration `20261227112629_server_expected_endpoint_host`), compared with the endpoint host at the join before the token is spent (`VALIDATION_ERROR`); servers without one join from any host, as before. A failed heartbeat reports `AGENT_UNREACHABLE` with one message whatever the transport said (`servers.integration.test.ts`, "a declared endpoint host is the only one the token may join from; none keeps any host (L5)"; `heartbeat.test.ts`, "a refused port, a TLS failure, a bad answer and a timeout read the same (L5)").
+- **L6** in `2d301e1` `fix(transport-mtls): sign ECDSA P-256 agent keys only`: `signCsr` reads the CSR's public key and refuses anything but ECDSA P-256; `CertificateAuthority.notAfter` gives the expiry of the certificate signed, which the join and the renewal store, and the heartbeat no longer writes the one the agent reports; an expiry later than any certificate of the CA (reported before) makes the certificate due (`packages/transport/mtls/tests/integration/ca.test.ts`, "signs only ECDSA P-256 keys (L6)"; `heartbeat.test.ts` and `servers.integration.test.ts`, "(L6)").
+- **L8** in `fed6dee` `fix(api): keep secret providers inside their organization`: a binding to a project of another organization answers `PROJECT_NOT_FOUND`, and `forRef` refuses a provider of another organization than the environment's before decrypting its settings (`apps/api/tests/unit/secrets.test.ts` and `catalog.integration.test.ts`, "(L8)").
+- **L9** in `0c452ef` `fix(api): show secret provider endpoints and bindings to owners only`: `GET /secret-providers/:id/bindings` needs `manageInstance`, the list and the read leave the endpoint out below it (names and kinds stay readable for secret references; the settings page offers the bindings to owners only), and the provider URLs refuse `user:password@` (`authz.integration.test.ts`, "secret providers below manageInstance (L9)").
+- **L10** in `69aa429` `fix(api): deduplicate GitHub webhooks on a SHA-256 of their body`: `webhook_deliveries.body_sha256` (unique, migration `20261227113707_webhook_delivery_body`); a body already received within the retention is a redelivery whatever its delivery id (`packages/database/tests/integration/git.integration.test.ts`, "(L10)"; `apps/api/tests/integration/git.integration.test.ts`, the webhooks test).
+- **L13** in `3eed1ff` `fix(edge-caddy): look only at managed tls labels in servedBy`: checked first, the lot J7 allowlist does not stop the finding (`caddy.header: X-Cert /data/acorn/certificates/<id>.crt` passes), so `servedBy` now reads only `caddy.tls` and `caddy_<n>.tls` of managed containers, whose value names the file itself (`packages/edge/caddy/tests/unit/served-by.test.ts`, both cases).
 
 ## Hardening (no reachable violation found)
 
@@ -315,7 +330,7 @@ L6 (CSR key type, renewal scheduled from the reported expiry) and L10 (webhook r
 - **Backups:** local backup files are written with the default umask (0644), and backup sidecars lack the managed and instance labels (I13), so reconcile never cleans them up.
 - **Image pulls** use the platform's `DOCKER_CONFIG`: tenants may pull private images the instance is logged in to.
 - **Engine client:** `inspectImage` does not encode its reference; only trusted references reach it today.
-- **`compose.production.yaml`** says every exposed resource is on `acorn-platform`; the runtime attaches the edge to the resources' own networks instead. Fix the comment.
+- **`compose.production.yaml`** said every exposed resource is on `acorn-platform`; the runtime attaches the edge to the resources' own networks instead. Lot J8 fixed the network's comment with L2.
 - **`ACORN_SECRETS_DIR`** names both the host directory of the instance secrets and, in the API container, the deployment tmpfs. A manual run reusing the `.env` value would write deployment secrets to disk. Rename one of them.
 
 ## Controls checked and found sound
@@ -356,4 +371,4 @@ Not as `dev` stood at `3ab8232`: H1 to H7 let a project admin, a deployer or a r
 1. Merge this branch, and validate H7 and M10 on a lab caddy-docker-proxy (done by lot J6: both confirmed).
 2. Fix M1, M2, M4, M6 and M9 before the release: each is a small, local change (done by lot J6, with M3, M5, M7, M8, M10, M11 and M12).
 3. Take the owner decisions on M3 (implicit account linking), M7 and M8 (fork policy), M13 (repository access) and the customLabels allowlist of H6 (M3, M7 and M8 decided and fixed by lot J6; M13 and the allowlist decided on 2026-12-27 and done by lot J7).
-4. Move `acorn-caddy` to a read-only Docker socket proxy before offering NTAcorn to mutually untrusted tenants (done by lot J7). A compromised edge still reads the configuration of every container, environment included (see Hardening); the nine low findings remain tickets.
+4. Move `acorn-caddy` to a read-only Docker socket proxy before offering NTAcorn to mutually untrusted tenants (done by lot J7). A compromised edge still reads the configuration of every container, environment included (see Hardening); the nine low findings left as tickets were fixed by lot J8, with the CA fingerprint of M5.
