@@ -334,6 +334,13 @@ export interface DeviceLoginRepository {
   }): Promise<{
     expiresAt: Date;
   }>;
+  /**
+   * The pending, unexpired code of a user code, as the approval page shows it (security review
+   * L1). Undefined when there is none, or when it was already decided.
+   */
+  inspect(
+    userCodeHash: string
+  ): Promise<{ clientName?: string | undefined; createdAt: Date; expiresAt: Date } | undefined>;
   /** Records the decision on a pending, unexpired code. False when there is none for the user code. */
   decide(userCodeHash: string, decision: DeviceDecision): Promise<boolean>;
   /** The state of a code. A decision is consumed by the poll that reads it: it is returned once. */
@@ -845,6 +852,29 @@ export function createDeviceLoginRepository(db: Database): DeviceLoginRepository
         .returning({ expiresAt: authVerifications.expiresAt });
       if (!row) throw new AcornError("INTERNAL_ERROR", "Device code insert returned no row");
       return row;
+    },
+
+    async inspect(userCodeHash) {
+      const [row] = await db
+        .select({
+          id: authVerifications.id,
+          value: authVerifications.value,
+          createdAt: authVerifications.createdAt,
+          expiresAt: authVerifications.expiresAt,
+        })
+        .from(authVerifications)
+        .where(
+          and(
+            sql`${authVerifications.identifier} like ${`${DEVICE_PREFIX}%`}`,
+            sql`${authVerifications.value}::jsonb ->> 'userCode' = ${userCodeHash}`,
+            sql`${authVerifications.value}::jsonb -> 'decision' is null`,
+            gt(authVerifications.expiresAt, sql`now()`)
+          )
+        )
+        .limit(1);
+      if (!row) return undefined;
+      const { clientName } = parseDeviceValue(row.value, row.id);
+      return compact({ clientName, createdAt: row.createdAt, expiresAt: row.expiresAt });
     },
 
     async decide(userCodeHash, decision) {

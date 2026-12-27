@@ -98,6 +98,8 @@ const RULES: Record<string, RouteRule> = {
   "GET /tokens": can("read", "ApiToken", { own: true }),
   "POST /tokens": can("manage", "ApiToken", { own: true, audit: "token.created" }),
   "DELETE /tokens/:tokenId": can("manage", "ApiToken", { own: true, audit: "token.revoked" }),
+  // Lot J8 (security review L1): the approval page shows what asked for the code before approving.
+  "POST /tokens/device/inspect": can("manage", "ApiToken", { own: true }),
   "POST /tokens/device/approve": can("manage", "ApiToken", { own: true, audit: "token.device_approved" }),
   "GET /audit": can("read", "AuditEvent"),
 

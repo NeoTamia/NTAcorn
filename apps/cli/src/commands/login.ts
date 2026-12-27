@@ -53,7 +53,7 @@ async function loginWithDevice(context: Context, url: string, clientName: string
   }
   // Instructions on stderr: stdout stays the result, JSON included.
   io.stderr(
-    `To log in, open ${device.verificationUrl}\nand confirm the code ${device.userCode} (valid until ${device.expiresAt.toISOString()}).\nWaiting for the approval...\n`
+    `To log in, open ${device.verificationUrl}\nand type the code ${device.userCode} (valid until ${device.expiresAt.toISOString()}).\nWaiting for the approval...\n`
   );
   const deadline = device.expiresAt.getTime();
   const intervalMs = Math.max(1, device.interval) * 1_000;

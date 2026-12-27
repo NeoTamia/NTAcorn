@@ -267,9 +267,11 @@ describe("API v1", () => {
       // Lot J7 (M13): the installations a project may link repositories from.
       "/api/v1/projects/{projectId}/git/installations",
       "/api/v1/projects/{projectId}/git/installations/{installationId}",
+      // Lot J8 (L1): the approval page shows the request behind a device code.
+      "/api/v1/tokens/device/inspect",
     ])
       expect(paths).toContain(path);
-    expect(paths).toHaveLength(85);
+    expect(paths).toHaveLength(86);
   });
 
   test("the M4 public routes need no token; without BETTER_AUTH_SECRET sign-in is UNSUPPORTED", async () => {
