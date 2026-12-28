@@ -20,12 +20,15 @@
       "name": "@neotamia/ntacorn-agent",
       "version": "0.0.0",
       "dependencies": {
+        "@neotamia/ntacorn-backup": "workspace:*",
         "@neotamia/ntacorn-build-dockerfile": "workspace:*",
         "@neotamia/ntacorn-build-image": "workspace:*",
         "@neotamia/ntacorn-contracts": "workspace:*",
         "@neotamia/ntacorn-edge-caddy": "workspace:*",
         "@neotamia/ntacorn-git-cli": "workspace:*",
+        "@neotamia/ntacorn-logs": "workspace:*",
         "@neotamia/ntacorn-runtime-docker": "workspace:*",
+        "@neotamia/ntacorn-secrets": "workspace:*",
         "@neotamia/ntacorn-transport-mtls": "workspace:*",
         "elysia": "catalog:",
         "typebox": "catalog:",
@@ -45,6 +48,7 @@
         "@elysia/cors": "catalog:",
         "@elysia/openapi": "catalog:",
         "@neotamia/ntacorn-agent-client": "workspace:*",
+        "@neotamia/ntacorn-backup": "workspace:*",
         "@neotamia/ntacorn-build-dockerfile": "workspace:*",
         "@neotamia/ntacorn-build-image": "workspace:*",
         "@neotamia/ntacorn-contracts": "workspace:*",
@@ -53,9 +57,12 @@
         "@neotamia/ntacorn-edge-caddy": "workspace:*",
         "@neotamia/ntacorn-git-cli": "workspace:*",
         "@neotamia/ntacorn-git-github": "workspace:*",
+        "@neotamia/ntacorn-logs": "workspace:*",
+        "@neotamia/ntacorn-notify": "workspace:*",
         "@neotamia/ntacorn-permissions": "workspace:*",
         "@neotamia/ntacorn-project-config": "workspace:*",
         "@neotamia/ntacorn-runtime-docker": "workspace:*",
+        "@neotamia/ntacorn-secrets": "workspace:*",
         "@neotamia/ntacorn-transport-mtls": "workspace:*",
         "better-auth": "catalog:",
         "drizzle-orm": "catalog:",
@@ -421,7 +428,7 @@
     "clsx": "2.1.1",
     "drizzle-kit": "1.0.0-rc.6",
     "drizzle-orm": "1.0.0-rc.6",
-    "elysia": "2.0.0-rc.11",
+    "elysia": "2.0.0-rc.13",
     "happy-dom": "21.0.4",
     "lefthook": "2.3.3",
     "nuxt": "4.7.1",
@@ -1327,7 +1334,7 @@
 
     "electron-to-chromium": ["electron-to-chromium@1.5.514", "", {}, "sha512-RXFaN3odEsS5dAlmZ2k3HJ506RnVpTNBDobgViNgEQ5oz2OFAgOvB1DNgbdz/uff65MD5ngGKF8s3m3anj9uSw=="],
 
-    "elysia": ["elysia@2.0.0-rc.11", "", { "dependencies": { "deuri": "^3.0.0", "memoirist": "1.2.4" }, "peerDependencies": { "@types/bun": ">= 1.3.0", "exact-mirror": ">= 1.2.8", "openapi-types": ">= 12.0.0", "typebox": ">= 1.3.35", "typescript": ">= 5.7.0" }, "optionalPeers": ["@types/bun", "typescript"] }, "sha512-ORefDZwBb0ePxrMaH93qMiilMHfW4biRfm1UQgRKeVWDg1+8zfSZdCgbZbvaTHRohRsfBAr0foGlvNBs45O54g=="],
+    "elysia": ["elysia@2.0.0-rc.13", "", { "dependencies": { "deuri": "^3.0.0", "memoirist": "1.2.5" }, "peerDependencies": { "@types/bun": ">= 1.4.0", "exact-mirror": ">= 1.2.8", "openapi-types": ">= 12.0.0", "typebox": ">= 1.3.35", "typescript": ">= 5.7.0" }, "optionalPeers": ["@types/bun", "typescript"] }, "sha512-0MbKv2LP5bFIX7mET9DsJTzzpf+/7G2HuNnxx1eRA15A03ADF7h5+kS6S0Qk1lpy+2Ur8gYNi+HuSAS8w3e/yg=="],
 
     "emoji-regex": ["emoji-regex@10.6.0", "", {}, "sha512-toUI84YS5YmxW219erniWD0CIVOo46xGKColeNQRgOzDorgBi1v4D71/OFzgD9GO2UGKIv1C3Sp8DAn0+j5w7A=="],
 
@@ -1609,7 +1616,7 @@
 
     "mdurl": ["mdurl@2.1.0", "", {}, "sha512-1+HBaOx0zi/dQWht8rNv9MYf9qqpqL/kxI0hXImU6Y547zM6Sni8BQibt7ifgMcYtQg41ao3Ivd6cnSM86inpg=="],
 
-    "memoirist": ["memoirist@1.2.4", "", {}, "sha512-4ZQz65pzZQl1fQEy0EPplIo+rzn0c1vzrqhrdnswr2IKYoPje58p2hZCCeiDD3iB0Bh6OVIaScirDIw8S5qHaQ=="],
+    "memoirist": ["memoirist@1.2.5", "", {}, "sha512-dF6ZZAB+rws85drdKkfkZedPIJolhvD1d04kOaBy9txjyKi8NvDB39rJ//EDOBH5H6RnO/W824Nbds7woADS+g=="],
 
     "merge-stream": ["merge-stream@2.0.0", "", {}, "sha512-abv/qOcuPfk3URPfDzmZU1LKmuw8kT+0nIHvKrKgFrwifol/doWcdA4ZqsWQ8ENrFKkd67Mfpo/LovbIUsbt3w=="],
 
