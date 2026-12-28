@@ -34,8 +34,10 @@ export function useSession() {
             : failure.status === 401
               ? { status: "signed-out" }
               : { status: "unavailable", failure };
-      } else {
+      } else if (data?.principal) {
         state.value = { status: "signed-in", current: data };
+      } else {
+        state.value = { status: "signed-out" };
       }
     } catch (error) {
       state.value = { status: "unavailable", failure: toApiFailure(error) };
