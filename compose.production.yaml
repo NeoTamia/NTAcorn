@@ -20,7 +20,7 @@ x-runtime: &runtime
 
 services:
   postgres:
-    image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+    image: postgres:18.7-trixie@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     environment:
       POSTGRES_DB: app
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password

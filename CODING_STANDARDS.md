@@ -22,8 +22,9 @@
   writes (`apps/api/dist/index.d.ts`), never from the API sources. Keep Eden out of `apps/web`'s own dependencies:
   next to its TypeScript 6 alias, Bun would install a second Elysia whose types no longer match the API's.
   `bun run dev` rewrites those declarations on every API change (`dev:types`), so the web types follow live.
-- Declare timestamps with the contracts' `DateTimeSchema`: an ISO 8601 string on the wire, a `Date` in code on both
-  sides. Eden parses every ISO-looking string into a `Date`, so do not rely on free text keeping that shape.
+- Declare timestamps with the contracts' `DateTimeSchema` and name them `...At` (`createdAt`, `publishedAt`): an ISO
+  8601 string on the wire, a `Date` in code on both sides. The api-client revives only keys ending in `At`, so free
+  text that looks like a date stays a string, and a timestamp under another name would arrive as one.
 - Run migrations before serving traffic through the shared migration function, which holds a PostgreSQL session advisory lock on a dedicated connection. Keep schema changes compatible with the previous application release.
 - Keep committed migrations immutable after release. Generate the next migration from the schema and review its SQL.
 
