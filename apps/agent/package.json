@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-agent",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "acorn-agent: runs deployments on a Docker node for the control plane, over mutual TLS.",
   "type": "module",

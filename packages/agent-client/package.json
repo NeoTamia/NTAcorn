@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-agent-client",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "RemoteAgent: the AgentClient port over the agent's Eden client and mutual TLS.",
   "type": "module",

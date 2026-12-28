@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-logs",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "File logs per deployment with retention and rotation, Loki and OTLP forwarders, edge access log statistics.",
   "type": "module",
