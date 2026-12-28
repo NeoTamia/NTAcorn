@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "bun --bun nuxt build",
-    "dev": "nook-run -- bun --bun nuxt dev",
+    "dev": "nook-run -- bun --bun nuxt dev < /dev/null",
     "start": "bun --bun .output/server/index.mjs",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
