@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-notify",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Notifiers: Apprise through apprise-api, Pushover through its REST API.",
   "type": "module",

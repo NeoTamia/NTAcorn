@@ -1,6 +1,6 @@
 {
   "name": "@neotamia/ntacorn-core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Deployment pipeline, plugin registry, typed event bus and state machine. Depends only on ports.",
   "type": "module",
